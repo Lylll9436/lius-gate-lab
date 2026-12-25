@@ -733,6 +733,83 @@ function shade(s: Shading, { source, at, heights, start }: Piece, normals: Float
 }
 
 /* ------------------------------------------------------------------ */
+/* A merged mesh under the pointer                                     */
+/* ------------------------------------------------------------------ */
+/** The triangles to a block of a merged mesh (see MergedMesh), and how far a block's box stands off them. */
+const BLOCK = 32,
+  BLOCK_SLACK = 1e-3;
+const toLocal = new T.Matrix4(),
+  localRay = new T.Ray(),
+  slope = new T.Vector3();
+/** Whether a ray (from `o`, 1 over its direction in `s`) goes through a block's box, at b[j]. (A ray along a face of it gives no number, and counts.) */
+function meets(o: T.Vector3, s: T.Vector3, b: Float32Array, j: number) {
+  const x0 = (b[j] - BLOCK_SLACK - o.x) * s.x,
+    x1 = (b[j + 3] + BLOCK_SLACK - o.x) * s.x,
+    y0 = (b[j + 1] - BLOCK_SLACK - o.y) * s.y,
+    y1 = (b[j + 4] + BLOCK_SLACK - o.y) * s.y,
+    z0 = (b[j + 2] - BLOCK_SLACK - o.z) * s.z,
+    z1 = (b[j + 5] + BLOCK_SLACK - o.z) * s.z;
+  return !(Math.max(0, Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1)) > Math.min(Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1)));
+}
+/** The boxes of a merged geometry's blocks: [x0, y0, z0, x1, y1, z1] each. */
+function blockBoxes(p: Float32Array, index: Uint16Array | Uint32Array) {
+  const boxes = new Float32Array(Math.ceil(index.length / (BLOCK * 3)) * 6);
+  for (let i = 0, j = 0; i < index.length; i += BLOCK * 3, j += 6) {
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let c = i; c < Math.min(index.length, i + BLOCK * 3); c++) {
+      const v = index[c] * 3,
+        x = p[v],
+        y = p[v + 1],
+        z = p[v + 2];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
+    }
+    boxes[j] = x0;
+    boxes[j + 1] = y0;
+    boxes[j + 2] = z0;
+    boxes[j + 3] = x1;
+    boxes[j + 4] = y1;
+    boxes[j + 5] = z1;
+  }
+  return boxes;
+}
+/**
+ * A merged mesh holds many parts of a place, and a ray (the pointer's, on each frame that it or the
+ * camera moves) goes by nearly all of them. So its triangles come in blocks, and only the blocks
+ * whose box the ray goes through are handed to three's own raycast, in their order: the same hits.
+ */
+class MergedMesh extends T.Mesh<T.BufferGeometry, T.Material> {
+  /** Its blocks' boxes, measured when a ray first comes by (and again if its vertices have moved since). */
+  private blocks: { boxes: Float32Array; version: number } | null = null;
+  raycast(raycaster: T.Raycaster, hits: T.Intersection[]) {
+    const { index, drawRange } = this.geometry,
+      position = this.geometry.getAttribute('position') as T.BufferAttribute,
+      { start, count } = drawRange;
+    if (!index || index.count <= BLOCK * 6 || start !== 0 || count !== Infinity) return super.raycast(raycaster, hits);
+    localRay.copy(raycaster.ray).applyMatrix4(toLocal.copy(this.matrixWorld).invert());
+    if (this.geometry.boundingBox && !localRay.intersectsBox(this.geometry.boundingBox)) return;
+    if (this.blocks?.version !== position.version) this.blocks = { boxes: blockBoxes(position.array as Float32Array, index.array as Uint16Array | Uint32Array), version: position.version };
+    const { boxes } = this.blocks!,
+      { origin, direction } = localRay;
+    slope.set(1 / direction.x, 1 / direction.y, 1 / direction.z);
+    let run = -1;
+    for (let j = 0; j <= boxes.length; j += 6) {
+      const through = j < boxes.length && meets(origin, slope, boxes, j);
+      if (through && run < 0) run = j;
+      if (through || run < 0) continue;
+      this.geometry.setDrawRange((run / 6) * BLOCK * 3, ((j - run) / 6) * BLOCK * 3);
+      super.raycast(raycaster, hits);
+      run = -1;
+    }
+    this.geometry.setDrawRange(start, count);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Batching                                                            */
 /* ------------------------------------------------------------------ */
 /** What stands round a batch's meshes: overhangs (a roof or a flat slab, its eave's height `top`) and square boxes, `seen` by the last look through their grid. */
@@ -1026,7 +1103,7 @@ export function createBatch(ctx: TownContext) {
       geometry.setIndex(new T.BufferAttribute(index, 1));
       geometry.boundingBox = boundsOf(position, group.vertices);
       geometry.boundingSphere = sphereOf(position, group.vertices, geometry.boundingBox);
-      const mesh = new T.Mesh(geometry, group.mat);
+      const mesh = new MergedMesh(geometry, group.mat);
       mesh.castShadow = group.cast;
       mesh.receiveShadow = true;
       g.add(mesh);

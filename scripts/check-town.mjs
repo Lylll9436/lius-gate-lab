@@ -844,6 +844,49 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
     assert.equal(!!n && /\bf?q\b/.test(branches.get(n)), SURFACE_UV_KINDS.has(kind), `The ${kind} pattern ${SURFACE_UV_KINDS.has(kind) ? 'reads no uv, though named as one that does' : 'reads a uv, and its meshes have none (SURFACE_UV_KINDS)'}.`);
   }
 }
+// A merged mesh's raycast passes over the blocks of its triangles that a ray goes by (town-batch's
+// MergedMesh): what it finds is what three's own finds, hit for hit, on each of them, from the view's
+// side, from above, level along an axis and from close by; and so once its vertices have moved.
+{
+  const ray = new T.Raycaster(),
+    from = new T.Vector3(),
+    way = new T.Vector3();
+  let found = 0,
+    large;
+  const same = (o) => {
+      const own = [],
+        plain = [];
+      o.raycast(ray, own);
+      T.Mesh.prototype.raycast.call(o, ray, plain);
+      assert.deepEqual(own.map((h) => [h.distance, h.faceIndex, ...h.point]), plain.map((h) => [h.distance, h.faceIndex, ...h.point]), `A ray through ${o.parent?.name || 'a part'}'s ${o.material.name} finds other hits than three's own raycast.`);
+      found += plain.length;
+    },
+    // Through the middle of the triangle whose corners start at i, `far` off along each way.
+    through = (o, i) => {
+      const { index, attributes } = o.geometry;
+      for (const [x, y, z, far] of [[-1, -1.3, -1, 90], [0, -1, 0, 90], [1, 0, 0, 90], [0.3, -0.4, -0.86, 2]]) {
+        from.set(0, 0, 0);
+        for (let c = 0; c < 3; c++) from.add(way.fromBufferAttribute(attributes.position, index.getX(i + c)));
+        from.divideScalar(3).applyMatrix4(o.matrixWorld);
+        way.set(x, y, z).normalize();
+        ray.set(from.addScaledVector(way, -far), way);
+        same(o);
+      }
+    };
+  city.updateMatrixWorld(true);
+  city.traverse((o) => {
+    if (!o.isMesh || !o.geometry.attributes.aBake) return;
+    through(o, 3 * Math.floor(o.geometry.index.count * 0.21));
+    if (!large || o.geometry.index.count > large.geometry.index.count) large = o;
+  });
+  assert(found > 1500, `Rays through the merged meshes find only ${found} hits.`);
+  const moved = large.clone();
+  moved.geometry = large.geometry.clone();
+  moved.updateMatrixWorld(true);
+  through(moved, 0);
+  moved.geometry.translate(0, 7, 0);
+  through(moved, 0);
+}
 // batchSteps() is batch() in short steps, for a page that is being looked at: taken a step at a time,
 // two builds of the same places in turn (a step of one, a step or two of the other), it merges the archive
 // and a home into the same meshes, to the last bit, with the same night lights in their panes; and what

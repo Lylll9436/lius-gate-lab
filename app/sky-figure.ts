@@ -929,6 +929,7 @@ function pourWater(props: AlisonProps, front: number, tail: number) {
   }
   at.needsUpdate = true;
   mesh.geometry.computeBoundingSphere();
+  mesh.geometry.boundingBox = null; // (batch() gave it one, of the stream at rest)
   mesh.userData.stream = [f, g];
 }
 /** Where the can stands for 'take' when no `can` is given: on a border's kerb in front of her, as at the west border. */
