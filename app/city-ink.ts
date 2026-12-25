@@ -83,13 +83,20 @@ export function createCityInk(
   camera: T.OrthographicCamera,
   samples = 4,
 ) {
-  const target = new T.WebGLRenderTarget(1, 1, {
-    type: T.HalfFloatType,
-    minFilter: T.LinearFilter,
-    magFilter: T.LinearFilter,
-    samples: Math.min(samples, renderer.capabilities.maxSamples),
-  });
-  target.depthTexture = new T.DepthTexture(1, 1, T.UnsignedIntType);
+  /** A target of the beauty pass's kind, `size` px square until it is resized. */
+  const beautyTarget = (size: number) => {
+    const made = new T.WebGLRenderTarget(size, size, {
+      type: T.HalfFloatType,
+      minFilter: T.LinearFilter,
+      magFilter: T.LinearFilter,
+      samples: Math.min(samples, renderer.capabilities.maxSamples),
+    });
+    made.depthTexture = new T.DepthTexture(size, size, T.UnsignedIntType);
+    return made;
+  };
+  const target = beautyTarget(1);
+  // The few pixels apart() works on, once it has.
+  let practice: T.WebGLRenderTarget | null = null;
   let selected: T.Object3D[] = [],
     mask: T.WebGLRenderTarget | null = null,
     tested: T.WebGLRenderTarget | null = null,
@@ -201,17 +208,38 @@ export function createCityInk(
 
     },
     /**
-     * Compile the scene's shaders as the beauty pass draws them (into its own target) without
-     * drawing, the slow part done in the background where the browser can.
+     * Do `work` with a few pixels of a target of the beauty pass's own kind in its place: a shader
+     * compiled there is the one the beauty pass draws with (neither tone mapped nor in the screen's
+     * colours, unlike one compiled for the canvas), and a mesh drawn there has everything on the GPU
+     * that the beauty pass will need for it, with nothing of it on screen.
      */
-    compile() {
+    apart<R>(work: () => R): R {
       const previous = renderer.getRenderTarget();
+      practice ??= beautyTarget(8);
       try {
-        renderer.setRenderTarget(target);
-        return renderer.compileAsync(scene, camera);
+        renderer.setRenderTarget(practice);
+        return work();
       } finally {
         renderer.setRenderTarget(previous);
       }
+    },
+    /**
+     * Ask for the ink's own shaders before they are first drawn with: the composite's, as it draws to
+     * the canvas, and the ring's two masks', as they are drawn over the scene in no light (a step each).
+     */
+    *prepare(): Generator<void, void, void> {
+      const unlit = new T.OrthographicCamera(),
+        shape = new T.PlaneGeometry(),
+        previous = renderer.getRenderTarget();
+      unlit.layers.set(31);
+      renderer.setRenderTarget(null);
+      renderer.compile(new T.Mesh(shape, material), unlit);
+      renderer.setRenderTarget(previous);
+      for (const pass of [maskMaterial, keepMaterial]) {
+        yield;
+        this.apart(() => renderer.compile(new T.Mesh(shape, pass), unlit, scene));
+      }
+      shape.dispose();
     },
     render() {
       // The beauty depth already respects transparent smoke.
@@ -288,9 +316,20 @@ export function createCityInk(
         renderer.setRenderTarget(previous);
       }
     },
+    /**
+     * A frame drawn in full and wiped off the canvas again in the same breath, before that is on the
+     * page: the targets at their size, the composite's pipeline and whatever else a first frame waits
+     * for are then in place for the one the visitor sees.
+     */
+    dress() {
+      this.render();
+      renderer.clear();
+    },
     dispose() {
-      target.depthTexture?.dispose();
-      target.dispose();
+      for (const made of [target, practice]) {
+        made?.depthTexture?.dispose();
+        made?.dispose();
+      }
       mask?.dispose();
       tested?.dispose();
       maskMaterial.dispose();

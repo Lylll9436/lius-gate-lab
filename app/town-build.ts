@@ -15,7 +15,6 @@ import {
   type TownContext,
 } from './town-shared';
 import { createKit } from './town-kit';
-import { createBatch } from './town-batch';
 import { createBatchSteps } from './town-batch-steps';
 import { createNature } from './town-nature';
 import { createProps } from './town-props';
@@ -28,7 +27,7 @@ import { createAirport } from './town-airport';
 import { createSkyIsland } from './town-sky';
 import { createSkyGarden } from './town-sky-garden';
 import { createSkyVilla } from './town-sky-villa';
-import { createTropicIsland, tropicGroundAt, type TropicIsland } from './town-tropic';
+import { createTropicIsland, tropicGroundAt } from './town-tropic';
 import { createSde4, type Sde4Build } from './town-sde4';
 import { createTropicGarden, tropicGardenSite } from './town-tropic-garden';
 import { placeFilipSteps } from './tropic-figure';
@@ -118,12 +117,14 @@ export type SkyIsland = { root: T.Group; land: T.Group; rock: T.Group; shell: T.
 /**
  * A neighbour island left out of the town as it goes up and built after the town is on screen (the
  * opening view hides them all, so no visitor should wait for one): `build` is its stepwise work, out
- * of the town and unseen, and gives what the town then takes in. One is built at a time, to its end:
- * the work of two may not be mixed. The order is free: an island comes out the same whichever is
- * built first. A new neighbour island is one more entry in buildTownInSteps' `later` (its groups made
- * by generators, its moving parts in a context of its own) and one more in city-scene's `places`.
+ * of the town and unseen, and gives what the town then takes in. They are built one at a time, each
+ * to its end, in the list's order (each window pane claims a night time of its own, so an island built
+ * out of turn would have a few panes go out a moment earlier or later than it does now). A new
+ * neighbour island is one more LaterId, one more entry in buildTownInSteps' `later` (its groups made by
+ * generators, its moving parts in a context of its own) and one more in city-scene's `neighbours`.
  */
-export type LaterPlace = { id: BuildingId; build: () => Steps<PlaceBuilt> };
+export type LaterId = 'sky-island' | 'tropic-island';
+export type LaterPlace = { id: LaterId; build: () => Steps<PlaceBuilt> };
 /**
  * What an island hands the town once it is built and batched: its groups, for the town's own
  * (`city`); its moving parts, for the town's `animated`; and its building, where that is one of the
@@ -307,11 +308,11 @@ export function* buildTownInSteps(options: TownOptions = {}) {
     },
   };
   /**
-   * The tropic island in parts, likewise. `tropic`, which shows and hides it whole, is there from the
-   * start (made with the terrain's foam and masks): hidden before it is built, its tide line is left
-   * out of the town's foam, and everything of it is hidden as it is built.
+   * The tropic island in parts, likewise. `tropic`, which shows and hides it whole, is made in the
+   * town's own build either way (below, with the terrain's foam and masks): hidden before the island is
+   * built, its tide line is left out of the town's foam, and everything of it is hidden as it is built.
    */
-  let tropic: TropicIsland, sde4: Sde4Build | undefined, filip: T.Object3D | undefined;
+  let sde4: Sde4Build | undefined, filip: T.Object3D | undefined;
   const tropicGardenGroup = new T.Group(),
     filipGroup = new T.Group();
   tropicGardenGroup.name = 'tropic-garden';
@@ -458,7 +459,7 @@ export function* buildTownInSteps(options: TownOptions = {}) {
   yield* airportGroundSteps(airportLand);
   yield 'airport ground';
   // The tropic island's handle (setShown), whether it is built now or later.
-  tropic = tropicIsland.tropicHandle(tropicLand, { foam, masks: groundMasks });
+  const tropic = tropicIsland.tropicHandle(tropicLand, { foam, masks: groundMasks });
   if (!options.later) {
     yield* skyParts.ground();
     yield 'sky ground';

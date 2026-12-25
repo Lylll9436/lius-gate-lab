@@ -67,19 +67,22 @@ export { MASK_EXTENT, MASK_SIZE };
 /** Separable box blur along rows or columns, with a running sum and clamped edges. */
 function* boxBlurSteps(src: Float32Array, dst: Float32Array, alongX: boolean, radius = 2): Steps {
   const N = MASK_SIZE,
-    width = radius * 2 + 1;
+    width = radius * 2 + 1,
+    blur = (line: number) => {
+      const at = (k: number) => {
+        const c = Math.min(N - 1, Math.max(0, k));
+        return alongX ? line * N + c : c * N + line;
+      };
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) sum += src[at(k)];
+      for (let k = 0; k < N; k++) {
+        dst[at(k)] = sum / width;
+        sum += src[at(k + radius + 1)] - src[at(k - radius)];
+      }
+    };
   for (let line = 0; line < N; line++) {
     if (line % 100 === 99) yield;
-    const at = (k: number) => {
-      const c = Math.min(N - 1, Math.max(0, k));
-      return alongX ? line * N + c : c * N + line;
-    };
-    let sum = 0;
-    for (let k = -radius; k <= radius; k++) sum += src[at(k)];
-    for (let k = 0; k < N; k++) {
-      dst[at(k)] = sum / width;
-      sum += src[at(k + radius + 1)] - src[at(k - radius)];
-    }
+    blur(line);
   }
 }
 /**
@@ -158,8 +161,7 @@ export function* buildGroundMasksSteps(trees: plan.TreeSpec[], lampSpecs: plan.L
   const { ring } = plan,
     [li0, li1] = range(-ring.hw - 3, ring.hw + 3),
     [lj0, lj1] = range(ring.cz - ring.hd - 3, ring.cz + ring.hd + 3);
-  for (let j = lj0; j <= lj1; j++) {
-    if (j % 8 === 0) yield;
+  const lipRow = (j: number) => {
     for (let i = li0; i <= li1; i++) {
       const x = centre(i),
         z = centre(j),
@@ -167,27 +169,34 @@ export function* buildGroundMasksSteps(trees: plan.TreeSpec[], lampSpecs: plan.L
       const lip = pd > 0 ? 0.35 * (1 - Math.max(0, pd - texel / 2) / 0.4) : 0;
       if (lip > ao[j * N + i]) ao[j * N + i] = lip;
     }
+  };
+  for (let j = lj0; j <= lj1; j++) {
+    if (j % 8 === 0) yield;
+    lipRow(j);
   }
 
   const data = new Uint8Array(N * N * 4),
     [rockX, rockZ] = plan.lighthouseRock,
-    byte = (v: number) => Math.round(T.MathUtils.clamp(v, 0, 1) * 255);
+    byte = (v: number) => Math.round(T.MathUtils.clamp(v, 0, 1) * 255),
+    row = (j: number) => {
+      for (let i = 0; i < N; i++) {
+        const x = centre(i),
+          z = centre(j),
+          k = (j * N + i) * 4,
+          offshore = Math.hypot(x, z) - plan.islandRadius(Math.atan2(z, x));
+        const shallow = Math.max(
+          1 - T.MathUtils.smoothstep(offshore, 2.6, 7.5),
+          1 - T.MathUtils.smoothstep(Math.hypot(x - rockX, z - rockZ), 1.5, 4),
+        );
+        data[k] = byte(ao[j * N + i]);
+        data[k + 1] = byte(shallow);
+        data[k + 2] = byte(plan.lawnCore(x, z));
+        data[k + 3] = byte(plan.terrainHeight(x, z) / GROUND_HEIGHT_RANGE);
+      }
+    };
   for (let j = 0; j < N; j++) {
     if (j % 8 === 0) yield;
-    for (let i = 0; i < N; i++) {
-      const x = centre(i),
-        z = centre(j),
-        k = (j * N + i) * 4,
-        offshore = Math.hypot(x, z) - plan.islandRadius(Math.atan2(z, x));
-      const shallow = Math.max(
-        1 - T.MathUtils.smoothstep(offshore, 2.6, 7.5),
-        1 - T.MathUtils.smoothstep(Math.hypot(x - rockX, z - rockZ), 1.5, 4),
-      );
-      data[k] = byte(ao[j * N + i]);
-      data[k + 1] = byte(shallow);
-      data[k + 2] = byte(plan.lawnCore(x, z));
-      data[k + 3] = byte(plan.terrainHeight(x, z) / GROUND_HEIGHT_RANGE);
-    }
+    row(j);
   }
   const texture = new T.DataTexture(data, N, N, T.RGBAFormat, T.UnsignedByteType);
   texture.colorSpace = T.NoColorSpace;

@@ -3,8 +3,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   buildTown,
-  buildTownInPhases,
+  buildTownInSteps,
   followDrift,
+  type LaterId,
   type Model,
   type SkyIsland,
   type Town,
@@ -12,6 +13,8 @@ import {
 import * as plan from './town-plan';
 import { TROPIC_EXTENT, TROPIC_SEEN } from './town-tropic';
 import { createCityInk } from './city-ink';
+import { nextTask } from './next-task';
+import { breathe, createWarmUp, gpuDone, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
 import { createIslandWater, createSeaShadow, MOON_POSITION } from './city-water';
 import { createStreetLighting } from './city-lighting';
 import {
@@ -27,7 +30,7 @@ import {
   followWindows,
 } from './city-atmosphere';
 import { animateResident } from './city-people';
-import { animationFrame } from './town-shared';
+import { animationFrame, finish, type Steps } from './town-shared';
 import {
   hoverPointer,
   pointerMove,
@@ -48,6 +51,13 @@ export type CityOptions = {
    * nothing), and with false once it is back.
    */
   onLost?: (lost: boolean) => void;
+  /** The sky's night (0 to 1) as the town opens, for the shaders of its first frame: day if omitted. */
+  night?: () => number;
+  /**
+   * Whether the page is in a view that shows the neighbour islands (City mode) as the town opens: it
+   * then opens with them, where a reading page's town opens without and builds them behind it.
+   */
+  neighbours?: () => boolean;
 };
 export type CityAPI = {
   select: (id: BuildingId) => void;
@@ -314,6 +324,10 @@ export const SKY_HIT = { above: 2, below: 1.2, band: 0.45, sectors: 32, slack: 0
  * the island and its shadow on the sea are left out. See pickTarget.
  */
 export function addSkyHit(parent: T.Object3D, sky: Pick<SkyIsland, 'land' | 'rock' | 'shell'>) {
+  return finish(addSkyHitSteps(parent, sky));
+}
+/** The same in steps (it measures every vertex of the island), for the town that is on screen meanwhile. */
+function* addSkyHitSteps(parent: T.Object3D, sky: Pick<SkyIsland, 'land' | 'rock' | 'shell'>): Steps<T.Group> {
   const S = plan.SKY,
     H = SKY_HIT,
     material = new T.MeshBasicMaterial({ visible: false }),
@@ -321,12 +335,19 @@ export function addSkyHit(parent: T.Object3D, sky: Pick<SkyIsland, 'land' | 'roc
     v = new T.Vector3();
   hit.name = 'sky-island-hit';
   hit.userData.buildingId = 'sky-island';
-  const each = (group: T.Object3D, visit: (p: T.Vector3) => void) =>
+  const each = function* (group: T.Object3D, visit: (p: T.Vector3) => void): Steps {
+    const meshes: T.Mesh[] = [],
+      some = ({ geometry, matrixWorld }: T.Mesh, from: number) => {
+        const p = geometry.getAttribute('position'),
+          to = Math.min(p.count, from + 4096);
+        for (let i = from; i < to; i++) visit(v.fromBufferAttribute(p, i).applyMatrix4(matrixWorld));
+        return to < p.count;
+      };
     group.traverse((o) => {
-      if (!(o instanceof T.Mesh)) return;
-      const p = o.geometry.getAttribute('position');
-      for (let i = 0; i < p.count; i++) visit(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld));
+      if (o instanceof T.Mesh) meshes.push(o);
     });
+    for (const mesh of meshes) for (let from = 0; some(mesh, from); from += 4096) yield;
+  };
   const slab = new T.Mesh(new T.CylinderGeometry(1, 1, H.above + H.below, 40), material);
   slab.scale.set(S.a + H.slack, 1, S.b + H.slack);
   slab.rotation.y = S.heading;
@@ -335,14 +356,14 @@ export function addSkyHit(parent: T.Object3D, sky: Pick<SkyIsland, 'land' | 'roc
   // The underside (the coping and the rock): each point's height and where it lies in the deck's
   // frame, as shares of the rim's half-axes.
   const under: [number, number, number][] = [];
-  each(sky.rock, (p) => {
+  yield* each(sky.rock, (p) => {
     const [lx, lz] = plan.skyLocal(p.x, p.z);
     under.push([p.y, lx / S.a, lz / S.b]);
   });
+  yield;
   if (under.length) {
     const N = H.sectors,
-      top = Math.max(...under.map(([y]) => y)),
-      lowest = Math.min(...under.map(([y]) => y)),
+      [top, lowest] = under.reduce(([most, least], [y]) => [Math.max(most, y), Math.min(least, y)], [-Infinity, Infinity]),
       bands = Math.floor((top - lowest) / H.band) + 1,
       bandOf = (y: number) => Math.min(bands - 1, Math.floor((top - y) / H.band)),
       reach = Array.from({ length: bands }, () => Array.from({ length: N }, () => 0)),
@@ -356,6 +377,7 @@ export function addSkyHit(parent: T.Object3D, sky: Pick<SkyIsland, 'land' | 'roc
       b[2] = Math.min(b[2], w);
       b[3] = Math.max(b[3], w);
     }
+    yield;
     const centre = box.map(([u0, u1, w0, w1]) => (u0 <= u1 ? [(u0 + u1) / 2, (w0 + w1) / 2] : [0, 0]));
     for (const [y, u, w] of under) {
       const band = bandOf(y),
@@ -364,6 +386,7 @@ export function addSkyHit(parent: T.Object3D, sky: Pick<SkyIsland, 'land' | 'roc
         sector = Math.floor(((angle / (2 * Math.PI) + 1) % 1) * N) % N;
       reach[band][sector] = Math.max(reach[band][sector], Math.hypot(u - cu, w - cw));
     }
+    yield;
     // A sector no point fell in (round the tip, slimmer than the rock's own triangles) takes its nearest neighbours'.
     for (const ring of reach) {
       const own = ring.slice();
@@ -408,13 +431,14 @@ export function addSkyHit(parent: T.Object3D, sky: Pick<SkyIsland, 'land' | 'roc
     bounds.getSize(box.scale);
     hit.add(box);
   };
+  yield;
   const villa = new T.Box3().setFromObject(sky.shell);
   if (!villa.isEmpty()) boxed(villa);
   // What stands on the deck and rises over the slab: one box a cluster. (Over the deck only: what
   // floats beside it, a cloud or a rock, answers as the puffs do, not at all.)
   const tall: T.Box3[] = [],
     over = S.top + H.above - H.slack;
-  each(sky.land, (p) => {
+  yield* each(sky.land, (p) => {
     if (p.y <= over || !plan.onSky(p.x, p.z)) return;
     const { x, z } = p,
       box = tall.find((b) => x > b.min.x - H.near && x < b.max.x + H.near && z > b.min.z - H.near && z < b.max.z + H.near);
@@ -965,26 +989,15 @@ function shadeDistricts(zones: T.Group, night: number) {
     part.material.color.copy(part.userData.color).multiplyScalar(1 - 0.62 * night);
 }
 
-/**
- * A fresh task: everything queued meanwhile (a scroll, a click, a frame of the page) runs
- * first. A posted message, not a timer, so a background tab does not slow the build to a
- * phase a second.
- */
-function nextTask() {
-  return new Promise<void>((resolve) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      resolve();
-    };
-    channel.port2.postMessage(null);
-  });
-}
+/** The page's calls that move the camera or change what it frames: those that wait for the islands with it (patient). */
+const FRAMING = ['select', 'enter', 'reset', 'overview', 'rotate', 'zoom', 'setPlan', 'focusDistrict', 'focusPark', 'focusBuildings', 'setCityMode', 'setYaw', 'setFrameShift'] as const;
 
 /**
- * The town and its renderer. The work is split into tasks (the renderer, each phase of the
- * town, then the studio light and the rest), so the page keeps scrolling and answering
- * while the town goes up instead of freezing for the whole build.
+ * The town and its renderer, made in slices of a few milliseconds, a task each (city-opening), so the
+ * page keeps scrolling and answering while the town goes up: the renderer; the town, while the browser
+ * compiles the first frame's shaders behind it; the scene; and what the first frame needs on the GPU.
+ * Only then is the canvas put on the page. The neighbour islands, which no reading page opens on, are
+ * built the same way afterwards (raiseIslands).
  */
 export async function createCity(
   container: HTMLDivElement,
@@ -1007,14 +1020,26 @@ export async function createCity(
     coarse = window.matchMedia('(pointer: coarse)').matches;
   const tier: 'high' | 'low' =
     coarse || cores <= 4 || memory <= 4 ? 'low' : 'high';
+  // The town goes up from the first moment (the trees wear Glasgow's season; `?season=` previews
+  // another), and the renderer comes as soon as the page has drawn its own first frames: a browser
+  // without WebGL fails there, with little of the town built for nothing.
+  const season = glasgowSeason(new Date(), window.location.search),
+    rising = buildTownInSteps({ season, later: true });
+  let drawn = false;
+  pageDrawn(() => (drawn = true));
+  await inSlices(rising, { stop: () => drawn });
   // The ink pass does its own multisampling; a multisampled default framebuffer would
-  // only add a second full-resolution resolve every frame.
-  const renderer = new T.WebGLRenderer({
-    antialias: false,
-    alpha: true,
-    premultipliedAlpha: false,
-    powerPreference: 'high-performance',
-  });
+  // only add a second full-resolution resolve every frame. (The context is asked for by itself, as
+  // three would, in a task of its own: the GPU may take a while to answer. Refused, it is left to
+  // three, which says so.)
+  const canvas = document.createElement('canvas'),
+    drawing: T.WebGLRendererParameters = { antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' };
+  canvas.style.display = 'block';
+  const context = canvas.getContext('webgl2', { ...drawing, depth: true, stencil: false }) ?? undefined;
+  await nextTask();
+  const renderer = new T.WebGLRenderer({ ...drawing, canvas, context });
+  // (Each shader's first use then asks the GPU for one thing instead of five, and waits for it as often.)
+  renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
   // A soft render needs clean edges: full Retina resolution on capable machines;
   // the frame-time governor still steps down if a device cannot hold it.
   const baseRatio = Math.min(
@@ -1038,22 +1063,27 @@ export async function createCity(
     'aria-label',
     "LIU'S GATE: a small city standing for Liu's Gate. Every chapter is readable on the page.",
   );
-  // The renderer comes first: a browser without WebGL fails here at once, before any of the
-  // town is built for nothing.
-  // The trees wear Glasgow's season (`?season=` previews another).
-  const season = glasgowSeason(new Date(), window.location.search);
-  const phases = buildTownInPhases({ season });
-  let phase = phases.next();
-  while (!phase.done) {
-    await nextTask();
-    phase = phases.next();
-  }
-  const model: Town = phase.value;
-  container.appendChild(renderer.domElement);
   const scene = new T.Scene(),
     // A negative near plane: on tall (phone) frames the bottom edge of an orthographic view
     // starts below sea level, and a positive near plane would cut the sea off there.
     camera = new T.OrthographicCamera(-24, 24, 24, -24, -200, 180);
+  const fog = new T.Fog('#d9e3dd', 72, 150);
+  scene.fog = fog;
+  const ink = createCityInk(renderer, scene, camera, tier === 'low' ? 2 : 4);
+  // The palette is modelled at full Clash saturation; the grade mutes it to a calmer,
+  // contemporary look (sage lawns, grey-blue sea) while accents still read. One number.
+  const SATURATION = 0.72;
+  ink.setSaturation(SATURATION);
+  // The first frame's shaders, compiled by the browser while the town goes up (rehearse), in the light
+  // the sky has now; `strike` clears the rehearsal away.
+  const opensAt = T.MathUtils.clamp(options.night?.() ?? 0, 0, 1);
+  let strike = () => {},
+    rehearsed = false;
+  const rehearsal = (function* (): Steps {
+    strike = yield* rehearse(renderer, ink, { night: opensAt, shadows: tier === 'low' ? 0 : 1 });
+    rehearsed = true;
+  })();
+  const model = (await inSlices(rising, { aside: rehearsal })) as Town;
   const { city, models, walkers, lamps, tram, boat, plane, clocks, animated, parkGroup, parkHit, sky: island, tropic } = model;
   // The tropic island (its land builder's object, town-tropic's TropicIsland): setShown shows or hides
   // all of it at once, its land and the groups handed to it (its building's model root, its garden and
@@ -1068,13 +1098,7 @@ export async function createCity(
     ...clocks.flatMap((clock) => [clock.hour, clock.minute]),
   ]);
   let inspectParts: [T.Object3D, T.Object3D][] = [];
-  const ink = createCityInk(renderer, scene, camera, tier === 'low' ? 2 : 4);
-  // The palette is modelled at full Clash saturation; the grade mutes it to a calmer,
-  // contemporary look (sage lawns, grey-blue sea) while accents still read. One number.
-  const SATURATION = 0.72;
-  ink.setSaturation(SATURATION);
   scene.add(city);
-  await nextTask();
   // Studio light: a pre-filtered room environment gives every surface soft fill and
   // a gentle highlight on rounded edges, the way a C4D/Octane clay render looks.
   // It is baked on the GPU, so it is baked again after a lost context (see contextRestored).
@@ -1087,10 +1111,8 @@ export async function createCity(
     scene.environment = baked.texture;
     return baked;
   }
-  let studio = bakeStudio();
   scene.environmentIntensity = 0.25;
-  const fog = new T.Fog('#d9e3dd', 72, 150);
-  scene.fog = fog;
+  await nextTask();
   const water = createIslandWater(model.waterLevel, -0.5, model.groundMasks);
   city.add(water.bottom, water.mesh);
   // The sky island's shadow on the sea (which takes none): the town's, never the island's own.
@@ -1106,16 +1128,15 @@ export async function createCity(
   });
   // Pointer picking: an invisible box per building, then that building's own meshes (pickTarget).
   city.updateMatrixWorld(true);
-  addHitBoxes(city, models);
+  for (const [id, m] of models) {
+    await nextTask();
+    addHitBoxes(city, new Map([[id, m]]));
+  }
   // The sky island's pointer volume (pickTarget), and its casters: it casts only while the sun's
-  // shadow frames it (followSky), so every Rotate stop shows it alike.
-  const skyPick = { hit: addSkyHit(city, island), root: island.root },
-    skyCasters: T.Mesh[] = [];
-  island.root.traverse((o) => {
-    if (!(o instanceof T.Mesh) || !o.castShadow) return;
-    skyCasters.push(o);
-    o.castShadow = false;
-  });
+  // shadow frames it (followSky), so every Rotate stop shows it alike. (Both once it stands: join.)
+  let skyPick: { hit: T.Object3D; root: T.Object3D } | undefined;
+  const skyCasters: T.Mesh[] = [];
+  island.root.visible = false;
   const sky = new T.HemisphereLight('#bcd4f2', '#7f8f44', 0.85);
   scene.add(sky);
   const sunOffset = new T.Vector3(-16, 32, 20),
@@ -1237,7 +1258,8 @@ export async function createCity(
     });
     sun.shadow.camera.updateProjectionMatrix();
   }
-  const controls = new OrbitControls(camera, renderer.domElement);
+  // (Given the canvas once that is on the page.)
+  const controls = new OrbitControls(camera);
   controls.enableRotate = false;
   controls.enableDamping = true;
   controls.dampingFactor = 0.09;
@@ -1477,6 +1499,8 @@ export async function createCity(
     accentId: HoverTarget = null,
     skyKnown = false,
     frameCost = 0.016,
+    // The time since the last frame that went to stepwise work (s; lend).
+    lent = 0,
     refresh = 1 / 60,
     lastGovern = 0,
     clockChecked = -1e9,
@@ -1530,11 +1554,13 @@ export async function createCity(
     fogGolden: new T.Color('#ecc9a4'),
   };
   const shiftApplied = new T.Vector3();
+  await nextTask();
   // Over the island, the airport and the tropic island (a square of ±66, city-atmosphere's): as dense
   // as it was over ±50, (132 / 100)² as many streaks.
   const weather = createRain(Math.round((tier === 'low' ? 900 : 1700) * 1.7424)),
     gulls = createGulls();
   scene.add(weather.object, gulls.object);
+  await nextTask();
   const target = new T.Vector3(),
     offset = new T.Vector3();
   const zones = buildDistrictZones();
@@ -1557,38 +1583,37 @@ export async function createCity(
   // The People chapter's name tags: each is pinned 0.3 above the top of its home (the
   // chimney pots), over the middle of the house. The chimney stands at one end or at the
   // back, so `pots` (0.3 above the pots themselves) keeps the tag clear of it on screen.
-  const homeTags = Array.from(
-    container.parentElement!.querySelectorAll<HTMLElement>('[data-home-tag]'),
-    (element) => {
-      const root = models.get(element.dataset.homeTag as BuildingId)?.root,
-        anchor = new T.Vector3(),
-        pots = new T.Vector3();
-      if (root) {
-        root.updateWorldMatrix(true, true);
-        const top = new T.Box3().setFromObject(root).max.y;
-        root.getWorldPosition(anchor);
-        anchor.y = top + 0.3;
-        // The middle of the highest vertices: the tops of the chimney pots.
-        const vertex = new T.Vector3();
-        let count = 0;
-        root.traverse((object) => {
-          if (!(object instanceof T.Mesh)) return;
-          const position = object.geometry.getAttribute('position');
-          for (let i = 0; i < position.count; i++) {
-            vertex.fromBufferAttribute(position, i).applyMatrix4(object.matrixWorld);
-            if (vertex.y > top - 0.01) {
-              pots.add(vertex);
-              count++;
-            }
-          }
-        });
-        if (count) pots.divideScalar(count);
-        else pots.copy(anchor);
-        pots.y = top + 0.3;
+  const homeTags: { element: HTMLElement; anchor: T.Vector3; pots: T.Vector3; shown: boolean; placed: string }[] = [];
+  for (const element of container.parentElement!.querySelectorAll<HTMLElement>('[data-home-tag]')) {
+    const root = models.get(element.dataset.homeTag as BuildingId)?.root,
+      anchor = new T.Vector3(),
+      pots = new T.Vector3();
+    if (!root) continue;
+    await nextTask();
+    root.updateWorldMatrix(true, true);
+    const top = new T.Box3().setFromObject(root).max.y;
+    root.getWorldPosition(anchor);
+    anchor.y = top + 0.3;
+    // The middle of the highest vertices: the tops of the chimney pots.
+    const vertex = new T.Vector3();
+    let count = 0;
+    root.traverse((object) => {
+      if (!(object instanceof T.Mesh)) return;
+      const position = object.geometry.getAttribute('position');
+      for (let i = 0; i < position.count; i++) {
+        vertex.fromBufferAttribute(position, i).applyMatrix4(object.matrixWorld);
+        if (vertex.y > top - 0.01) {
+          pots.add(vertex);
+          count++;
+        }
       }
-      return { element, anchor, pots, found: !!root, shown: false, placed: '' };
-    },
-  ).filter((tag) => tag.found);
+    });
+    if (count) pots.divideScalar(count);
+    else pots.copy(anchor);
+    pots.y = top + 0.3;
+    homeTags.push({ element, anchor, pots, shown: false, placed: '' });
+  }
+  await nextTask();
   const tagPoint = new T.Vector3();
   let tagsOn = false;
   let focusedIds: BuildingId[] = [],
@@ -2425,12 +2450,13 @@ export async function createCity(
    * sea (the frame loop lays the pool with skyShown); and the tropic island through its land builder's
    * setShown, which shows or hides it whole with its shelf, shallows and foam, its shadow (it casts in
    * the town's box) drawn again in the very frame it goes or comes; and whether any of it is drawn in
-   * this frame (tropicDrawn), which the next frame's rule asks.
+   * this frame (tropicDrawn), which the next frame's rule asks. An island still going up is in no view
+   * (standing).
    */
   function followIslands() {
-    skyShown = islandShown(skyShown, SKY_HIDES, SKY_EXTENT, SKY_LEAVE, { points: POOL_SQUARE, on: seaShadow.mesh });
+    skyShown = standing('sky-island') && islandShown(skyShown, SKY_HIDES, SKY_EXTENT, SKY_LEAVE, { points: POOL_SQUARE, on: seaShadow.mesh });
     island.root.visible = skyShown;
-    const shown = islandShown(tropicShown, TROPIC_HIDES, TROPIC_SEEN, TROPIC_LEAVE, undefined, tropicDrawn);
+    const shown = standing('tropic-island') && islandShown(tropicShown, TROPIC_HIDES, TROPIC_SEEN, TROPIC_LEAVE, undefined, tropicDrawn);
     if (shown !== tropicShown) {
       tropicShown = shown;
       tropic.setShown(shown);
@@ -2602,8 +2628,10 @@ export async function createCity(
     inspectionAutoFit = true;
     if (autoFocus) fitFocused();
   }
-  const observer = new ResizeObserver(resize);
-  observer.observe(container);
+  // (Told of the size the stage already has first of all: fitting it again then would only clear the canvas.)
+  const observer = new ResizeObserver(() => {
+    if (container.clientWidth !== width || container.clientHeight !== height) resize();
+  });
   const visibilityObserver = new IntersectionObserver(
     ([entry]) => {
       inViewport = entry.isIntersecting;
@@ -2612,7 +2640,6 @@ export async function createCity(
     },
     { rootMargin: '100px' },
   );
-  visibilityObserver.observe(container);
   resize();
   function align() {
     viewOffset(yaw + driftAngle, offset);
@@ -2717,6 +2744,8 @@ export async function createCity(
     targetZoom = camera.zoom;
     lastInteraction = performance.now();
   }
+  // (Before the visitor's hand takes the view over, whatever the page asked of it meanwhile: patient.)
+  controls.addEventListener('start', release);
   controls.addEventListener('start', cancel);
   const ray = new T.Raycaster(),
     mouse = new T.Vector2();
@@ -2907,13 +2936,6 @@ export async function createCity(
       }
     }
   }
-  renderer.domElement.addEventListener('pointerdown', down);
-  renderer.domElement.addEventListener('pointerup', up);
-  renderer.domElement.addEventListener('pointermove', move);
-  renderer.domElement.addEventListener('pointerleave', leave);
-  renderer.domElement.addEventListener('pointercancel', leave);
-  window.addEventListener('blur', leave);
-  document.addEventListener('visibilitychange', leave);
   function setClocks() {
     const hours = glasgowSky().hours;
     for (const clock of clocks) {
@@ -2942,6 +2964,7 @@ export async function createCity(
     if (dt > 0 && dt < 0.05) intervals[intervalCount++ % intervals.length] = dt;
     const blend = reduced ? 1 : 1 - Math.exp(-dt * 5.5);
     if (!paused) time += dt;
+    admitIslands();
     // A wheel or pinch zoom (OrbitControls applies it in its own event handler) is the zoom
     // to keep, so a later re-fit cannot spring back. Zoomed at the view centre, the subject
     // beside the panel stays put; zoomed at the pointer (City mode), the point under the
@@ -3193,7 +3216,10 @@ export async function createCity(
     shadowDirty = false;
     // Governor: sustained slow frames step down the quality ladder; sustained cheap
     // frames step back up, slowly, so the picture settles where the device can hold it.
-    frameCost = T.MathUtils.lerp(frameCost, dt, 0.04);
+    // (Of a frame that shared its time with building or warming up, only this much is known: it costs its
+    // length at the most, and that less the work's time at the least. Between the two, the estimate stands.)
+    frameCost = T.MathUtils.lerp(frameCost, T.MathUtils.clamp(frameCost, dt - lent, dt), 0.04);
+    lent = 0;
     if (now - lastGovern > 2500) {
       if (intervalCount >= 30) {
         const filled = Array.from(intervals.subarray(0, Math.min(intervalCount, intervals.length))).sort((a, b) => a - b);
@@ -3224,14 +3250,18 @@ export async function createCity(
       }
     }
   }
+  /** Stepwise work while the town is on screen has taken `ms` of the time between two frames. */
+  function lend(ms: number) {
+    lent += ms / 1000;
+  }
   /**
    * The lamps joining the scene at dusk, and their shadow going at quality 2, change the shader
    * of every lit material, compiled on the spot in the frame they change: a freeze of 0.1-1 s
    * the first time (Night pressed, a real dusk, Day after a night start). Once the town is on
-   * screen, compile each lighting state's shaders in the background instead.
+   * screen, each lighting state's shaders are compiled in the background instead: those of every
+   * material under `roots`, one a step.
    */
-  let warmTimer = 0;
-  async function warmLighting() {
+  function* lightings(roots: readonly T.Object3D[]): Steps {
     const states: [boolean, boolean][] =
       tier === 'low'
         ? [
@@ -3243,18 +3273,17 @@ export async function createCity(
             [true, true],
             [true, false],
           ];
-    for (const [inScene, shadow] of states) {
-      // Each state's compile call takes a few tens of milliseconds: one at a time, when idle.
-      await new Promise<void>((resolve) =>
-        typeof window.requestIdleCallback === 'function'
-          ? window.requestIdleCallback(() => resolve(), { timeout: 3000 })
-          : window.setTimeout(resolve, 100),
-      );
-      if (disposed) return;
-      let compiled: Promise<unknown> = Promise.resolve();
-      lighting.asIf(inScene, shadow, () => (compiled = ink.compile()));
-      await compiled.catch(() => {});
-    }
+    for (const [inScene, shadow] of states) yield* warmUp.materials(roots, true, (compile) => lighting.asIf(inScene, shadow, compile));
+    yield* programsReady(renderer, true);
+  }
+  let warmTimer = 0;
+  async function warmLighting() {
+    const steps = (function* (): Steps {
+      // (The islands come first: they are on their way to being seen.)
+      while (awaited.size > landed.size && !gaveUp) yield WAITING;
+      yield* lightings([scene]);
+    })();
+    await inSlices(steps, { pause: () => breathe(() => false), stop: () => disposed, spent: lend });
   }
   /**
    * A lost GPU context (a phone putting the tab away, a GPU reset) comes back with three's
@@ -3277,10 +3306,192 @@ export async function createCity(
     warmTimer = 0;
     options.onLost?.(false);
   }
+
+  /* ---------------------------------------------------------------- */
+  /* The neighbour islands, built after the town                        */
+  /* ---------------------------------------------------------------- */
+  const warmUp = createWarmUp(renderer, scene, ink);
+  /**
+   * The islands the town still waits for (model.later): in no view, whatever the rule says (standing),
+   * until they have `landed`, built and ready on the GPU, and a frame comes that doesn't show them come
+   * (admitIslands). And the page's framing calls that wait with them (patient).
+   */
+  const awaited = new Set<BuildingId>(model.later.map((place) => place.id)),
+    landed = new Set<LaterId>(),
+    kept: (() => void)[] = [],
+    standing = (id: LaterId) => !awaited.has(id);
+  /**
+   * Each of them as the scene knows it: the frames that hide it (islandHidden's `hides`), whether any of
+   * it, or of what it lays on the sea, is in this one, and what else it needs to join the town.
+   */
+  const neighbours: Record<LaterId, { hides: ReadonlySet<BuildingId>; inFrame: () => boolean; join?: () => Steps }> = {
+    'sky-island': {
+      hides: SKY_HIDES,
+      inFrame: () => Math.max(islandOnScreen(SKY_EXTENT).reach, islandOnScreen(POOL_SQUARE, seaShadow.mesh.matrixWorld).reach) > SKY_LEAVE.edge,
+      *join() {
+        skyPick = { hit: yield* addSkyHitSteps(city, island), root: island.root };
+        island.root.traverse((o) => {
+          if (!(o instanceof T.Mesh) || !o.castShadow) return;
+          skyCasters.push(o);
+          o.castShadow = false;
+        });
+      },
+    },
+    'tropic-island': {
+      hides: TROPIC_HIDES,
+      inFrame: () => islandOnScreen(TROPIC_SEEN).reach > TROPIC_LEAVE.edge,
+    },
+  };
+  // The town is ready to be drawn (and so are the lights the islands' shaders are compiled in).
+  let ready = false,
+    // An island could not be built: the town does without the ones still to come, and nothing waits for them.
+    gaveUp = false;
+  /**
+   * The islands built, one after the other, each handed to the town hidden (its groups, its moving
+   * parts, its building), made ready on the GPU there, and landed. Last, the lamps' shaders for what is
+   * theirs alone.
+   */
+  function* raiseIslands(): Steps {
+    const groups: T.Object3D[] = [];
+    for (const { id, build } of model.later) {
+      const built = yield* build();
+      groups.push(...built.groups);
+      city.add(...built.groups);
+      for (const g of built.groups) g.updateMatrixWorld(true);
+      yield;
+      if (built.model) {
+        models.set(id, built.model);
+        addHitBoxes(city, new Map([[id, built.model]]));
+        yield;
+      }
+      yield* neighbours[id].join?.() ?? [];
+      yield;
+      for (const entry of built.animated) {
+        // (Posed for now: some make a material of their own the first time.)
+        entry.update(time, night, rain, animationFrame(paused, reduced, 0));
+        animated.push(entry);
+        movingParts.add(entry.object);
+        if (entry.object.userData.followsDrift) driftFollowers.push(entry.object);
+        yield;
+      }
+      while (!ready) yield WAITING;
+      yield* warmUp.materials(built.groups, true);
+      yield* programsReady(renderer, skyKnown);
+      yield* warmUp.buffers(built.groups, true);
+      landed.add(id);
+      // (No frame comes to let it in while nobody looks.)
+      if (!skyKnown || document.hidden || !inViewport) admitIslands();
+      yield;
+    }
+    yield* lightings(groups);
+  }
+  /**
+   * The islands that have landed come into the town, each in a frame that doesn't show it come: while
+   * nobody looks (before the first frame, in a hidden tab, the stage scrolled away, Inspect's building
+   * alone in it), where the rule hides it or it is out of the frame, under the visitor's hand as it moves
+   * the view (as a hidden one comes back), or as the camera that waited for them all sets off. With
+   * the last of them the calls that waited are made.
+   */
+  function admitIslands() {
+    if (!landed.size) return;
+    const unseen = !skyKnown || document.hidden || !inViewport || !!inspect || (kept.length > 0 && landed.size === awaited.size),
+      inHand = !tween && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8);
+    camera.updateMatrixWorld();
+    for (const id of landed) {
+      if (!unseen && !inHand && !islandHidden(neighbours[id].hides) && neighbours[id].inFrame()) continue;
+      landed.delete(id);
+      awaited.delete(id);
+    }
+    if (!awaited.size) release();
+  }
+  /** Whether the visitor waits for the islands: in City mode or on the way there, or with the view in their own hands. */
+  const visitorWaits = () => awaited.size > landed.size && skyKnown && (kept.length > 0 || cityMode || !(autoFocus || parkSelected));
+  /** The calls that waited, made now, in their order. */
+  function release() {
+    for (const call of kept.splice(0)) call();
+  }
+  /**
+   * The page's calls, of which those that frame the view wait while it would show an island that is
+   * still going up: City mode's, and a zoom's (it hands the visitor the opening view, and the islands
+   * come into it). The town and its camera stay as they are until then, and set off as if the call had
+   * only just come, so a visitor who is faster than the build never sees the sea without the islands,
+   * nor one of them pop up. (The page itself answers at once, and the visitor's own hand on the map
+   * never waits: OrbitControls' 'start' releases them.)
+   */
+  function patient(calls: CityAPI): CityAPI {
+    const waiting = { ...calls };
+    for (const name of FRAMING) {
+      const call = calls[name] as (...args: unknown[]) => void;
+      Object.assign(waiting, {
+        [name]: (...args: unknown[]) => {
+          const mode = name === 'setCityMode' ? !!args[0] : cityMode;
+          if (awaited.size && !gaveUp && (kept.length || mode || name === 'zoom')) kept.push(() => call(...args));
+          else call(...args);
+          // (Back to reading before they stood: its views do without them.)
+          if (name === 'setCityMode' && !mode) release();
+        },
+      });
+    }
+    return waiting;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The first frame, made ready                                        */
+  /* ---------------------------------------------------------------- */
+  const islands = raiseIslands();
+  // The rehearsal's shaders first: while the browser still compiles them (a first visit's takes it a
+  // second or more), the islands go up.
+  await inSlices(islands, { aside: rehearsal, stop: () => rehearsed });
+  let studio = bakeStudio();
   renderer.domElement.addEventListener('webglcontextlost', contextLost);
   renderer.domElement.addEventListener('webglcontextrestored', contextRestored);
+  await nextTask();
+  // Everything as the first frame will have it: the lamps, the gulls, the moving parts.
+  lighting.update(opensAt, false);
+  gulls.object.visible = gullPresence(opensAt, 0) > 0.001;
+  for (const entry of animated) entry.update(0, opensAt, 0, animationFrame(paused, reduced, 0));
+  await inSlices(
+    (function* (): Steps {
+      yield* warmUp.materials([scene]);
+      yield* programsReady(renderer);
+      strike();
+      yield;
+      yield* warmUp.buffers([scene]);
+      yield;
+      warmUp.shadows();
+      yield;
+      if (!renderer.getContext().isContextLost()) ink.dress();
+      ready = true;
+    })(),
+  );
+  // (While the GPU works through that, the islands go up; and all of them, for a page in City mode.)
+  const through = gpuDone(renderer);
+  await inSlices(islands, { stop: () => through() && !(awaited.size && options.neighbours?.()) });
+  while (!through()) await moment(4);
+
+  // The canvas on the page, and the page's hands on it.
+  if (container.clientWidth !== width || container.clientHeight !== height) resize();
+  container.appendChild(renderer.domElement);
+  controls.connect(renderer.domElement);
+  // (connect() takes every touch gesture for the map: back to the page's share of them.)
+  setCityMode(cityMode);
+  observer.observe(container);
+  visibilityObserver.observe(container);
+  renderer.domElement.addEventListener('pointerdown', down);
+  renderer.domElement.addEventListener('pointerup', up);
+  renderer.domElement.addEventListener('pointermove', move);
+  renderer.domElement.addEventListener('pointerleave', leave);
+  renderer.domElement.addEventListener('pointercancel', leave);
+  window.addEventListener('blur', leave);
+  document.addEventListener('visibilitychange', leave);
+  if (renderer.getContext().isContextLost()) contextLost();
   setClocks();
   raf = requestAnimationFrame(frame);
+  inSlices(islands, { pause: () => breathe(visitorWaits), stop: () => disposed, spent: lend }).catch((error) => {
+    console.error(error);
+    gaveUp = true;
+    release();
+  });
   const api: CityAPI = {
     select,
     enter(id) {
@@ -3484,6 +3695,7 @@ export async function createCity(
       visibilityObserver.disconnect();
       renderer.domElement.removeEventListener('wheel', wheelIntent, true);
       renderer.domElement.removeEventListener('pointerdown', touchIntent, true);
+      controls.removeEventListener('start', release);
       controls.removeEventListener('start', cancel);
       controls.dispose();
       renderer.domElement.removeEventListener('pointerdown', down);
@@ -3530,7 +3742,7 @@ export async function createCity(
       model,
       api,
       frameCost: () => frameCost,
-      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
+      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, awaited: [...awaited], landed: [...landed], kept: kept.length, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
       /** Advance n frames of ~16.7 ms, updating and rendering regardless of visibility. */
       tick(frames = 1) {
         let t = last || performance.now();
@@ -3543,5 +3755,5 @@ export async function createCity(
       /** Town time and the plane's clock. */
       time: () => ({ time, planeTime }),
     };
-  return api;
+  return patient(api);
 }

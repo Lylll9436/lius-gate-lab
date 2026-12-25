@@ -512,60 +512,67 @@ export function createBatchSteps(ctx: TownContext) {
       const pattern = solid && k !== 'glass' ? surfacePattern(k) : 0;
       // Dressed stone (cornices, quoins, sills, rocks): each piece a shade of its own, within 2.5%.
       const piece = k === 'stone' && solid ? 1 + 0.05 * (plan.hash(bb.min.x * 12.9898 + bb.min.y * 78.233 + bb.min.z * 37.719) - 0.5) : 1;
-      for (let i = 0; i < count; i++) {
-        if ((i & 511) === 511) yield;
-        let h = BAKE_RANGE,
-          eave = BAKE_RANGE,
-          corner = CORNER_REACH,
-          shade = piece,
-          warm = 0;
-        if (solid) {
-          const px = positions.getX(i),
-            py = positions.getY(i),
-            pz = positions.getZ(i),
-            nx = normals.getX(i),
-            ny = normals.getY(i),
-            nz = normals.getZ(i);
-          // Height above the ground (or the mover's floor), for the contact and the top-lit gradient.
-          let above = py;
-          if (mode === 'local') above = py - localFloor;
-          else if (mode === 'terrain') {
-            world.set(px, py, pz).applyMatrix4(g.matrixWorld);
-            above = world.y - floor(world.x, world.z);
-          }
-          heights[i] = above;
-          if (corners && ny > -0.6) corner = cornerAt(o.id, px, py, pz, nx, ny, nz);
-          // Contact: height above the ground; eave: depth below the nearest overhang.
-          if (mode !== 'none' && ny < 0.6) {
-            h = above;
-            if (Math.abs(ny) < 0.6) {
-              const qx = px + nx * 0.08,
-                qz = pz + nz * 0.08;
-              for (const c of caps.get(cellOf(qx, qz)) ?? [])
-                if (c.id !== o.id && (!c.bay || o.userData.bay) && c.top > py - 0.06 && qx >= c.box.min.x && qx <= c.box.max.x && qz >= c.box.min.z && qz <= c.box.max.z)
-                  eave = Math.min(eave, Math.max(0, c.top - py));
+      // (A plain function, a few hundred vertices a call: the engine never settles a loop that a
+      // generator leaves and comes back to, and this is the build's longest.)
+      const shadeSome = (from: number, to: number) => {
+        for (let i = from; i < to; i++) {
+          let h = BAKE_RANGE,
+            eave = BAKE_RANGE,
+            corner = CORNER_REACH,
+            shade = piece,
+            warm = 0;
+          if (solid) {
+            const px = positions.getX(i),
+              py = positions.getY(i),
+              pz = positions.getZ(i),
+              nx = normals.getX(i),
+              ny = normals.getY(i),
+              nz = normals.getZ(i);
+            // Height above the ground (or the mover's floor), for the contact and the top-lit gradient.
+            let above = py;
+            if (mode === 'local') above = py - localFloor;
+            else if (mode === 'terrain') {
+              world.set(px, py, pz).applyMatrix4(g.matrixWorld);
+              above = world.y - floor(world.x, world.z);
             }
-          }
-          // Bright tops, bevels that catch the light (mesh-local normals), glass that brightens upwards.
-          if (ny > 0.6) shade *= 1.04;
-          if (rounded) {
-            const e = 1 - Math.max(Math.abs(meshNormals.getX(i)), Math.abs(meshNormals.getY(i)), Math.abs(meshNormals.getZ(i)));
-            if (ny < -0.2) shade *= 1 - 0.35 * e;
-            else {
-              const lift = 0.35 * e * T.MathUtils.clamp(ny * 0.8 + 0.4, 0, 1);
-              shade *= 1 + lift;
-              warm = lift * 0.3;
+            heights[i] = above;
+            if (corners && ny > -0.6) corner = cornerAt(o.id, px, py, pz, nx, ny, nz);
+            // Contact: height above the ground; eave: depth below the nearest overhang.
+            if (mode !== 'none' && ny < 0.6) {
+              h = above;
+              if (Math.abs(ny) < 0.6) {
+                const qx = px + nx * 0.08,
+                  qz = pz + nz * 0.08;
+                for (const c of caps.get(cellOf(qx, qz)) ?? [])
+                  if (c.id !== o.id && (!c.bay || o.userData.bay) && c.top > py - 0.06 && qx >= c.box.min.x && qx <= c.box.max.x && qz >= c.box.min.z && qz <= c.box.max.z)
+                    eave = Math.min(eave, Math.max(0, c.top - py));
+              }
             }
+            // Bright tops, bevels that catch the light (mesh-local normals), glass that brightens upwards.
+            if (ny > 0.6) shade *= 1.04;
+            if (rounded) {
+              const e = 1 - Math.max(Math.abs(meshNormals.getX(i)), Math.abs(meshNormals.getY(i)), Math.abs(meshNormals.getZ(i)));
+              if (ny < -0.2) shade *= 1 - 0.35 * e;
+              else {
+                const lift = 0.35 * e * T.MathUtils.clamp(ny * 0.8 + 0.4, 0, 1);
+                shade *= 1 + lift;
+                warm = lift * 0.3;
+              }
+            }
+            if (k === 'glass' && !o.userData.flatGlass) shade *= T.MathUtils.lerp(0.7, 1.15, (py - bb.min.y) / span);
           }
-          if (k === 'glass' && !o.userData.flatGlass) shade *= T.MathUtils.lerp(0.7, 1.15, (py - bb.min.y) / span);
+          bake[i * 4] = Math.round(T.MathUtils.clamp(h / BAKE_RANGE, 0, 1) * 255);
+          bake[i * 4 + 1] = Math.round(T.MathUtils.clamp(eave / BAKE_RANGE, 0, 1) * 255);
+          bake[i * 4 + 2] = Math.round(T.MathUtils.clamp(corner / CORNER_REACH, 0, 1) * 255);
+          bake[i * 4 + 3] = pattern;
+          colors[i * 3] = source.color.r * (previous ? previous.getX(i) : 1) * shade * (1 + warm);
+          colors[i * 3 + 1] = source.color.g * (previous ? previous.getY(i) : 1) * shade;
+          colors[i * 3 + 2] = source.color.b * (previous ? previous.getZ(i) : 1) * shade * (1 - 0.6 * warm);
         }
-        bake[i * 4] = Math.round(T.MathUtils.clamp(h / BAKE_RANGE, 0, 1) * 255);
-        bake[i * 4 + 1] = Math.round(T.MathUtils.clamp(eave / BAKE_RANGE, 0, 1) * 255);
-        bake[i * 4 + 2] = Math.round(T.MathUtils.clamp(corner / CORNER_REACH, 0, 1) * 255);
-        bake[i * 4 + 3] = pattern;
-        colors[i * 3] = source.color.r * (previous ? previous.getX(i) : 1) * shade * (1 + warm);
-        colors[i * 3 + 1] = source.color.g * (previous ? previous.getY(i) : 1) * shade;
-        colors[i * 3 + 2] = source.color.b * (previous ? previous.getZ(i) : 1) * shade * (1 - 0.6 * warm);
+      };
+      for (let from = 0; from < count; from += 512) {
+        if (from) yield;
+        shadeSome(from, Math.min(count, from + 512));
       }
       geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
       geometry.setAttribute('aBake', new T.BufferAttribute(bake, 4, true));

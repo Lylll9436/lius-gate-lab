@@ -244,12 +244,15 @@ export function sculpt(min: V3, max: V3, h: number) {
       j0 = lo(s.min[1], min[1]), j1 = hi(s.max[1], min[1], ny),
       k0 = lo(s.min[2], min[2]), k1 = hi(s.max[2], min[2], nz);
     // (About as many samples between two places to leave off, whatever the solid's size.)
-    const rows = Math.max(1, Math.ceil(4000 / Math.max(1, (i1 - i0 + 1) * (j1 - j0 + 1))));
+    const rows = Math.max(1, Math.ceil(4000 / Math.max(1, (i1 - i0 + 1) * (j1 - j0 + 1)))),
+      layer = (kk: number) => {
+        for (let j = j0; j <= j1; j++)
+          for (let i = i0, n = at(i0, j, kk); i <= i1; i++, n++)
+            v[n] = op(v[n], s.d(min[0] + i * h, min[1] + j * h, min[2] + kk * h));
+      };
     for (let kk = k0; kk <= k1; kk++) {
       if (kk > k0 && (kk - k0) % rows === 0) yield;
-      for (let j = j0; j <= j1; j++)
-        for (let i = i0, n = at(i0, j, kk); i <= i1; i++, n++)
-          v[n] = op(v[n], s.d(min[0] + i * h, min[1] + j * h, min[2] + kk * h));
+      layer(kk);
     }
   }
   const apply = (s: Shape, k: number, kind: 'add' | 'cut' | 'layer', g = 0) => finish(applySteps(s, k, kind, g));

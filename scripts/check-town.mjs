@@ -33,6 +33,9 @@ for (const name of [
   'use-sky',
   'city-atmosphere',
   ...(await fs.readdir(path.join(root, 'app'))).filter((f) => /^town-[\w-]+\.ts$/.test(f)).map((f) => f.slice(0, -3)).sort(),
+  'chapter-bearings',
+  'next-task',
+  'city-opening',
   'city-scene',
 ]) {
   const source = await fs.readFile(
@@ -867,6 +870,103 @@ assert.deepEqual(
   [meshes, triangles, models.size, walkers.length],
   'Built in phases, the town is the same town.',
 );
+// The page builds it in steps of a few milliseconds (a frame, a scroll or a click never waits for more
+// than one or two of them), and leaves the neighbour islands out, which the opening view hides, to build
+// them one after the other once the town is on screen (the town's `later`, hidden as the scene has the
+// tropic island by then). In the end it is the same town: every mesh of it in the same place of its
+// ground's own order, vertex by vertex, every pane with its own light, the ground masks and all. And
+// every step stays under a frame of a 60 Hz screen (timed builds, above: each step at its fastest of
+// three runs).
+let stepReport;
+{
+  const { buildTownInSteps } = await load('town-build'),
+    STEP = 16,
+    runs = [],
+    names = [];
+  let town;
+  for (let run = 0; run < 3; run++) {
+    const times = [],
+      drive = (steps, what) => {
+        for (;;) {
+          const begin = performance.now(),
+            step = steps.next();
+          times.push(performance.now() - begin);
+          if (!run) names.push(what);
+          if (step.done) return step.value;
+        }
+      },
+      before = yardstick(),
+      built = drive(buildTownInSteps({ later: true }), 'the town');
+    built.tropic.setShown(false);
+    assert.deepEqual(built.later.map((place) => place.id), ['sky-island', 'tropic-island'], 'The neighbour islands built later, and their order (it sets which pane claims which time of the night).');
+    for (const id of built.later.map((place) => place.id)) assert(!built.models.has(id), `The town built without ${id} has a model of it.`);
+    built.city.traverse((o) => assert(!['sky-island', 'tropic-land'].includes(o.name), `The town built without its neighbour islands has ${o.name} in it.`));
+    for (const place of built.later) {
+      const { groups, animated, model } = drive(place.build(), place.id);
+      built.city.add(...groups);
+      built.animated.push(...animated);
+      if (model) built.models.set(place.id, model);
+    }
+    built.tropic.setShown(true);
+    const after = yardstick();
+    times.forEach((ms, k) => (runs[k] ??= []).push(atPace(ms, before, after)));
+    town ??= built;
+  }
+  const steps = runs.map(fastestOf),
+    slowest = steps.reduce((k, t, i) => (t.paced > steps[k].paced ? i : k), 0);
+  inTime(`Step ${slowest} of ${steps.length} (of ${names[slowest]}'s)`, steps[slowest], STEP);
+  // Each ground's meshes, in the order they were made.
+  const GROUNDS = ['sky-island', 'tropic-land', 'building-tropic-island', 'tropic-garden', 'tropic-figure'],
+    grounds = (of) => {
+      const meshesOf = new Map(['town', ...GROUNDS].map((name) => [name, []]));
+      of.city.updateMatrixWorld(true);
+      of.city.traverse((o) => {
+        if (!o.isMesh) return;
+        let ground = 'town';
+        for (let p = o; p; p = p.parent) if (GROUNDS.includes(p.name)) ground = p.name;
+        meshesOf.get(ground).push(o);
+      });
+      return meshesOf;
+    },
+    look = ({ name, material: m, castShadow, receiveShadow, renderOrder, visible, matrixWorld }) =>
+      JSON.stringify([name, m.type, m.name, m.userData.surfaceKind, m.color?.getHex(), m.side, m.transparent, m.depthWrite, m.vertexColors, castShadow, receiveShadow, renderOrder, visible, matrixWorld.elements]),
+    // An attribute's (or the index's) own bytes, and how they are read.
+    bytes = (a) => {
+      const { array } = a.data ?? a;
+      return [Buffer.from(array.buffer, array.byteOffset, array.byteLength), `${array.constructor.name} ${a.itemSize} ${a.normalized}`];
+    },
+    parts = ({ geometry: g }) => ({ ...g.attributes, ...(g.index && { index: g.index }) }),
+    atOnce = grounds(phased),
+    later = grounds(town);
+  let compared = 0;
+  for (const [ground, meshes] of atOnce) {
+    assert(meshes.length > 0, `The town built at once has no ${ground}.`);
+    assert.equal(later.get(ground).length, meshes.length, `Built with its islands later, the town has another number of meshes in ${ground}.`);
+    meshes.forEach((a, k) => {
+      const b = later.get(ground)[k],
+        what = `Built with its islands later, mesh ${k} of ${ground} (${a.name || a.material.name || a.material.type})`;
+      assert.equal(look(b), look(a), `${what} is another.`);
+      const pa = parts(a),
+        pb = parts(b);
+      assert.deepEqual(Object.keys(pb).sort(), Object.keys(pa).sort(), `${what} has other vertex data.`);
+      for (const name of Object.keys(pa)) {
+        const [x, how] = bytes(pa[name]),
+          [y, also] = bytes(pb[name]);
+        assert(how === also && x.equals(y), `${what} differs in its ${name}.`);
+      }
+      compared++;
+    });
+  }
+  const panes = (of) => of.windows.map((w) => JSON.stringify([w.role, w.place, w.at.toArray(), w.light])).sort();
+  assert.deepEqual(panes(town), panes(phased), 'Built with its islands later, the town has panes that are lit at other times.');
+  assert(bytes({ array: town.groundMasks.image.data })[0].equals(bytes({ array: phased.groundMasks.image.data })[0]), 'Built with its islands later, the town has other ground masks.');
+  assert.deepEqual(
+    [town.animated.length, town.lamps.length, town.clocks.length, [...town.models.keys()].sort()],
+    [phased.animated.length, phased.lamps.length, phased.clocks.length, [...phased.models.keys()].sort()],
+    'Built with its islands later, the town has other moving parts, lamps, clocks or models.',
+  );
+  stepReport = `or in ${steps.length} steps, the longest ${steps[slowest].paced.toFixed(1)} ms at the limits' pace, its neighbour islands after it, the same ${compared} meshes vertex by vertex`;
+}
 // The visitor's pan limit holds the target within PAN.lift of the subject's ground, sliding it along
 // the line of sight past that (city-scene's holdPan): a pick's framing (its building's middle) and
 // Inspect's never stand that high, so a glide's end never slides the camera.
@@ -13340,5 +13440,5 @@ let filipReport = '';
   }
 }
 console.log(
-  `Town checks passed: ${buildings.length} sites (8 on the island, the airport on its own island off the north shore, with its road, causeway, Departures Hall, hangar and a plane on its stand, the sky island off the north-west headland: ${skyReport}, and ${tropicReport}; and ${filipReport}), ${districts.length} plan districts above the paving around their places, ${trees.length} trees off the streets, a boat that stays afloat, ${meshes} meshes / ${Math.round(triangles)} triangles built in ${Math.round(ms)} ms (or in ${phaseNames.length + 1} phases of at most ${Math.round(longestPhase)} ms), one shell per building with a fitted close-up, clickable buildings that answer for what the pointer is on, open sea, a lighthouse beam that stays over it, windows lit pane by pane that go out one at a time through the night, a balloon out over the shore, traffic signals in the UK sequence that the tram and the cyclist stop for at red and go on at green, trees that keep the season and a low golden-hour sun.`,
+  `Town checks passed: ${buildings.length} sites (8 on the island, the airport on its own island off the north shore, with its road, causeway, Departures Hall, hangar and a plane on its stand, the sky island off the north-west headland: ${skyReport}, and ${tropicReport}; and ${filipReport}), ${districts.length} plan districts above the paving around their places, ${trees.length} trees off the streets, a boat that stays afloat, ${meshes} meshes / ${Math.round(triangles)} triangles built in ${Math.round(ms)} ms (or in ${phaseNames.length + 1} phases of at most ${Math.round(longestPhase)} ms, ${stepReport}), one shell per building with a fitted close-up, clickable buildings that answer for what the pointer is on, open sea, a lighthouse beam that stays over it, windows lit pane by pane that go out one at a time through the night, a balloon out over the shore, traffic signals in the UK sequence that the tram and the cyclist stop for at red and go on at green, trees that keep the season and a low golden-hour sun.`,
 );
