@@ -668,10 +668,11 @@ export const sites: Record<BuildingId, Site> = {
   },
   // The cuy island, on the sea off the east shore (not onIsland): the model's root at the island's
   // middle, as the tropic island's, so the zoo is built in the island's own frame, front due south; w
-  // and d are the box about its middle that holds its waterline, height the top of its house. STUB
-  // numbers, typed out: the land's own (its middle, its coast's span, its house's top) take their
-  // place when it is built.
-  'cuy-island': { id: 'cuy-island', x: 57, z: 4, rotation: 0, w: 27.5, d: 23.4, height: 5 },
+  // and d are the box about its middle that holds its waterline, height the top of its house. The
+  // island's plan is a module of its own (cuy-plan: CUY its middle, its coast's span), which this one
+  // never imports, so that it does not weigh on the page's first download: the numbers are typed out
+  // here, and check-town holds them to it.
+  'cuy-island': { id: 'cuy-island', x: 56, z: 12.5, rotation: 0, w: 26.51, d: 23.04, height: 5 },
   'research-studio': { id: 'research-studio', x: 10.2, z: -5, rotation: -Math.PI / 2, w: 5.6, d: 5.2, height: 5 },
   'city-archive': { id: 'city-archive', x: 9.4, z: 9.2, rotation: -Math.PI / 2, w: 6.2, d: 4.8, height: 4.2 },
   // On the airport's island (onAirport, not onIsland): the Departures Hall (x -1.6..2.6, centred on

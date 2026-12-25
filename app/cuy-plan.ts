@@ -1,0 +1,335 @@
+import { seaIsland, type SeaCoast } from './town-plan';
+
+/** The zoo island's datum and coast (concept B's), a sea island of the plan's own kind. */
+export const CUY = { x: 56, z: 12.5, a: 12.7, b: 10.4, beach: 2.89, rocky: 0.85 };
+export const CUY_COAST: SeaCoast = {
+  waves: [[0.14, 2, 0.7], [0.12, 5, 1.9], [0.07, 7, 0.4]],
+  features: [
+    { name: 'costa', bearing: -1.12, swell: 1.05, width: 0.4, sand: 0.5 },
+    { name: 'pool point', bearing: -0.5, swell: 0.55, width: 0.2, sand: 0.2 },
+    { name: 'arrival bay', bearing: 0.36, swell: -1.0, width: 0.34, sand: 0.25 },
+    { name: 'selva', bearing: 1.62, swell: 0.75, width: 0.55, sand: 0.1 },
+    { name: 'selva south', bearing: 0.98, swell: 0.55, width: 0.2, sand: 0.3 },
+    { name: 'east mouth', bearing: 2.56, swell: -1.25, width: 0.27, sand: 0.05 },
+    { name: 'sierra', bearing: -2.92, swell: 1.25, width: 0.44, sand: 0 },
+    { name: 'west mouth', bearing: -1.98, swell: -1.35, width: 0.26, sand: 0.05 },
+  ],
+  loose: 0.3,
+  turf: [0.14, 4, 1.3],
+  sandy: 1.55,
+};
+export const CUY_ROCKY = [{ bearing: -2.86, half: 0.62, ease: 0.3 }, { bearing: -0.72, half: 0.3, ease: 0.3 }];
+export const cuy = seaIsland(CUY, CUY_COAST, CUY_ROCKY, 112);
+
+/* ------------------------------------------------------------------ */
+/* CUY island, concept B "Three Perus": the plan (a design sketch)      */
+/* ------------------------------------------------------------------ */
+/*
+ * Everything is in the island's own frame (origin its middle, +x east, +z south). One round plaza is the
+ * hub. From it the three regions of Peru open as three sectors: COSTA (west: desert sand and a sea pool),
+ * SIERRA (north: three stepped terraces round the plaza like a theatre, the cuys' town on the lower two and
+ * the alpacas' meadow on the third) and SELVA (east: a dense pocket of forest and an open aviary). Sea water
+ * runs in at two bays and meets in a basin under the plaza's north rim, so the Sierra stands across a moat;
+ * the arrival's axis parts the desert from the forest on the south. The loop walk leaves the plaza west and
+ * comes back to it from the east, and changes its ground in every region.
+ *
+ * Polar places are given round the plaza's middle: `phi` from the axis (straight on from the arrival, about
+ * north-north-west), positive toward the east; `r` out from the plaza's middle.
+ */
+export type XZ = [number, number];
+const { sin, cos, hypot, PI, max, min, abs, atan2, sqrt } = Math;
+const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
+export const ease = (t: number) => ((t = clamp01(t)), t * t * (3 - 2 * t));
+/** A ramp with soft ends, no steeper than about 1.25 times an even one. */
+const ramp = (t: number) => ((t = clamp01(t)), 0.5 * t + 0.5 * ease(t));
+
+/* ---- the hub ---- */
+export const PLAZA = { x: 0.6, z: 0.6, r: 2.3, y: 0.3 };
+/** The arrival's bearing from the plaza (0 south, pi/2 east): the jetty, the gate and the plaza on one line, the cuys' square straight on. */
+export const AXIS = 0.5;
+export const polar = (phi: number, r: number): XZ => {
+  const b = AXIS + PI - phi;
+  return [PLAZA.x + r * sin(b), PLAZA.z + r * cos(b)];
+};
+export function toPolar(x: number, z: number) {
+  const dx = x - PLAZA.x,
+    dz = z - PLAZA.z,
+    r = hypot(dx, dz);
+  let phi = AXIS + PI - atan2(dx, dz);
+  while (phi > PI) phi -= 2 * PI;
+  while (phi <= -PI) phi += 2 * PI;
+  return { phi, r };
+}
+/** The bearing (rotation.y of a thing whose front is +z) that looks from a place at `phi` back at the plaza's middle. */
+export const inward = (phi: number) => AXIS - phi;
+/** A point `s` to the east of the axis and `t` up it (toward the Sierra) from the plaza's middle: the frame of the plaza's inlay and of the cuys' bridge. */
+export const axial = (s: number, t: number): XZ => onAxis(-t, s);
+/** The point t along the arrival's axis, out from the plaza's middle, and `s` to its east. */
+export const onAxis = (t: number, s = 0): XZ => [PLAZA.x + t * sin(AXIS) + s * cos(AXIS), PLAZA.z + t * cos(AXIS) - s * sin(AXIS)];
+
+/* ---- signed distances ---- */
+export type Field = (x: number, z: number) => number;
+export const disc = (cx: number, cz: number, r: number): Field => (x, z) => hypot(x - cx, z - cz) - r;
+export function segment(x: number, z: number, a: XZ, b: XZ) {
+  const dx = b[0] - a[0],
+    dz = b[1] - a[1],
+    t = clamp01(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1));
+  return { d: hypot(x - a[0] - dx * t, z - a[1] - dz * t), t };
+}
+/** Distance to a line with a half-width at each of its points (evenly between them). */
+export const stroke = (line: XZ[], half: number | number[]): Field => {
+  const h = (i: number) => (typeof half === 'number' ? half : half[min(half.length - 1, i)]);
+  const run = 8,
+    runs = Array.from({ length: Math.ceil((line.length - 1) / run) }, (_, k) => {
+      const from = k * run,
+        to = min(line.length - 1, from + run);
+      let [cx, cz, r, w] = [0, 0, 0, 0];
+      for (let i = from; i <= to; i++) [cx, cz] = [cx + line[i][0] / (to - from + 1), cz + line[i][1] / (to - from + 1)];
+      for (let i = from; i <= to; i++) [r, w] = [max(r, hypot(line[i][0] - cx, line[i][1] - cz)), max(w, h(i))];
+      return { from, to, cx, cz, reach: r + w, low: 0 };
+    });
+  return (x, z) => {
+    let best = Infinity,
+      first = 0,
+      least = Infinity;
+    for (let k = 0; k < runs.length; k++) {
+      const c = runs[k],
+        d = (c.low = hypot(x - c.cx, z - c.cz) - c.reach);
+      if (d < least) [least, first] = [d, k];
+    }
+    const over = (c: (typeof runs)[number]) => {
+      for (let i = c.from; i < c.to; i++) {
+        const s = segment(x, z, line[i], line[i + 1]);
+        best = min(best, s.d - (h(i) + (h(i + 1) - h(i)) * s.t));
+      }
+    };
+    over(runs[first]);
+    for (let k = 0; k < runs.length; k++) if (k !== first && runs[k].low < best) over(runs[k]);
+    return best;
+  };
+};
+/** A box w by d about (cx, cz), turned `ry`, its corners rounded r. */
+export const box = (cx: number, cz: number, w: number, d: number, ry = 0, r = 0): Field => {
+  const c = cos(ry),
+    s = sin(ry);
+  return (x, z) => {
+    const px = x - cx,
+      pz = z - cz,
+      lx = abs(px * c - pz * s) - w / 2 + r,
+      lz = abs(px * s + pz * c) - d / 2 + r;
+    return hypot(max(lx, 0), max(lz, 0)) + min(max(lx, lz), 0) - r;
+  };
+};
+/** A smooth union with a fillet of about k. */
+export const blend = (a: number, b: number, k: number) => {
+  const h = max(k - abs(a - b), 0) / k;
+  return min(a, b) - h * h * k * 0.25;
+};
+export const union = (k: number, ...f: Field[]): Field => (x, z) => f.reduce((d, g) => blend(d, g(x, z), k), 1e3);
+/** A smooth line through points (Catmull-Rom, centripetal enough at these spacings), about `step` apart. */
+export function spline(points: XZ[], step = 0.12): XZ[] {
+  const out: XZ[] = [];
+  const P = (i: number): XZ => points[max(0, min(points.length - 1, i))];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [a, b, c, d] = [P(i - 1), P(i), P(i + 1), P(i + 2)],
+      n = max(2, Math.ceil(hypot(c[0] - b[0], c[1] - b[1]) / step));
+    for (let k = 0; k < n; k++) {
+      const t = k / n,
+        f = (q0: number, q1: number, q2: number, q3: number) => 0.5 * (2 * q1 + (q2 - q0) * t + (2 * q0 - 5 * q1 + 4 * q2 - q3) * t * t + (3 * q1 - q0 - 3 * q2 + q3) * t * t * t);
+      out.push([f(a[0], b[0], c[0], d[0]), f(a[1], b[1], c[1], d[1])]);
+    }
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+export const lengthOf = (line: XZ[]) => line.slice(1).reduce((s, p, i) => s + hypot(p[0] - line[i][0], p[1] - line[i][1]), 0);
+
+/* ---- the coast ---- */
+/** How far in from the turf's edge (positive on land), about: along the ray from the island's middle. */
+export function coast(x: number, z: number) {
+  const at = cuy.at(x + CUY.x, z + CUY.z);
+  return { ...at, inland: at.reach - at.beach - at.out };
+}
+
+/* ---- water: the basin, its two channels, and the penguins' pool ---- */
+export const BASIN = { r0: 2.62, r1: 4.75, west: -0.62, east: 1.04 };
+export const CHANNEL = {
+  west: [polar(-0.6, 3.75), polar(-0.7, 5.4), polar(-0.7, 8.3), polar(-0.66, 11), polar(-0.6, 14)],
+  east: [polar(1.02, 3.75), polar(1.1, 5.4), polar(1.09, 8.3), polar(1.04, 10.6), polar(0.98, 14)],
+  half: [0.62, 0.62, 0.66, 0.95, 1.9],
+};
+const basin: Field = (x, z) => {
+  const { phi, r } = toPolar(x, z),
+    mid = (BASIN.west + BASIN.east) / 2,
+    half = (BASIN.east - BASIN.west) / 2,
+    rm = (BASIN.r0 + BASIN.r1) / 2,
+    dr = abs(r - rm) - (BASIN.r1 - BASIN.r0) / 2 + 0.35,
+    da = (abs(phi - mid) - half) * max(r, 1.5) + 0.35;
+  return hypot(max(dr, 0), max(da, 0)) + min(max(dr, da), 0) - 0.35;
+};
+export const channels = union(0.9, basin, stroke(spline(CHANNEL.west, 0.4), CHANNEL_HALF(CHANNEL.west)), stroke(spline(CHANNEL.east, 0.4), CHANNEL_HALF(CHANNEL.east)));
+/** The channels' half-widths along their splined lines (CHANNEL.half at their points). */
+function CHANNEL_HALF(line: XZ[]) {
+  const s = spline(line, 0.4),
+    n = s.length - 1,
+    H = CHANNEL.half;
+  return s.map((_, i) => {
+    const u = (i / n) * (H.length - 1),
+      k = min(H.length - 2, Math.floor(u));
+    return H[k] + (H[k + 1] - H[k]) * (u - k);
+  });
+}
+/** The penguins' sea pool: a kidney along the shore, its outer side a bar of rocks. */
+export const POOL = { x: -7.75, z: 6.35, turn: 0.83 };
+const poolAt = (along: number, out: number): XZ => [POOL.x + along * cos(POOL.turn) - out * sin(POOL.turn), POOL.z + along * sin(POOL.turn) + out * cos(POOL.turn)];
+export const poolPoint = poolAt;
+export const pool = union(0.8, disc(...poolAt(-1.95, 0.1), 1.12), disc(...poolAt(-0.45, 0.2), 1.42), disc(...poolAt(1.35, 0.05), 1.15), disc(...poolAt(0.35, -0.85), 0.72), stroke([poolAt(1.7, 0.6), poolAt(2.55, 2.0), poolAt(3.0, 3.6)], [0.5, 0.42, 0.9]));
+export const water: Field = (x, z) => min(channels(x, z), pool(x, z));
+
+/* ---- the walks ---- */
+export const WALK = { half: 0.5, main: 0.65 };
+/** The loop: from the plaza's west rim past the house and the pool, over the west channel, along the Sierra behind the cuys' town, over the east channel, through the forest and back to the plaza's east rim. */
+export const LOOP: Record<'costa' | 'sierra' | 'selva', XZ[]> = {
+  costa: spline([[-0.9, 2.0], [-2.1, 3.4], [-4.1, 3.92], [-6.2, 3.85], [-7.75, 2.85], [-8.45, 1.1], [-8.3, -0.75], polar(-0.8, 8.3)]),
+  sierra: spline([polar(-0.8, 8.3), polar(-0.6, 8.3), polar(-0.35, 8.3), polar(-0.1, 8.3), polar(0.15, 8.3), polar(0.4, 8.3), polar(0.65, 8.3), polar(0.95, 8.3), polar(1.2, 8.3)]),
+  selva: spline([polar(1.2, 8.3), [7.2, -4.35], [8.0, -2.4], [8.1, -0.45], [7.45, 1.2], [6.1, 2.05], [4.4, 2.05], [2.6, 1.35]]),
+};
+/** The arrival: the jetty, the gate, the plaza. */
+export const ARRIVAL = { gate: 6.0, deck0: 7.0, deck1: 11.0, half: 0.62 };
+export const arrival = stroke([onAxis(1.8), onAxis(ARRIVAL.deck0 + 0.2)], WALK.main);
+export const LOOKOUTS = {
+  /** Over the penguins' pool. */ pool: { at: [-7.0, 3.95] as XZ, r: 1.0 },
+  /** On the crest behind the cuys' town: the bench where the keeper plays. */ crest: { at: polar(0.2, 8.45) as XZ, r: 0.95 },
+  /** Before the aviary. */ aviary: { at: [7.62, 0.92] as XZ, r: 0.92 },
+};
+const half = WALK.half;
+export const costaWalk = union(0.5, stroke(LOOP.costa, half), disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r));
+export const sierraWalk = stroke(LOOP.sierra, half);
+/** The boardwalk swells before the aviary: its half-width at a point of its line. */
+export const boardHalf = (x: number, z: number) => half + 0.42 * Math.exp(-((hypot(x - LOOKOUTS.aviary.at[0], z - LOOKOUTS.aviary.at[1]) / 0.95) ** 2));
+export const selvaWalk = stroke(LOOP.selva, LOOP.selva.map((p) => boardHalf(...p)));
+export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
+
+/* ---- the zoo's house ---- */
+export const HOUSE = { x: -4.5, z: 1.7, w: 4.2, d: 3.1 };
+export const house = box(HOUSE.x, HOUSE.z, HOUSE.w, HOUSE.d);
+/** Its forecourt: paving between the house, the plaza and the walk. */
+export const forecourt = union(0.3, box(-4.7, 3.84, 4.0, 1.2, 0, 0.12), stroke(LOOP.costa.filter((p) => p[0] > -4.3), 0.53), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
+
+/* ---- relief ---- */
+/**
+ * The Sierra: a hill across the moat, cut into terraces that turn round the plaza. Its crest (the loop walk's)
+ * is `crest` up, falling to the channels' banks (`bank`) over `fall` radians either side; the cuys' two terraces
+ * are cut into it (`lower` inside r1, `upper` between r1 and r2), and the alpacas' meadow stands `meadow` over it
+ * past r3. A terrace's wall dies out where the hill comes down to its level, as cut terraces do.
+ */
+export const SIERRA = { mid: 0.2, level: 0.24, fall: 0.5, bank: 0.34, crest: 1.2, lower: 0.48, upper: 0.84, meadow: 0.42, r1: 6.3, r2: 7.72, r3: 8.98 };
+/** Whether a point is on the Sierra's side of the moat, softly irrelevant elsewhere: its sector between the channels. */
+export const inSierra = (x: number, z: number) => {
+  const { phi, r } = toPolar(x, z);
+  return r > 3.6 && phi > -0.7 && phi < 1.1;
+};
+const shoulder = (phi: number) => 1 - ramp((abs(phi - SIERRA.mid) - SIERRA.level) / SIERRA.fall);
+/** Eases the ground down to the turf's lip over the last `over` before it. */
+const lip = (x: number, z: number, over: number) => ease(coast(x, z).inland / over);
+export function hill(x: number, z: number) {
+  const { phi } = toPolar(x, z);
+  return SIERRA.bank + (SIERRA.crest - SIERRA.bank) * shoulder(phi);
+}
+/** The Sierra's ground on each of its levels (0 the lower terrace, 1 the upper, 2 the crest, 3 the meadow). */
+export function terrace(level: number, x: number, z: number) {
+  const S = SIERRA,
+    h = hill(x, z),
+    e = lip(x, z, 1.5);
+  if (level === 0) return min(h, S.lower) * e;
+  if (level === 1) return min(h, S.upper) * e;
+  if (level === 2) return h * e;
+  const { phi, r } = toPolar(x, z),
+    up = 1 - ease((abs(phi - S.mid) - 0.36) / 0.3);
+  return (h + S.meadow * up + 0.12 * up * ease((r - 9.4) / 1.4)) * lip(x, z, 1.15);
+}
+export const levelAt = (r: number) => (r < SIERRA.r1 ? 0 : r < SIERRA.r2 ? 1 : r < SIERRA.r3 ? 2 : 3);
+/** The hub's, the Costa's and the Selva's ground: a gentle dome, a dune on the desert, a rise under the forest. */
+export function low(x: number, z: number) {
+  const e = lip(x, z, 2.2),
+    bump = (cx: number, cz: number, r: number, h: number) => h * (1 - ease(hypot(x - cx, z - cz) / r));
+  return (PLAZA.y + bump(-10.4, 1.6, 2.2, 0.28) + bump(-3.4, 7.0, 2.0, 0.22) + bump(9.6, -3.6, 3.2, 0.3)) * e;
+}
+/** The ground at a point of the island (the terraces' tops, the rest's low dome; the beach's own profile is the shore's). */
+export function top(x: number, z: number) {
+  return inSierra(x, z) ? terrace(levelAt(toPolar(x, z).r), x, z) : low(x, z);
+}
+
+/* ---- regions ---- */
+export type Region = 'costa' | 'sierra' | 'selva' | 'hub';
+/** Which region a point belongs to: the Sierra across the moat, the desert west of the arrival and the house, the forest east. */
+export function region(x: number, z: number): Region {
+  if (inSierra(x, z)) return 'sierra';
+  const { phi } = toPolar(x, z);
+  if (hub(x, z) < 0) return 'hub';
+  return phi < 0 ? 'costa' : 'selva';
+}
+/** The hub's own ground, inside the loop: the house's plot and the cuys' day meadow. */
+export const MEADOW = { x: 4.05, z: -0.35, r: 1.75 };
+export const hub = union(0.9, box(-4.6, 0.6, 5.6, 4.6, 0, 1), disc(PLAZA.x - 0.2, PLAZA.z - 0.55, 2.5), disc(MEADOW.x, MEADOW.z, MEADOW.r + 0.25));
+
+/* ---- the cuys' town ---- */
+export type CuyHouse = { phi: number; r: number; w: number; d: number; wall: number; roof: 'tile' | 'thatch'; tone: number; door: number; kind?: 'bell' | 'tall' };
+/** Two rows of houses backed on the terrace walls, their streets before them, the square on the axis where the bridge lands. */
+export const TOWN: { houses: CuyHouse[]; square: { phi: number; r: number; half: number }; ramp: { phi: number; w: number }; street: [number, number] } = {
+  houses: [
+    { phi: -0.315, r: 5.86, w: 0.84, d: 0.66, wall: 0.4, roof: 'thatch', tone: 1, door: 0 },
+    { phi: -0.125, r: 5.84, w: 0.92, d: 0.7, wall: 0.58, roof: 'tile', tone: 0, door: 0, kind: 'tall' },
+    { phi: 0.47, r: 5.84, w: 0.92, d: 0.7, wall: 0.44, roof: 'tile', tone: 2, door: 2 },
+    { phi: 0.67, r: 5.86, w: 0.84, d: 0.66, wall: 0.4, roof: 'thatch', tone: 0, door: 0 },
+    { phi: -0.17, r: 7.24, w: 0.88, d: 0.7, wall: 0.42, roof: 'tile', tone: 2, door: 2 },
+    { phi: -0.02, r: 7.24, w: 0.86, d: 0.7, wall: 0.46, roof: 'thatch', tone: 0, door: 1 },
+    { phi: 0.155, r: 7.22, w: 0.8, d: 0.72, wall: 0.42, roof: 'tile', tone: 3, door: 1, kind: 'bell' },
+    { phi: 0.42, r: 7.24, w: 0.92, d: 0.7, wall: 0.56, roof: 'tile', tone: 1, door: 0, kind: 'tall' },
+    { phi: 0.565, r: 7.26, w: 0.78, d: 0.66, wall: 0.4, roof: 'thatch', tone: 2, door: 2 },
+  ],
+  square: { phi: 0.165, r: 5.5, half: 0.72 },
+  ramp: { phi: 0.27, w: 0.42 },
+  street: [4.86, 5.44],
+};
+/** The cuys' bridge: from their day meadow along the basin before the plaza's low wall, a step in plan, up to the square. */
+export const CUY_BRIDGE = { half: 0.24, y: 0.34, line: [axial(2.8, 1.15), axial(2.8, 3.42), axial(0.82, 3.42), axial(0.82, 4.95)] as XZ[] };
+export const cuyBridge = CUY_BRIDGE.line;
+export const cuySquare = box(...polar(TOWN.square.phi, TOWN.square.r), 1.5, 1.2, inward(TOWN.square.phi), 0.12);
+
+/* ---- the aviary ---- */
+export const AVIARY = { at: [9.55, 2.0] as XZ, r: 1.3, h: 3.0 };
+
+/* ---- the keeper's three places ---- */
+export const KEEPER = {
+  feed: { at: [3.55, -1.05] as XZ, ry: 0.12 },
+  bass: { at: polar(0.29, 8.42) as XZ, ry: inward(0.29) },
+  camera: { at: polar(-0.12, 5.16) as XZ, ry: inward(-0.12) + 1.0 },
+};
+
+/* ---- planting ---- */
+export type Spot = { x: number; z: number; s: number; seed: number };
+const at = (x: number, z: number, s: number, seed: number): Spot => ({ x, z, s, seed });
+const on = (phi: number, r: number, s: number, seed: number): Spot => at(...polar(phi, r), s, seed);
+export const PLANTS = {
+  /** Columnar cacti, in three clumps on the desert. */
+  cactus: [at(-3.75, 6.9, 1.12, 1), at(-2.95, 7.4, 0.78, 2), at(-10.6, 1.7, 1.15, 3), at(-10.1, 0.6, 0.82, 4), at(-0.75, 6.35, 0.74, 6)],
+  agave: [at(-4.45, 7.35, 1, 1), at(-2.15, 6.65, 0.85, 2), at(-9.75, 2.35, 0.9, 3), at(-9.6, -0.35, 0.8, 4), at(-0.1, 4.6, 0.8, 5), at(-1.15, 5.45, 0.7, 6)],
+  /** Small gnarled quenua trees on the meadow's rim and by the bridges. */
+  quenua: [on(-0.33, 10.2, 1.1, 1), on(-0.05, 10.85, 0.95, 2), on(0.62, 10.3, 1.05, 3), on(-0.5, 9.7, 0.85, 4), on(0.86, 9.75, 0.85, 5)],
+  /** Ichu tufts: loose drifts on the terraces, never a grid. */
+  ichu: [
+    ...[[-0.4, 9.45, 1], [-0.33, 9.9, 0.8], [-0.12, 9.45, 0.9], [0.05, 10.2, 1], [0.1, 9.35, 0.7], [0.33, 10.55, 1], [0.4, 10.1, 0.85], [0.46, 9.45, 1], [0.54, 9.8, 0.75], [0.72, 9.5, 1], [0.78, 10.0, 0.8], [0.92, 9.3, 0.8], [-0.52, 8.95, 0.75], [0.2, 10.95, 0.8], [-0.1, 10.9, 0.9], [0.36, 11.0, 0.8], [-0.28, 11.1, 0.85], [0.62, 10.9, 0.75], [-0.44, 10.2, 0.8]].map(([p, r, s], k) => on(p, r, s, k + 1)),
+    ...[[-0.5, 7.3, 0.85], [-0.5, 6.65, 0.7], [-0.45, 7.6, 0.8], [0.78, 7.35, 0.9], [0.86, 6.9, 0.75], [0.74, 6.75, 0.65], [-0.5, 5.8, 0.75], [-0.46, 6.35, 0.6], [0.84, 5.85, 0.8], [0.93, 6.3, 0.7]].map(([p, r, s], k) => on(p, r, s, k + 31)),
+  ] as Spot[],
+  /** Totora rushes at the pool's two ends. */
+  totora: [at(...poolAt(1.15, -1.02), 1, 1), at(...poolAt(0.72, -1.38), 0.8, 2), at(...poolAt(2.3, -0.55), 0.85, 3), at(...poolAt(-2.75, -0.35), 0.75, 4)],
+  /** Small flowering cushions by the walks. */
+  cushions: [on(0.12, 10.75, 1.1, 10), on(-0.485, 6.98, 1, 1), on(0.7, 7.45, 1.05, 2), on(0.9, 7.1, 0.8, 3), on(-0.18, 9.35, 0.9, 4), on(0.5, 10.35, 1, 5), at(-1.75, 5.2, 0.9, 6), at(-8.9, 2.0, 0.8, 7), at(-6.95, -0.35, 0.9, 8), at(-6.95, 0.35, 0.75, 9)],
+  /** The forest: tall canopy at the back, cecropias on its light edges, big leaves below. */
+  canopy: [at(10.0, -4.75, 1.12, 1), at(11.15, -2.35, 0.98, 2), at(8.05, -7.0, 0.86, 3), at(11.45, 0.05, 0.8, 4), at(8.95, -5.95, 0.72, 6), at(6.1, 4.75, 0.72, 5)],
+  cecropia: [at(8.0, 4.95, 0.95, 1), at(9.3, -1.55, 0.95, 4), at(6.3, -3.05, 0.78, 5), at(5.05, 6.35, 0.75, 3)],
+  leaves: [at(9.35, -2.7, 1, 1), at(9.6, -0.5, 0.95, 2), at(6.6, -4.2, 0.9, 3), at(5.7, -3.7, 0.8, 4), at(6.75, -1.5, 0.95, 5), at(6.9, 3.25, 1, 6), at(5.2, 3.6, 1.05, 8), at(4.35, 4.5, 0.95, 7), at(6.9, 6.0, 0.85, 9), at(9.2, 4.55, 0.95, 10), at(8.55, -4.9, 1, 11), at(7.0, -6.0, 0.9, 12), at(11.3, 1.75, 0.95, 13), at(4.0, 3.45, 0.85, 14), at(7.55, 5.75, 0.95, 15), at(8.45, 3.6, 0.9, 16), at(10.55, 3.65, 0.95, 18), at(5.9, 6.95, 0.8, 17), at(10.4, -1.2, 0.95, 19), at(10.6, -3.6, 1, 20), at(9.5, -6.3, 0.85, 21), at(6.95, -0.35, 0.8, 22), at(3.95, 5.6, 0.75, 23), at(5.9, 5.55, 0.62, 24), at(8.15, 6.1, 0.6, 25), at(4.75, 4.05, 0.6, 26), at(6.2, 4.05, 0.62, 27), at(7.75, 4.0, 0.6, 28), at(10.0, 4.3, 0.62, 29), at(8.3, -3.9, 0.7, 31), at(10.75, 2.75, 0.6, 30), at(5.35, 7.35, 0.6, 32), at(6.4, -5.0, 0.62, 33), at(9.0, -0.35, 0.62, 34)],
+};
+/** Lamps: low, five, where the ways part. */
+export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.95, -1.55], polar(1.3, 9.15), polar(2.35, 4.4)];

@@ -34,7 +34,8 @@ for (const file of firstDownload)
     `three.js must stay out of the first download; ${file} contains WebGLRenderer. Import sky/clock helpers from app/glasgow-sun.ts (not city-atmosphere or other three-backed modules) and keep app/city-scene.ts behind its dynamic import.`,
   );
 // Of the town modules, page code may import only town-plan; the rest is three-backed scene code
-// for the lazy city-scene chunk. The bundle cannot show a slip (Vite folds a module the entry
+// for the lazy city-scene chunk, and so is all of the cuy island's (its plan too, whose coast is worked
+// out as it loads). The bundle cannot show a slip (Vite folds a module the entry
 // imports into the entry chunk, under no town- name, and tree-shaking can drop WebGLRenderer),
 // so walk the static imports from index.html's module script in the source. Specifiers resolve
 // through tsconfig.json (so `@/app/town-…` counts too) and next/image as vite.pages.config.ts
@@ -80,7 +81,7 @@ for (const needed of ['app/page.tsx', 'app/town-plan.ts'])
   assert(importedBy.has(path.resolve(needed)), `The import walk never reached ${needed}; module resolution is broken.`);
 for (const file of importedBy.keys())
   assert(
-    !/^app\/town-(?!plan\.ts$)[\w-]+\.ts$/.test(path.relative('.', file)),
+    !/^app\/(?:town-(?!plan\.ts$)|cuy-)[\w-]+\.ts$/.test(path.relative('.', file)),
     `Page code imports ${chain(file).join(' -> ')}. Of the town modules only town-plan may be imported from page code; the rest loads with app/city-scene.ts behind its dynamic import.`,
   );
 for (const entry of Object.values(manifest)) {

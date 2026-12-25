@@ -29,6 +29,9 @@ import { createTropicIsland, tropicGroundAt, type TropicIsland } from './town-tr
 import { createSde4, type Sde4Build } from './town-sde4';
 import { createTropicGarden, tropicGardenSite } from './town-tropic-garden';
 import { placeFilip } from './tropic-figure';
+import { createCuyLand, worldGround } from './cuy-land';
+import { createCuyHouse } from './cuy-house';
+import { createCuyZoo } from './cuy-zoo';
 import { createBuildings } from './town-buildings';
 import { createMovers } from './town-movers';
 import { createCountry } from './town-country';
@@ -78,6 +81,12 @@ export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
  *   its own in the island's frame;
  * - tropic-figure.ts and tropic-figure-look.ts: Filip Biljecki's figure (his look on the shared rig,
  *   figure-rig.ts) and his day on the island: the desk, the call and coffee;
+ * - cuy-plan.ts and cuy-land.ts: the cuy island off the east shore, CUY Lab's open zoo: its plan (its
+ *   coast, water, terraces and walks, in its own frame) and its ground, in its own group, `cuyLand`,
+ *   with its shallows and its own foam; setShown takes the whole island away and brings it back;
+ * - cuy-house.ts: the zoo's house, a model (model 'zoo') whose root stands at the island's middle;
+ * - cuy-zoo.ts, with cuy-plants.ts, cuy-leafy.ts, cuy-shapes.ts, cuy-animals.ts and cuy-figure-look.ts:
+ *   all that stands on it (the gate, the bridges, the cuys' town, the planting, the animals, their keeper);
  * - town-buildings.ts: the gate, the Town Hall, the studio and the archive;
  * - town-movers.ts: the balloon, the tram, the boat and the bicycle;
  * - town-country.ts: the Highland herd and its paddock, the sheep, the standing stones and the
@@ -144,7 +153,9 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     // The sky island, likewise: its groups under one root.
     sky: SkyIsland = { root: new T.Group(), land: new T.Group(), rock: new T.Group(), shell: new T.Group() },
     // The tropic island's ground, as the airport's: its own group, built and batched in its own phases.
-    tropicLand = new T.Group();
+    tropicLand = new T.Group(),
+    // The cuy island's, likewise.
+    cuyLand = new T.Group();
   city.name = 'town';
   land.name = 'land';
   airportLand.name = 'airport-land';
@@ -155,7 +166,8 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   sky.shell.name = 'sky-villa';
   sky.root.add(sky.land, sky.rock, sky.shell);
   tropicLand.name = 'tropic-land';
-  city.add(land, airportLand, sky.root, tropicLand);
+  cuyLand.name = 'cuy-land';
+  city.add(land, airportLand, sky.root, tropicLand, cuyLand);
   const lamps: T.Mesh[] = [],
     clocks: { hour: T.Object3D; minute: T.Object3D }[] = [],
     animated: TownContext['animated'] = [];
@@ -173,6 +185,9 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   const tropicIsland = createTropicIsland(ctx);
   const { buildSde4 } = createSde4(ctx, kit, props, nature);
   const tropicGarden = createTropicGarden(ctx, kit);
+  const cuyGrounds = createCuyLand(ctx, kit);
+  const { buildCuyHouse } = createCuyHouse(ctx, kit);
+  const { cuyZoo } = createCuyZoo(ctx, kit, cuyGrounds);
   const { buildGate, buildHall, buildStudio, buildArchive } = createBuildings(ctx, kit, nature, props);
   const { hotAirBalloon, buildTram, buildBoat, buildPlane, bicycle } = createMovers(ctx, kit);
   const { highlandPaddock, blackfaceSheep, standingStoneRing, pondDucks } = createCountry(ctx, kit);
@@ -206,20 +221,6 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     hit.position.set(P.x - parkHit.position.x, 0.8 - parkHit.position.y, P.z - parkHit.position.z);
     hit.userData.placeId = 'corner-park';
     parkHit.add(hit);
-  }
-
-  /**
-   * STUB: a plain stand-in for the cuy island's zoo, a slab of lawn as wide as its site and a few boxes
-   * about where its house, the cuys' town and its trees will stand, so that the place answers the page
-   * (its file, its label, its tour stop) before it is built. The zoo's own land and buildings replace
-   * it whole; nothing else reads it.
-   */
-  function zooStub(shell: T.Group, site: plan.Site) {
-    box(shell, 0, 0.1, 0, site.w - 4, 0.6, site.d - 4, palette.grass, 'grass', { bevel: 0.2 });
-    box(shell, -4.5, 1.7, 1.5, 5, 2.6, 4, palette.blonde, 'stone');
-    box(shell, -4.5, 3.3, 1.5, 5.6, 0.6, 4.6, palette.pantile, 'pantile');
-    box(shell, 0.5, 0.9, -5, 7, 1, 2.4, palette.pantile, 'pantile');
-    box(shell, 7.5, 1.9, 0, 3, 3, 6, palette.canopy[0], 'foliage');
   }
 
   /* ---------------------------------------------------------------- */
@@ -327,6 +328,10 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   // built with the town's below and joined to it there.
   const tropic = tropicIsland.tropicGround(tropicLand, { foam, masks: groundMasks });
   yield 'tropic ground';
+  // The cuy island's ground (its three landscapes, terraces, walks, walls, rocks and water), its own
+  // tide line and its shallows; its house is a model, built with the town's below.
+  const cuy = cuyGrounds.cuyGround(cuyLand, { foam, masks: groundMasks });
+  yield 'cuy ground';
 
   const models = new Map<BuildingId, Model>();
   let sde4: Sde4Build | undefined;
@@ -351,12 +356,14 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     // The tropic island's building, SDE4, in the island's own frame (its root is at the island's
     // middle), its podium's top 0.12 over the island's level terrace (SDE4_AT).
     else if (b.model === 'tropic') sde4 = buildSde4(shell);
-    else if (b.model === 'zoo') zooStub(shell, site);
+    // The zoo's house on the cuy island, likewise in the island's own frame.
+    else if (b.model === 'zoo') buildCuyHouse(shell);
     else buildTerrace(shell, site, b.variant ?? 'villa', b.id === 'pengyuan-liu' ? 0 : b.id === 'yunlong-liu' ? 1 : 2);
     models.set(b.id, { root, shell, fade: [], center: new T.Vector3(site.x, 0, site.z) });
   }
-  // The tropic island's building goes and comes with the island (setShown).
+  // The tropic island's building goes and comes with the island (setShown), and the zoo's house with its.
   tropic.join(models.get('tropic-island')!.root);
+  cuy.join(models.get('cuy-island')!.root);
 
   // People: seven residents on the pavements of the ring.
   const walkers: Walker[] = [];
@@ -487,6 +494,19 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   const filip = placeFilip(ctx, filipGroup).root;
   tropic.join(tropicGardenGroup, filipGroup);
   yield 'tropic garden';
+  // All that stands on the cuy island but its house: the zoo, and its keeper (one of his places shown),
+  // each in a group of its own in the island's frame, handed to it.
+  const cuyGarden = new T.Group(),
+    cuyFigures = new T.Group();
+  cuyGarden.name = 'cuy-garden';
+  cuyFigures.name = 'cuy-figures';
+  for (const g of [cuyGarden, cuyFigures]) {
+    g.position.set(plan.sites['cuy-island'].x, 0, plan.sites['cuy-island'].z);
+    city.add(g);
+  }
+  const keeper = cuyZoo(cuyGarden, cuyFigures);
+  cuy.join(cuyGarden, cuyFigures);
+  yield 'cuy garden';
 
   /* ---------------------------------------------------------------- */
   /* Static batching by surface family                                 */
@@ -510,12 +530,15 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   batch(tropicGardenGroup, { floor: tropicGroundAt });
   batchFigure(filip);
   yield 'batch tropic';
+  // The cuy island's ground: contact shade from its own terraces and beaches (cuy-land's worldGround).
+  batch(cuyLand, { floor: worldGround });
+  yield 'batch cuy';
   batch(parkGroup);
   yield 'batch park';
   // Each glass pane carries its own night light in aWindow (batch() draws it; see town-batch.ts).
   for (const [id, m] of models) {
-    // (The tropic island's building is batched last of all, below.)
-    if (id === 'tropic-island') continue;
+    // (The buildings of the neighbours on the sea are batched last of all, below.)
+    if (id === 'tropic-island' || id === 'cuy-island') continue;
     const windows = id === 'town-hall' || id === 'city-archive' || id === 'airport' ? 'civic' : id === 'research-studio' ? 'studio' : id === 'visiting-phd' ? 'residence' : 'home';
     // The airport stands on its deck (0.4 up), so its contact shade starts there.
     batch(m.shell, { windows, place: id, floor: id === 'airport' ? plan.deckHeight : undefined });
@@ -529,6 +552,12 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   // lights claim their times after every other building's, so none of theirs moves.
   batch(models.get('tropic-island')!.shell, { windows: 'campus', place: 'tropic-island', floor: plan.tropicTop });
   yield 'batch tropic building';
+  // The zoo and its house after it, for the same reason: the cuys' houses have panes too.
+  batch(cuyGarden, { floor: worldGround });
+  for (const still of keeper) batch(still, { contact: 'none' });
+  yield 'batch cuy garden';
+  batch(models.get('cuy-island')!.shell, { windows: 'villa', place: 'cuy-island', floor: worldGround });
+  yield 'batch cuy building';
   for (const walker of walkers) batchFigure(walker.root);
   batchFigure(dogWalker);
   batchFigure(cyclist);
@@ -555,12 +584,16 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     sky,
     tropicLand,
     tropic,
+    cuyLand,
+    cuy,
     // The neighbours on the sea by their places (each one's land: setShown), as the scene shows and hides them.
-    sea: new Map<BuildingId, TropicIsland>([['tropic-island', tropic]]),
+    sea: new Map<BuildingId, TropicIsland>([['tropic-island', tropic], ['cuy-island', cuy]]),
     // SDE4's plan and height as built (town-sde4's Sde4Build), and the garden's and Filip's groups.
     tropicSde4: sde4!,
     tropicGarden: tropicGardenGroup,
     filip: filipGroup,
+    cuyGarden,
+    cuyFigures,
     models,
     walkers,
     tram,
