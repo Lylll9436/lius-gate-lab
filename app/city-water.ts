@@ -110,7 +110,7 @@ function createCreekMaterial() {
  * airport's pan region needs 350 to its bottom corners, and 430 above a file sheet, out to the near
  * plane (check-navigation). At 480 the pale stage showed in both bottom corners.
  */
-export const SEA_SIZE = 900;
+export const SEA_SIZE = 920;
 /** The sea: deep blue offshore, turquoise where the ground masks' G channel marks the shallows. */
 export function createIslandWater(level = 0.0725, bedLevel = -0.38, masks?: T.Texture) {
   const { material, uniforms, blankMasks } = createCreekMaterial();

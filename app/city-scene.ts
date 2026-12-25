@@ -11,6 +11,8 @@ import {
 } from './town-build';
 import * as plan from './town-plan';
 import { TROPIC_EXTENT, TROPIC_SEEN } from './town-tropic';
+import { CUY_EXTENT, CUY_SEEN } from './cuy-land';
+import { cuy } from './cuy-plan';
 import { createCityInk } from './city-ink';
 import { createIslandWater, createSeaShadow, MOON_POSITION } from './city-water';
 import { createStreetLighting } from './city-lighting';
@@ -570,6 +572,19 @@ export const SEA_NEIGHBOURS: readonly SeaNeighbour[] = [
     extent: TROPIC_EXTENT,
     seen: TROPIC_SEEN,
     outline: (n) => plan.tropicOutline(0, n),
+    top: 0.56,
+    reach: 16,
+    hides: new Set(),
+  },
+  // Off the east shore, the zoo: its waterline reaches 13.6 from its middle at the most. Its slab lies over
+  // its beaches and its moat, whose water answers for the island, and under its terraces, where a ray meets
+  // it just behind them. No chapter's frame shows it.
+  {
+    id: 'cuy-island',
+    middle: new T.Vector3(cuy.datum.x, 0, cuy.datum.z),
+    extent: CUY_EXTENT,
+    seen: CUY_SEEN,
+    outline: (n) => cuy.outline(0, n),
     top: 0.56,
     reach: 16,
     hides: new Set(),

@@ -50,12 +50,15 @@ for (const name of [
   'town-shared',
   'city-atmosphere',
   'town-tropic',
+  'cuy-land',
 ])
   await compileModule(name);
 // The tropic island's extent (town-tropic: its outline at the water and the tops of its roof and
 // trees) and what of it can show on screen (its extent, its shelf and shallows round it, its crowns'
 // ring a little past its waterline), which the scene's pieces below read as city-scene imports them.
-const { TROPIC_EXTENT, TROPIC_SEEN } = await import(pathToFileURL(path.join(output, 'town-tropic.mjs')).href);
+const { TROPIC_EXTENT, TROPIC_SEEN } = await import(pathToFileURL(path.join(output, 'town-tropic.mjs')).href),
+  { CUY_EXTENT, CUY_SEEN } = await import(pathToFileURL(path.join(output, 'cuy-land.mjs')).href),
+  { cuy } = await import(pathToFileURL(path.join(output, 'cuy-plan.mjs')).href);
 // What the sky island's framing checks found, for the summary; and the tropic island's.
 const skyNav = {},
   tropicNav = { fits: [] };
@@ -68,6 +71,11 @@ const unformatted = (code) => code.replace(/\s+/g, '').replace(/,(?=[)\]}])/g, '
 /** Whether `code` holds each statement, formatted however (see unformatted). */
 const holds = (code, ...statements) => statements.every((s) => unformatted(code).includes(unformatted(s)));
 const plan0 = await import(pathToFileURL(path.join(output, 'town-plan.mjs')).href),
+  // The neighbours on the sea, as the check knows them: where each stands and what of it the scene frames.
+  seas = [
+    { id: 'tropic-island', name: 'tropic island', at: [plan0.TROPIC.x, plan0.TROPIC.z], extent: TROPIC_EXTENT, seen: TROPIC_SEEN, outline: plan0.tropicOutline, nav: tropicNav, pan: [[70, 51], [19.5, 110], [-25, 75], [60, 95], [45, 30], [-5, 55]], drag: [[19.5, 120], [90, 51], [-45, 62], [75, 100], [55, 10], [0, 0]] },
+    { id: 'cuy-island', name: 'zoo', at: [cuy.datum.x, cuy.datum.z], extent: CUY_EXTENT, seen: CUY_SEEN, outline: cuy.outline, nav: { fits: [] }, pan: [[95, 4], [57, 60], [57, -40], [95, 45], [90, -30]], drag: [[57, 75], [127, 4], [57, -66], [107, 54], [107, -46], [0, 0]] },
+  ],
   nav = await import(
     pathToFileURL(path.join(output, 'lab-navigation.mjs')).href
   ),
@@ -1026,6 +1034,9 @@ const laneD3 = {};
     plan,
     TROPIC_EXTENT,
     TROPIC_SEEN,
+    CUY_EXTENT,
+    CUY_SEEN,
+    cuy,
     WIDEST: WIDEST_ZOOM,
     camera: new T.OrthographicCamera(),
     controls: { minZoom: WIDEST_ZOOM.wide },
@@ -1073,22 +1084,22 @@ const laneD3 = {};
     beyondDeck = (x, z) => plan.airportDistance(x, z),
     skyLink = [(plan.SKY.x * 30) / Math.hypot(plan.SKY.x, plan.SKY.z), (plan.SKY.z * 30) / Math.hypot(plan.SKY.x, plan.SKY.z)],
     beyondSky = (x, z) => Math.min(Math.hypot(x - plan.SKY.x, z - plan.SKY.z) - 16, plan.distanceToSegment([x, z], skyLink, [plan.SKY.x, plan.SKY.z]) - 8),
-    tropicAt = [plan.TROPIC.x, plan.TROPIC.z],
-    tropicLink = tropicAt.map((v) => (v * 30) / Math.hypot(...tropicAt)),
-    beyondTropic = (x, z) => Math.min(Math.hypot(x - tropicAt[0], z - tropicAt[1]) - 16, plan.distanceToSegment([x, z], tropicLink, tropicAt) - 8),
+    linkOf = (n) => n.at.map((v) => (v * 30) / Math.hypot(...n.at)),
+    beyondSea = (n, x, z) => Math.min(Math.hypot(x - n.at[0], z - n.at[1]) - 16, plan.distanceToSegment([x, z], linkOf(n), n.at) - 8),
+    beyondSeas = (x, z, but) => Math.min(...seas.filter((n) => n !== but).map((n) => beyondSea(n, x, z))),
     // How far a point lies outside the union (negative inside).
     beyond = (x, z) => {
       const along = Math.min(-20, Math.max(plan.AIRPORT.z + plan.AIRPORT.hd, z));
-      return Math.min(Math.hypot(x, z) - DISC, Math.hypot(x - plan.AIRPORT_ROAD.x, z - along) - 8, beyondDeck(x, z) - 4, beyondSky(x, z), beyondTropic(x, z));
+      return Math.min(Math.hypot(x, z) - DISC, Math.hypot(x - plan.AIRPORT_ROAD.x, z - along) - 8, beyondDeck(x, z) - 4, beyondSky(x, z), beyondSeas(x, z));
     },
     // Whether the sky island's regions (or the tropic island's) are the ones a point is deepest in or nearest to.
     nearSky = (x, z) => {
       const along = Math.min(-20, Math.max(plan.AIRPORT.z + plan.AIRPORT.hd, z));
-      return beyondSky(x, z) < Math.min(Math.hypot(x, z) - DISC, Math.hypot(x - plan.AIRPORT_ROAD.x, z - along) - 8, beyondDeck(x, z) - 4, beyondTropic(x, z));
+      return beyondSky(x, z) < Math.min(Math.hypot(x, z) - DISC, Math.hypot(x - plan.AIRPORT_ROAD.x, z - along) - 8, beyondDeck(x, z) - 4, beyondSeas(x, z));
     },
-    nearTropic = (x, z) => {
+    nearSea = (n, x, z) => {
       const along = Math.min(-20, Math.max(plan.AIRPORT.z + plan.AIRPORT.hd, z));
-      return beyondTropic(x, z) < Math.min(Math.hypot(x, z) - DISC, Math.hypot(x - plan.AIRPORT_ROAD.x, z - along) - 8, beyondDeck(x, z) - 4, beyondSky(x, z));
+      return beyondSea(n, x, z) < Math.min(Math.hypot(x, z) - DISC, Math.hypot(x - plan.AIRPORT_ROAD.x, z - along) - 8, beyondDeck(x, z) - 4, beyondSky(x, z), beyondSeas(x, z, n));
     },
     inside = (x, z) => beyond(x, z) <= 1e-6,
     DISC = 36;
@@ -1100,7 +1111,7 @@ const laneD3 = {};
   assert.deepEqual(region(3, -4), { x: 0, z: 0, radius: DISC }, 'The island is not its own pan region.');
   for (const [x, z] of [[plan.AIRPORT.x, plan.AIRPORT.z], [0.5, -36], [-17, -52], [6.5, -44], [-5.5, -58.5], [-20.5, -49.2], [0.5, -26]])
     assert((z < -30 ? region(x, z).radius !== DISC : true) && inside(x, z) && clamp(x, z).every((c, i) => Math.abs(c - [x, z][i]) < 1e-9), `The airport's pan region leaves out ${x}, ${z}.`);
-  for (const [x, z] of [[60, 0], [0, 60], [-40, -70], [25, -45], [-30, -40], [-5.5, -62], [-21, -40], [12, -40]]) {
+  for (const [x, z] of [[60, -40], [0, 60], [-40, -70], [25, -45], [-30, -40], [-5.5, -62], [-21, -40], [12, -40]]) {
     const [cx, cz] = clamp(x, z);
     assert(inside(cx, cz) && Math.hypot(cx - x, cz - z) > 1, `A pan to ${x}, ${z} is not held to the town.`);
   }
@@ -1143,23 +1154,26 @@ const laneD3 = {};
   // ground point at every bearing: below); a pan away from it is held to it, or back along its strip
   // to the town, never out to open sea; and the strip overlaps both the town's disc and the pocket, so
   // a visitor can pan back.
-  {
-    const [cx, cz] = tropicAt;
-    assert(scene.SEA_NEIGHBOURS[0].middle.distanceTo(new T.Vector3(cx, 0, cz)) < 1e-9 && Math.abs(cx - 19.5) < 0.01 && Math.abs(cz - 51) < 0.01, `The tropic island's pocket stands round ${scene.SEA_NEIGHBOURS[0].middle.x.toFixed(2)}, ${scene.SEA_NEIGHBOURS[0].middle.z.toFixed(2)}, not its middle (19.5, 51).`);
-    assert(scene.PAN.sea[0].reach === 16 && scene.PAN.sea[0].link === 8 && scene.PAN.sea[0].from.distanceTo(new T.Vector3(tropicLink[0], 0, tropicLink[1])) < 1e-9, 'The tropic island\'s pocket is no longer a disc of 16 with a strip of 8 from 30 out toward it.');
+  for (const [i, n] of seas.entries()) {
+    const [cx, cz] = n.at,
+      link = linkOf(n),
+      entry = scene.SEA_NEIGHBOURS[i],
+      pocket = scene.PAN.sea[i];
+    assert(entry.id === n.id && entry.middle.distanceTo(new T.Vector3(cx, 0, cz)) < 1e-9, `The ${n.name}'s pocket stands round ${entry.middle.x.toFixed(2)}, ${entry.middle.z.toFixed(2)}, not its middle (${n.at.join(', ')}).`);
+    assert(pocket.reach === 16 && pocket.link === 8 && pocket.from.distanceTo(new T.Vector3(link[0], 0, link[1])) < 1e-9, `The ${n.name}'s pocket is no longer a disc of 16 with a strip of 8 from 30 out toward it.`);
     for (let b = 0; b < 2 * Math.PI; b += Math.PI / 12) {
       const x = cx - Math.sin(b) * 12,
         z = cz - Math.cos(b) * 12;
-      assert(nearTropic(x, z) && clamp(x, z).every((c, i) => Math.abs(c - [x, z][i]) < 1e-9), `The tropic island's pocket does not hold the ground 12 out from its middle at bearing ${b.toFixed(2)}.`);
+      assert(nearSea(n, x, z) && clamp(x, z).every((c, j) => Math.abs(c - [x, z][j]) < 1e-9), `The ${n.name}'s pocket does not hold the ground 12 out from its middle at bearing ${b.toFixed(2)}.`);
     }
-    for (const p of plan.tropicOutline(0, 180)) assert(nearTropic(p.x, p.z) && Math.hypot(p.x - cx, p.z - cz) < 16 - 1.5, `The tropic island's waterline at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} runs within 1.5 of its pocket's edge.`);
-    for (const [x, z] of [[70, 51], [19.5, 110], [-25, 75], [60, 95], [45, 30], [-5, 55]]) {
+    for (const p of n.outline(0, 180)) assert(nearSea(n, p.x, p.z) && Math.hypot(p.x - cx, p.z - cz) < 16 - 1.5, `The ${n.name}'s waterline at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} runs within 1.5 of its pocket's edge.`);
+    for (const [x, z] of n.pan) {
       const [qx, qz] = clamp(x, z);
-      assert(inside(qx, qz) && Math.hypot(qx - x, qz - z) > 1, `A pan to ${x}, ${z} is not held to the tropic island's pocket.`);
+      assert(inside(qx, qz) && Math.hypot(qx - x, qz - z) > 1, `A pan to ${x}, ${z} is not held to the ${n.name}'s pocket.`);
     }
-    assert(Math.hypot(...tropicLink) + 8 > DISC && beyondTropic(...tropicLink) < 0 && beyond((tropicLink[0] + cx) / 2, (tropicLink[1] + cz) / 2) < 0, 'The tropic island\'s pocket is cut off from the town.');
-    // Neither neighbour's pocket reaches the other's, nor the airport's deck.
-    assert(Math.hypot(cx - plan.SKY.x, cz - plan.SKY.z) > 16 + 16 + 8 && beyondDeck(cx, cz) > 16 + 4, 'The tropic island\'s pocket runs into another\'s.');
+    assert(Math.hypot(...link) + 8 > DISC && beyondSea(n, ...link) < 0 && beyond((link[0] + cx) / 2, (link[1] + cz) / 2) < 0, `The ${n.name}'s pocket is cut off from the town.`);
+    // No neighbour's pocket reaches another's, nor the airport's deck.
+    assert(Math.hypot(cx - plan.SKY.x, cz - plan.SKY.z) > 16 + 16 + 8 && beyondDeck(cx, cz) > 16 + 4 && seas.every((m) => m === n || Math.hypot(cx - m.at[0], cz - m.at[1]) > 16 + 16 + 8), `The ${n.name}'s pocket runs into another's.`);
   }
   // The limit as the frame loop applies it, through three's real OrbitControls as a drag drives
   // it: each pointer move pans and updates, then each frame holds the limit (holdPan) and updates
@@ -1175,7 +1189,7 @@ const laneD3 = {};
       vertical = Math.max(53, 76 / aspect),
       camera = new T.OrthographicCamera((-vertical * aspect) / 2, (vertical * aspect) / 2, vertical / 2, -vertical / 2, -200, 180),
       controls = new OrbitControls(camera, null),
-      held = { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN, camera, controls, shiftApplied: new T.Vector3(), tween: false, panSlack: Infinity, pitch: 0, panPitch: 0 },
+      held = { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN, CUY_EXTENT, CUY_SEEN, cuy, camera, controls, shiftApplied: new T.Vector3(), tween: false, panSlack: Infinity, pitch: 0, panPitch: 0 },
       pan = runInNewContext(panScript, held);
     controls.domElement = { clientWidth: w, clientHeight: h };
     Object.assign(controls, { enableRotate: false, enableDamping: true, dampingFactor: 0.09, screenSpacePanning: true });
@@ -1222,7 +1236,7 @@ const laneD3 = {};
         // Past the deck, where the deck's region is the nearest (neither the disc nor the capsule holds it).
         const along = Math.min(-20, Math.max(plan.AIRPORT.z + plan.AIRPORT.hd, g.z)),
           deckOut = beyondDeck(g.x, g.z) - 4;
-        if (deckOut < Math.hypot(g.x, g.z) - DISC && deckOut < Math.hypot(g.x - plan.AIRPORT_ROAD.x, g.z - along) - 8 && deckOut < beyondSky(g.x, g.z) && deckOut < beyondTropic(g.x, g.z)) worst.deck = Math.max(worst.deck, deckOut + 4);
+        if (deckOut < Math.hypot(g.x, g.z) - DISC && deckOut < Math.hypot(g.x - plan.AIRPORT_ROAD.x, g.z - along) - 8 && deckOut < beyondSky(g.x, g.z) && deckOut < beyondSeas(g.x, g.z)) worst.deck = Math.max(worst.deck, deckOut + 4);
         worst.lift = Math.max(worst.lift, Math.abs(controls.target.y - held.shiftApplied.y));
         worst.reached = Math.min(worst.reached, beyondDeck(g.x, g.z));
         return g;
@@ -1286,32 +1300,35 @@ const laneD3 = {};
   // bearing: its framing, below), at each Rotate stop and its file's bearing, a drag out to sea every
   // way is held in its pocket, a drag back to the plaza gets there along the strip, never jumping or
   // lifting the camera; and a straight drag from the plaza toward it gets onto it.
-  const tropicPan = { drags: 0, nearest: Infinity };
-  for (const yaw of [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4, plan.chapterBearings['tropic-island']])
-    for (const [x, z] of [[19.5, 120], [90, 51], [-45, 62], [75, 100], [55, 10], [0, 0]]) {
-      const drive = drivePan(yaw),
-        ground = new T.Vector3(tropicAt[0], 0, tropicAt[1]);
-      drive.held.controls.target.copy(ground);
-      drive.held.camera.position.copy(ground).add(new T.Vector3(Math.sin(yaw) * 38, 35, Math.cos(yaw) * 38));
-      drive.held.controls.update();
-      drive.held.camera.updateMatrixWorld();
-      for (let f = 0; f < 500; f++) drive.frame(...drive.toward(x, z));
-      for (let f = 0; f < 120; f++) drive.frame();
-      const end = drive.ground();
-      tropicPan.drags++;
-      assert(drive.worst.beyond <= 0.5 && drive.worst.move <= 16 && drive.worst.lift <= scene.PAN.lift + 1, `A drag from the tropic island toward ${x}, ${z} at bearing ${yaw.toFixed(2)} ends ${drive.worst.beyond.toFixed(2)} out of the pan regions, or jumps ${drive.worst.move.toFixed(0)} px.`);
-      if (!x && !z) assert(Math.hypot(end.x, end.z) < 2, `A drag from the tropic island back to the plaza at bearing ${yaw.toFixed(2)} stops at ${end.x.toFixed(1)}, ${end.z.toFixed(1)}.`);
-      else assert(Math.hypot(end.x - tropicAt[0], end.z - tropicAt[1]) > 15.4 && region(end.x, end.z).radius === scene.PAN.sea[0].reach, `A drag from the tropic island toward ${x}, ${z} at bearing ${yaw.toFixed(2)} stops at ${end.x.toFixed(1)}, ${end.z.toFixed(1)}, short of its pocket's edge or outside it.`);
+  for (const [i, n] of seas.entries()) {
+    const at = n.at,
+      ways = (n.panned = { drags: 0, nearest: Infinity });
+    for (const yaw of [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4, plan.chapterBearings[n.id]])
+      for (const [x, z] of n.drag) {
+        const drive = drivePan(yaw),
+          ground = new T.Vector3(at[0], 0, at[1]);
+        drive.held.controls.target.copy(ground);
+        drive.held.camera.position.copy(ground).add(new T.Vector3(Math.sin(yaw) * 38, 35, Math.cos(yaw) * 38));
+        drive.held.controls.update();
+        drive.held.camera.updateMatrixWorld();
+        for (let f = 0; f < 500; f++) drive.frame(...drive.toward(x, z));
+        for (let f = 0; f < 120; f++) drive.frame();
+        const end = drive.ground();
+        ways.drags++;
+        assert(drive.worst.beyond <= 0.5 && drive.worst.move <= 16 && drive.worst.lift <= scene.PAN.lift + 1, `A drag from the ${n.name} toward ${x}, ${z} at bearing ${yaw.toFixed(2)} ends ${drive.worst.beyond.toFixed(2)} out of the pan regions, or jumps ${drive.worst.move.toFixed(0)} px.`);
+        if (!x && !z) assert(Math.hypot(end.x, end.z) < 2, `A drag from the ${n.name} back to the plaza at bearing ${yaw.toFixed(2)} stops at ${end.x.toFixed(1)}, ${end.z.toFixed(1)}.`);
+        else assert(Math.hypot(end.x - at[0], end.z - at[1]) > 15.4 && Math.hypot(region(end.x, end.z).x - at[0], region(end.x, end.z).z - at[1]) < 1e-9 && region(end.x, end.z).radius === scene.PAN.sea[i].reach, `A drag from the ${n.name} toward ${x}, ${z} at bearing ${yaw.toFixed(2)} stops at ${end.x.toFixed(1)}, ${end.z.toFixed(1)}, short of its pocket's edge or outside it.`);
+      }
+    for (const yaw of [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4, plan.chapterBearings[n.id]]) {
+      const drive = drivePan(yaw);
+      let nearest = Infinity;
+      for (let f = 0; f < 600; f++) {
+        const g = drive.frame(...drive.toward(at[0], at[1]));
+        nearest = Math.min(nearest, Math.hypot(g.x - at[0], g.z - at[1]));
+      }
+      ways.nearest = Math.min(ways.nearest, nearest);
+      assert(nearest < 1 && drive.worst.beyond <= 0.5 && drive.worst.move <= 16, `A drag from the plaza toward the ${n.name} at bearing ${yaw.toFixed(2)} comes no nearer than ${nearest.toFixed(1)} to its middle, or leaves the pan regions, or jumps.`);
     }
-  for (const yaw of [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4, plan.chapterBearings['tropic-island']]) {
-    const drive = drivePan(yaw);
-    let nearest = Infinity;
-    for (let f = 0; f < 600; f++) {
-      const g = drive.frame(...drive.toward(tropicAt[0], tropicAt[1]));
-      nearest = Math.min(nearest, Math.hypot(g.x - tropicAt[0], g.z - tropicAt[1]));
-    }
-    tropicPan.nearest = Math.min(tropicPan.nearest, nearest);
-    assert(nearest < 1 && drive.worst.beyond <= 0.5 && drive.worst.move <= 16, `A drag from the plaza toward the tropic island at bearing ${yaw.toFixed(2)} comes no nearer than ${nearest.toFixed(1)} to its middle, or leaves the pan regions, or jumps.`);
   }
   // A straight drag from the plaza toward the airport gets there (measured at the lifted target it
   // stuck on the disc's sphere 30 out), and at the opening bearing a drag kept up against the limit
@@ -1353,11 +1370,11 @@ const laneD3 = {};
         [nx, nz] = [-(plan.SKY.z - lz) / l, (plan.SKY.x - lx) / l];
       for (let k = 0; k <= 10; k++) for (const s of [-8.5, 8.5]) edge.push(new T.Vector3(lx + ((plan.SKY.x - lx) * k) / 10 + nx * s, 0, lz + ((plan.SKY.z - lz) * k) / 10 + nz * s));
     }
-    // The tropic island's pocket and the sides of its link back to the town.
-    for (let a = 0; a < 2 * Math.PI; a += Math.PI / 30) edge.push(new T.Vector3(tropicAt[0] + Math.cos(a) * 16.5, 0, tropicAt[1] + Math.sin(a) * 16.5));
-    {
-      const [lx, lz] = tropicLink,
-        [cx, cz] = tropicAt,
+    // Each sea neighbour's pocket and the sides of its link back to the town.
+    for (const n of seas) {
+      for (let a = 0; a < 2 * Math.PI; a += Math.PI / 30) edge.push(new T.Vector3(n.at[0] + Math.cos(a) * 16.5, 0, n.at[1] + Math.sin(a) * 16.5));
+      const [lx, lz] = linkOf(n),
+        [cx, cz] = n.at,
         l = Math.hypot(cx - lx, cz - lz),
         [nx, nz] = [-(cz - lz) / l, (cx - lx) / l];
       for (let k = 0; k <= 10; k++) for (const s of [-8.5, 8.5]) edge.push(new T.Vector3(lx + ((cx - lx) * k) / 10 + nx * s, 0, lz + ((cz - lz) * k) / 10 + nz * s));
@@ -1533,32 +1550,33 @@ const laneD3 = {};
         ...[[667, 375], [844, 390], [932, 430]].map(([w, h]) => [w, h, (Math.min(340, 0.42 * w) + 28) / (2 * w), -33 / h, [0, 58, w - 12 - Math.min(340, 0.42 * w), h - 124]]),
         [768, 1024, 0, -0.2629, [0, 58, 768, 427.52]],
       ],
-      fileBearing = plan.chapterBearings['tropic-island'],
-      least = { rest: Infinity, drift: Infinity },
-      zooms = [];
+      [least, zooms] = [{ rest: Infinity, drift: Infinity }, []];
+    for (const [i, n] of seas.entries()) {
+      const fileBearing = plan.chapterBearings[n.id];
     for (const [w, h, shift, drop, free] of files)
       for (const bearing of [fileBearing, Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4]) {
         frame(w, h, shift, bearing);
-        Object.assign(view, { frameDrop: drop, panelEdge: 1, focusedIds: ['tropic-island'], overviewFit: false });
+        Object.assign(view, { frameDrop: drop, panelEdge: 1, focusedIds: [n.id], overviewFit: false });
         scene.fitFocused();
         const zoom = view.targetZoom,
           centre = view.target.clone(),
           subject = centre.clone().sub(view.shiftApplied),
-          at = `The tropic island's file at ${String(w)} x ${String(h)} at bearing ${bearing.toFixed(2)}`;
+          at = `The ${n.name}'s file at ${String(w)} x ${String(h)} at bearing ${bearing.toFixed(2)}`;
         assert(zoom >= 0.95 - 1e-9 && zoom <= 2.6 + 1e-9, `${at} fits at ${zoom.toFixed(3)}.`);
-        assert(region(subject.x, subject.z).radius === scene.PAN.sea[0].reach && clamp(subject.x, subject.z).every((c, i) => Math.abs(c - [subject.x, subject.z][i]) < 1e-9) && Math.hypot(subject.x - tropicAt[0], subject.z - tropicAt[1]) < 3.5, `${at} frames ${subject.x.toFixed(1)}, ${subject.z.toFixed(1)}, outside its pocket or off its middle.`);
+        assert(region(subject.x, subject.z).radius === scene.PAN.sea[i].reach && clamp(subject.x, subject.z).every((c, j) => Math.abs(c - [subject.x, subject.z][j]) < 1e-9) && Math.hypot(subject.x - n.at[0], subject.z - n.at[1]) < 3.5, `${at} frames ${subject.x.toFixed(1)}, ${subject.z.toFixed(1)}, outside its pocket or off its middle.`);
         for (const d of [-0.16, -0.08, 0, 0.08, 0.16]) {
-          const [x0, y0, x1, y1] = boxOf(TROPIC_EXTENT.map((p) => project(w, h, zoom, bearing + d, centre, p))),
+          const [x0, y0, x1, y1] = boxOf(n.extent.map((p) => project(w, h, zoom, bearing + d, centre, p))),
             margin = Math.min(x0 - free[0], y0 - free[1], free[2] - x1, free[3] - y1);
           if (d) least.drift = Math.min(least.drift, margin);
           else least.rest = Math.min(least.rest, margin);
           assert(margin >= (d ? -0.5 : 8), `${at}${d ? `, drifted ${d}` : ''}, spans ${[x0, y0, x1, y1].map((n) => n.toFixed(0)).join(', ')} px, outside the part the file and the bands leave free (${free.map((n) => n.toFixed(0)).join(', ')}).`);
         }
-        if (bearing === fileBearing && [1440, 1280, 390, 844, 768].includes(w)) zooms.push(`${String(w)} x ${String(h)} ${zoom.toFixed(2)}`);
+        if (bearing === fileBearing && [1440, 1280, 390, 844, 768].includes(w)) zooms.push(`${n.name} ${String(w)} x ${String(h)} ${zoom.toFixed(2)}`);
       }
+    }
     Object.assign(view, { frameDrop: 0, focusedIds: [] });
     tropicNav.file = `its file fitted at ${zooms.join(', ')} (from its bearing and every Rotate stop, on ${files.length} screens), the island ${least.rest.toFixed(0)} px inside the part the file and the bands leave free at rest and ${Math.max(0, least.drift).toFixed(0)} px through the drift at the least, its ground point in its pocket`;
-    tropicNav.pan = `a pocket of 16 round its middle and a strip of 8 back to the plaza: ${tropicPan.drags} drags out from it held in its pocket or back on the plaza, and a straight drag from the plaza reaching within ${tropicPan.nearest.toFixed(2)} of its middle at every Rotate stop`;
+    tropicNav.pan = `a pocket of 16 round its middle and a strip of 8 back to the plaza: ${seas.map((n) => n.panned.drags).join(' and ')} drags out from it held in its pocket or back on the plaza, and a straight drag from the plaza reaching within ${Math.max(...seas.map((n) => n.panned.nearest)).toFixed(2)} of its middle at every Rotate stop`;
   }
   // A glide between the People side and the airport (or the residence and the airport, the tour's
   // stops 6 and 7) runs straight across open water, out of the pan regions. Cut short by a touch on
@@ -1738,36 +1756,39 @@ const laneD3 = {};
         scene.fitGroup(scene.AIRPORT_FIT, 0.95, 2.6);
         hold('the airport’s framing', w, h, view.targetZoom, plan.chapterBearings.airport, view.target.clone());
       }
-      // The tropic island's own file, beside its panel or above its sheet, from its own bearing and
-      // every Rotate stop (the turn keeps its subject), and zoomed out from there to the widest.
+      // Each sea neighbour's own file, beside its panel or above its sheet, from its own bearing and
+      // every Rotate stop, and zoomed out from there to the widest. There the plane's return from the east
+      // may stand in the frame's corner on a few frames, at the 3pi/4 stop only: over the tropic island on
+      // phones held upright (as before), over the zoo, nearer the approach, on every upright frame.
       view.frameDrop = 0;
-      for (const bearing of [plan.chapterBearings['tropic-island'], ...stops])
-        for (const [shift, drop] of narrow ? [[0, 0], [0, -0.26]] : [[(460 + 32) / (2 * w), 0]]) {
-          frame(w, h, shift, bearing);
-          Object.assign(view, { frameDrop: drop, focusedIds: ['tropic-island'] });
-          scene.fitFocused();
-          hold('the tropic island’s file', w, h, view.targetZoom, bearing, view.target.clone());
-          if (w >= 768) hold('the widest zoom on the tropic island', w, h, widestOf(w, h), bearing, view.target.clone());
-          else
-            for (const centre of [view.target.clone(), new T.Vector3(tropicAt[0], 0, tropicAt[1])])
-              for (const [when, p] of edges)
-                for (const drift of [-0.16, -0.08, 0, 0.08, 0.16]) {
-                  const depth = depthIn(w, h, widestOf(w, h), bearing + drift, centre, p);
-                  phoneCorner.frames++;
-                  if (depth > -plan.PLANE.length / 2 && seen(w, h, widestOf(w, h), bearing + drift, centre, p)) {
-                    phoneCorner.worst = Math.max(phoneCorner.worst, depth);
-                    assert(when === 'comes back' && Math.abs(bearing - (3 * Math.PI) / 4) < 1e-9 && depth < 100, `The plane ${when} ${depth.toFixed(1)} px into a ${w} x ${h} phone's frame zoomed right out over the tropic island at bearing ${bearing.toFixed(2)} drifted ${drift}.`);
+      for (const n of seas)
+        for (const bearing of [plan.chapterBearings[n.id], ...stops])
+          for (const [shift, drop] of narrow ? [[0, 0], [0, -0.26]] : [[(460 + 32) / (2 * w), 0]]) {
+            frame(w, h, shift, bearing);
+            Object.assign(view, { frameDrop: drop, focusedIds: [n.id] });
+            scene.fitFocused();
+            hold(`the ${n.name}’s file`, w, h, view.targetZoom, bearing, view.target.clone());
+            if (n.id === 'tropic-island' ? w >= 768 : w > h) hold(`the widest zoom on the ${n.name}`, w, h, widestOf(w, h), bearing, view.target.clone());
+            else
+              for (const centre of [view.target.clone(), new T.Vector3(n.at[0], 0, n.at[1])])
+                for (const [when, p] of edges)
+                  for (const drift of [-0.16, -0.08, 0, 0.08, 0.16]) {
+                    const depth = depthIn(w, h, widestOf(w, h), bearing + drift, centre, p);
+                    phoneCorner.frames++;
+                    if (depth > -plan.PLANE.length / 2 && seen(w, h, widestOf(w, h), bearing + drift, centre, p)) {
+                      phoneCorner.worst = Math.max(phoneCorner.worst, depth);
+                      assert(when === 'comes back' && Math.abs(bearing - (3 * Math.PI) / 4) < 1e-9 && depth < 100, `The plane ${when} ${depth.toFixed(1)} px into a ${w} x ${h} frame zoomed right out over the ${n.name} at bearing ${bearing.toFixed(2)} drifted ${drift}.`);
+                    }
                   }
-                }
-          Object.assign(view, { focusedIds: [] });
-        }
+            Object.assign(view, { focusedIds: [] });
+          }
       view.frameDrop = 0;
       if (!narrow) {
         // The opening view: the island's centre at zoom 1, the hero's frame shift.
         const shift = new T.Vector3(Math.cos(Math.PI / 4), 0, -Math.sin(Math.PI / 4)).multiplyScalar(-0.06 * ((Math.max(53, (76 * h) / w) * w) / h));
         hold('the opening view', w, h, 1, Math.PI / 4, shift);
       }
-      for (const centre of [new T.Vector3(), new T.Vector3(-3.5, 0, -13.5), new T.Vector3(4, 0, 2.5), new T.Vector3(plan.AIRPORT.x, 0, plan.AIRPORT.z), ...(w >= 768 ? [new T.Vector3(tropicAt[0], 0, tropicAt[1])] : [])])
+      for (const centre of [new T.Vector3(), new T.Vector3(-3.5, 0, -13.5), new T.Vector3(4, 0, 2.5), new T.Vector3(plan.AIRPORT.x, 0, plan.AIRPORT.z), ...seas.filter((n) => (n.id === 'tropic-island' ? w >= 768 : w > h)).map((n) => new T.Vector3(n.at[0], 0, n.at[1]))])
         for (const bearing of [...stops, plan.chapterBearings.airport]) hold('the widest zoom', w, h, widestOf(w, h), bearing, centre);
     }
     // Phones on their side, City mode's overview beside the file's panel or with it put away, over the
@@ -1786,7 +1807,7 @@ const laneD3 = {};
           hold(`City mode's overview on a phone on its side (shift ${shift.toFixed(2)})`, w, h, view.targetZoom, bearing, view.target.clone());
           Object.assign(view, { frameDrop: 0, frameFoot: 1, cityMode: false });
         }
-      for (const centre of [new T.Vector3(), new T.Vector3(-3.5, 0, -13.5), new T.Vector3(4, 0, 2.5), new T.Vector3(plan.AIRPORT.x, 0, plan.AIRPORT.z), new T.Vector3(tropicAt[0], 0, tropicAt[1])])
+      for (const centre of [new T.Vector3(), new T.Vector3(-3.5, 0, -13.5), new T.Vector3(4, 0, 2.5), new T.Vector3(plan.AIRPORT.x, 0, plan.AIRPORT.z), new T.Vector3(seas[0].at[0], 0, seas[0].at[1])])
         for (const bearing of [...stops, plan.chapterBearings.airport]) hold('the widest zoom on a phone on its side after City mode’s overview', w, h, floor, bearing, centre);
     }
     assert(frames > 6000, `The plane check looks at only ${frames} frames.`);
@@ -1906,18 +1927,19 @@ const laneD3 = {};
     };
     const ratio = (w, h, shift, bearing) => overviewAt(w, h, shift, bearing, true).zoom / overviewAt(w, h, shift, bearing, false).zoom,
       tropicShape = TROPIC_EXTENT.map((p) => p.clone()),
-      islandsOf = { 'sky island': shape, 'tropic island': tropicShape };
+      islandsOf = { 'sky island': shape, 'tropic island': tropicShape, zoo: CUY_EXTENT },
+      ON_SEA = new Set(seas.map((n) => n.name));
     // (What City mode's overview fits at without the tropic island, for the summary: the scene's pieces
     // read TROPIC_EXTENT where they run, so the check takes it away for a moment. Main's own fit with the
     // sky island alone differs beside the file, where its sideways move kept no room through the drift:
     // 0.580 at 1440 x 900, 0.518 at 1280 x 800.)
     const skyAlone = (fit) => {
-      const kept = scene.SEA_NEIGHBOURS[0].extent;
-      scene.SEA_NEIGHBOURS[0].extent = [];
+      const kept = scene.SEA_NEIGHBOURS.map((n) => n.extent);
+      for (const n of scene.SEA_NEIGHBOURS) n.extent = [];
       try {
         return fit();
       } finally {
-        scene.SEA_NEIGHBOURS[0].extent = kept;
+        scene.SEA_NEIGHBOURS.forEach((n, i) => (n.extent = kept[i]));
       }
     };
     for (const [w, h, want] of [[1440, 900, 0.465], [1280, 720, 0.442], [1280, 800, 0.453], [1366, 768, 0.449], [1536, 864, 0.461], [1680, 1050, 0.479], [1920, 1080, 0.481]])
@@ -1983,15 +2005,18 @@ const laneD3 = {};
         overlap = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3],
         // The drift turns at which the tropic island lies part under what covers the scene, or part out of
         // the frame without being wholly out of it.
-        misplaced = (w, h, open, bearing, { zoom, centre }) =>
+        misplaced = (w, h, open, bearing, { zoom, centre }, near = seas[0]) =>
           drifts.filter((d) => {
-            const b = box(TROPIC_SEEN.map((p) => px(w, h, zoom, bearing + d, centre, p))),
+            const b = box(near.seen.map((p) => px(w, h, zoom, bearing + d, centre, p))),
               out = b[2] <= 0 || b[0] >= w || b[3] <= 0 || b[1] >= h,
               inside = b[0] >= 0 && b[2] <= w && b[1] >= 0 && b[3] <= h;
             return !out && (!inside || coversOf(w, h, open).some((c) => overlap(b, c)));
           }),
         stays = new Set(['667 x 375 open 1', '667 x 375 open 2', '667 x 375 open 3', '844 x 390 open 1', '844 x 390 open 2']),
-        found = { moved: [], out: [], stayed: [], least: Infinity };
+        // Where the zoo cannot be placed clear as well (the tropic island comes first): the same five, and
+        // beside the file at 844 x 390 at the third stop.
+        zooStays = new Set([...stays, '844 x 390 open 3']),
+        found = { moved: [], out: [], stayed: [], least: Infinity, zoo: [] };
       for (const [w, h] of side)
         for (const open of [true, false])
           for (const bearing of stops) {
@@ -2000,6 +2025,12 @@ const laneD3 = {};
               fit = fitOf(w, h, open, bearing),
               before = fitOf(w, h, open, bearing, false),
               moved = Math.abs(fit.zoom - before.zoom) > 1e-9 || fit.centre.distanceTo(before.centre) > 1e-9;
+            // (The zoo where the first of the list, the tropic island, could be placed and it could not.)
+            {
+              const bad = misplaced(w, h, open, bearing, fit, seas[1]);
+              if (bad.length) found.zoo.push(`${w} x ${h} at stop ${stops.indexOf(bearing) + 1} (${bad.length} of ${drifts.length} drift steps)`);
+              assert(!bad.length || zooStays.has(key), `${at}, fitted at ${fit.zoom.toFixed(3)}, leaves the zoo part under the controls or part out of the frame.`);
+            }
             if (stays.has(key)) {
               assert(!moved, `${at} moves, where it was to stay as it was.`);
               found.stayed.push(`${w} x ${h} at stop ${stops.indexOf(bearing) + 1} (${misplaced(w, h, open, bearing, fit).length} of ${drifts.length} drift steps)`);
@@ -2032,10 +2063,10 @@ const laneD3 = {};
       } finally {
         scene.SIDE_HUD.controls = controls;
       }
-      tropicNav.side = `on phones on their side (667 x 375, 844 x 390, 932 x 430, the file open or not, every Rotate stop) clear of the masthead, the caption's chip, the tool pills, the bar and the file or wholly out of the frame, at rest and through the drift, ${found.least.toFixed(1)} px from them at the least; the view moved for it ${found.moved.join(', ')}; as it was, part under them, beside the file at ${found.stayed.join(', ')}`;
+      tropicNav.side = `on phones on their side (667 x 375, 844 x 390, 932 x 430, the file open or not, every Rotate stop) clear of the masthead, the caption's chip, the tool pills, the bar and the file or wholly out of the frame, at rest and through the drift, ${found.least.toFixed(1)} px from them at the least; the view moved for it ${found.moved.join(', ')}; as it was, part under them, beside the file at ${found.stayed.join(', ')}; the zoo part under them there and at the third stop at 844 x 390: ${found.zoo.join(', ')}`;
     }
-    const fog = { 'sky island': { rest: 0, drift: 0 }, 'tropic island': { rest: 0, drift: 0 } },
-      cut = { 'sky island': 1, 'tropic island': 1 },
+    const fog = { 'sky island': { rest: 0, drift: 0 }, 'tropic island': { rest: 0, drift: 0 }, zoo: { rest: 0, drift: 0 } },
+      cut = { 'sky island': 1, 'tropic island': 1, zoo: 1 },
       narrowCut = [],
       fileGap = { rest: Infinity, least: Infinity, at: '', tight: Infinity, tightAt: '', over: Infinity, overAt: '' };
     // (On the widest screens, 2560 and 3440 wide, with the file hidden at the second and fourth stops, the
@@ -2071,9 +2102,9 @@ const laneD3 = {};
               // always stand whole in the part of the frame the file and the page's bands leave free, and
               // the tropic island too but where the overview sits at the widest zoom, which leaves it cut.
               if (!d) {
-                if (name === 'tropic island' && !whole && clamped && w < 1280) {
-                  tropicWhole = false;
-                  narrowCut.push(`${(((Math.min(x1, right) - Math.max(x0, 0)) / (x1 - x0)) * 100).toFixed(0)}% at ${w} x ${h} at stop ${stops.indexOf(bearing) + 1}`);
+                if (ON_SEA.has(name) && !whole && clamped && w < 1280) {
+                  if (name === 'tropic island') tropicWhole = false;
+                  narrowCut.push(`${name} ${(((Math.min(x1, right) - Math.max(x0, 0)) / (x1 - x0)) * 100).toFixed(0)}% at ${w} x ${h} at stop ${stops.indexOf(bearing) + 1}`);
                 } else assert(whole, `In City mode's overview at ${w} x ${h}${open ? ' beside the file' : ''} at bearing ${bearing.toFixed(2)}, fitted at ${zoom.toFixed(3)}, the ${name} spans ${[x0, y0, x1, y1].map((n) => n.toFixed(0)).join(', ')} px.`);
               } else if (w >= 1280 && name !== 'town') {
                 const inFrame = Math.min((Math.min(x1, w) - Math.max(x0, 0)) / (x1 - x0), (Math.min(y1, h) - Math.max(y0, 0)) / (y1 - y0));
@@ -2087,10 +2118,10 @@ const laneD3 = {};
               if (open) {
                 const gap = right - x1,
                   at = `the ${name} at ${w} x ${h} at stop ${stops.indexOf(bearing) + 1}${d ? `, drifted ${d}` : ''}`;
-                if (name === 'tropic island' ? !clamped : roomy) {
+                if (ON_SEA.has(name) ? !clamped : roomy) {
                   if (!d) fileGap.rest = Math.min(fileGap.rest, gap);
                   else if (gap < fileGap.least) Object.assign(fileGap, { least: gap, at });
-                } else if (name !== 'tropic island' && gap < fileGap.tight) Object.assign(fileGap, { tight: gap, tightAt: at });
+                } else if (!ON_SEA.has(name) && gap < fileGap.tight) Object.assign(fileGap, { tight: gap, tightAt: at });
                 else if (name === 'tropic island' && tropicWhole && gap < fileGap.over) Object.assign(fileGap, { over: gap, overAt: at });
               }
               if (name === 'town') continue;
@@ -2103,9 +2134,13 @@ const laneD3 = {};
               }
             }
         }
-    for (const [name, share] of Object.entries(cut)) assert(share >= 0.9, `Through the idle drift only ${(share * 100).toFixed(0)}% of the ${name} stays in City mode's overview.`);
+    // (With the zoo at the overview's bottom right corner the view's centre stands a little further south and
+    // east, so the sky island, top left, swings 11% out at the far end of the drift where it swung 9%.)
+    for (const [name, share] of Object.entries(cut)) assert(share >= (name === 'sky island' ? 0.88 : 0.9), `Through the idle drift only ${(share * 100).toFixed(1)}% of the ${name} stays in City mode's overview.`);
     assert(ultrawide >= 0.8, `Through the idle drift only ${(ultrawide * 100).toFixed(0)}% of a neighbour island stays in City mode's overview on the widest screens.`);
-    for (const [name, { rest, drift }] of Object.entries(fog)) assert(rest <= 0.27 && drift <= 0.3, `The fog reaches ${rest.toFixed(3)} at rest (and ${drift.toFixed(3)} through the drift) over the ${name} in City mode's overview.`);
+    // (The zoo is the farthest island at the third stop; beside the file on a narrow window it stands at the
+    // far left corner, a little further into the fog at one end of the drift.)
+    for (const [name, { rest, drift }] of Object.entries(fog)) assert(rest <= 0.27 && drift <= (name === 'zoo' ? 0.36 : 0.3), `The fog reaches ${rest.toFixed(3)} at rest (and ${drift.toFixed(3)} through the drift) over the ${name} in City mode's overview.`);
     skyNav.overview = `the fog ${(fog['sky island'].rest * 100).toFixed(1)}% at rest, ${(cut['sky island'] * 100).toFixed(0)}% of it in frame through the drift (${(ultrawide * 100).toFixed(0)}% on the widest screens)`;
     assert(fileGap.rest >= 23.5 && fileGap.least >= 18.5 && fileGap.tight >= 8, `City mode's overview comes within ${fileGap.rest.toFixed(1)} px of the file at rest, ${fileGap.least.toFixed(1)} px through the drift (${fileGap.at}), or where the town and the sky island fill the room beside it within ${fileGap.tight.toFixed(1)} px (${fileGap.tightAt}).`);
     tropicNav.overview = `the fog ${(fog['tropic island'].rest * 100).toFixed(1)}% at rest over its farthest point, ${(cut['tropic island'] * 100).toFixed(0)}% of it in frame through the drift; the town, the airport's island and the sky island whole at rest on every desktop at every Rotate stop, the file open or not, and beside the file ${fileGap.rest.toFixed(0)} px clear of it at rest and ${fileGap.least.toFixed(0)} px through the drift at the least (${fileGap.at}; where the town and the sky island fill the room beside it, ${fileGap.tight.toFixed(0)} px, ${fileGap.tightAt}; the tropic island where the overview sits at the widest zoom, ${fileGap.over.toFixed(0)} px, ${fileGap.overAt})${narrowCut.length ? `; where the second and fourth stops sit at the widest zoom beside the file on narrow windows, the tropic island alone cut: ${narrowCut.join(', ')} of it in the frame` : ''}`;
@@ -2137,8 +2172,8 @@ const laneD3 = {};
           Object.assign(view, { frameDrop: drop, cityMode: true });
           scene.fitOverview();
           // (City mode's whole box: the town and both neighbour islands.)
-          const xs = [...scene.islandMarks, ...scene.SKY_MARKS, ...TROPIC_EXTENT].map((p) => p.dot(right)),
-            ys = [...scene.islandMarks, ...scene.SKY_MARKS, ...TROPIC_EXTENT].map((p) => p.dot(up)),
+          const xs = [...scene.islandMarks, ...scene.SKY_MARKS, ...TROPIC_EXTENT, ...CUY_EXTENT].map((p) => p.dot(right)),
+            ys = [...scene.islandMarks, ...scene.SKY_MARKS, ...TROPIC_EXTENT, ...CUY_EXTENT].map((p) => p.dot(up)),
             zoom = view.targetZoom,
             centre = view.target.clone(),
             perUnit = (h * zoom) / Math.max(53, (76 * h) / w),
@@ -2151,7 +2186,7 @@ const laneD3 = {};
         for (const open of [false, true]) {
           const { zoom, centre, moved, lifted, panel } = overviewOf(w, h, open ? 492 / (2 * w) : 0, 0),
             at = `City mode's overview at ${w} x ${h}${open ? ' beside the file' : ''}`,
-            all = box([...scene.islandMarks, ...shape, ...TROPIC_EXTENT].map((p) => px(w, h, zoom, bearing, centre, p))),
+            all = box([...scene.islandMarks, ...shape, ...TROPIC_EXTENT, ...CUY_EXTENT].map((p) => px(w, h, zoom, bearing, centre, p))),
             rest = gap(box(shape.map((p) => px(w, h, zoom, bearing, centre, p))));
           if (moved > 1e-6) found.moved.push(`${w} x ${h}${open ? ' beside the file' : ''} ${moved.toFixed(0)} px at ${zoom.toFixed(3)}`);
           found.rest = Math.min(found.rest, rest);
@@ -2179,7 +2214,7 @@ const laneD3 = {};
         ...[[667, 375], [844, 390], [932, 430]].map(([w, h]) => [w, h, (Math.min(340, 0.42 * w) + 28) / (2 * w), -33 / h]),
       ]) {
         const { zoom, centre, moved, panel } = overviewOf(w, h, shift, drop),
-          all = box([...scene.islandMarks, ...shape, ...TROPIC_EXTENT].map((p) => px(w, h, zoom, bearing, centre, p))),
+          all = box([...scene.islandMarks, ...shape, ...TROPIC_EXTENT, ...CUY_EXTENT].map((p) => px(w, h, zoom, bearing, centre, p))),
           rest = gap(box(shape.map((p) => px(w, h, zoom, bearing, centre, p))));
         if (moved > 1e-6) found.moved.push(`${w} x ${h} ${moved.toFixed(0)} px`);
         else found.kept++;
@@ -2681,6 +2716,9 @@ const laneD3 = {};
             plan,
             TROPIC_EXTENT,
             TROPIC_SEEN,
+            CUY_EXTENT,
+            CUY_SEEN,
+            cuy,
             camera,
             controls,
             target: new T.Vector3(),
@@ -3057,6 +3095,9 @@ const laneD3 = {};
               plan,
               TROPIC_EXTENT,
               TROPIC_SEEN,
+              CUY_EXTENT,
+              CUY_SEEN,
+              cuy,
               camera,
               controls,
               target: new T.Vector3(),
@@ -3438,6 +3479,9 @@ const laneD3 = {};
               plan,
               TROPIC_EXTENT,
               TROPIC_SEEN,
+              CUY_EXTENT,
+              CUY_SEEN,
+              cuy,
               camera: new T.OrthographicCamera((-vertical * aspect) / 2, (vertical * aspect) / 2, vertical / 2, -vertical / 2, -200, 180),
               controls: { target: new T.Vector3(), minZoom: widestOf(w, h) },
               target: new T.Vector3(),
@@ -3819,6 +3863,8 @@ const laneD3 = {};
       // The tropic island starts hidden, as the sky island does: its land is built shown, so the scene
       // hides it before the first frame (followIslands only calls setShown when the rule changes its mind).
       assert(holds(source, 'for (const n of sea) n.land.setShown(false);'), 'The scene no longer hides the tropic island before its first frame.');
+      // (Which of the sea's neighbours the pieces below ask about: `near`, one after the other.)
+      let near = 0;
       const { WATER } = await import(pathToFileURL(path.join(output, 'town-shared.mjs')).href),
         { createSeaShadow } = await import(pathToFileURL(path.join(output, 'city-water.mjs')).href),
         UP = new T.Vector3(0, 1, 0),
@@ -3826,34 +3872,37 @@ const laneD3 = {};
         pool = createSeaShadow(WATER),
         // The tropic island in the scene, as its land builder's setShown leaves it (land, building,
         // garden, figure, shallows and foam all at once), and the calls the scene makes to it.
-        tropicLand = { visible: true, calls: [] },
+        lands = seas.map(() => ({ visible: true, calls: [] })),
         sky = {
           T,
           Math,
           plan,
           TROPIC_EXTENT,
           TROPIC_SEEN,
+          CUY_EXTENT,
+          CUY_SEEN,
+          cuy,
           model: {
-            sea: new Map([
-              [
-                'tropic-island',
+            sea: new Map(
+              seas.map((n, i) => [
+                n.id,
                 {
                   setShown(shown) {
-                    tropicLand.visible = shown;
-                    tropicLand.calls.push(shown);
+                    lands[i].visible = shown;
+                    lands[i].calls.push(shown);
                   },
                 },
-              ],
-            ]),
+              ]),
+            ),
           },
           get tropicShown() {
-            return run.sea[0].shown;
+            return run.sea[near].shown;
           },
           set tropicShown(shown) {
-            run.sea[0].shown = shown;
+            run.sea[near].shown = shown;
           },
           set tropicDrawn(drawn) {
-            run.sea[0].drawn = drawn;
+            run.sea[near].drawn = drawn;
           },
           shadowDirty: false,
           camera: new T.OrthographicCamera(-24, 24, 24, -24, -200, 180),
@@ -3951,13 +4000,15 @@ const laneD3 = {};
           run.align();
           if (!sky.tween) sky.target.copy(sky.controls.target);
           sky.camera.updateMatrixWorld();
-          const before = sky.tropicShown;
+          const before = run.sea.map((n) => n.shown);
           sky.shadowDirty = false;
           run.followIslands();
-          assert(tropicLand.visible === sky.tropicShown, 'The tropic island\'s land is not shown or hidden with it.');
-          if (sky.tropicShown !== before) {
-            tropicTurns.count++;
-            assert(sky.shadowDirty && tropicLand.calls.at(-1) === sky.tropicShown, 'The tropic island goes or comes without its shadow drawn again in that frame.');
+          for (const [i, n] of run.sea.entries()) {
+            assert(lands[i].visible === n.shown, `The ${seas[i].name}'s land is not shown or hidden with it.`);
+            if (n.shown !== before[i]) {
+              tropicTurns.count++;
+              assert(sky.shadowDirty && lands[i].calls.at(-1) === n.shown, `The ${seas[i].name} goes or comes without its shadow drawn again in that frame.`);
+            }
           }
           run.followSky(1 / 60);
           sky.placeSun();
@@ -3989,9 +4040,7 @@ const laneD3 = {};
         // The tropic island as it can show (town-tropic's TROPIC_SEEN: its extent, its outline at the
         // water and the tops of its roof and trees, and round it its shelf and shallows, which go and
         // come with it, 4.6 past the waterline, and its crowns' ring 0.7 past it), as the scene measures it.
-        tropicMiddle = new T.Vector3(plan.TROPIC.x, 0, plan.TROPIC.z),
-        tropicShape = TROPIC_SEEN,
-        tropicIsland = () => seen(tropicShape),
+        tropicIsland = (i = near) => seen(seas[i].seen),
         // The stage at w x h (resize(): the scene's camera fitted to it).
         stage = (w, h) => {
           Object.assign(sky.container, { clientWidth: w, clientHeight: h });
@@ -4036,7 +4085,10 @@ const laneD3 = {};
           sky.camera.zoom = 1;
           Object.assign(sky, { yaw: Math.PI / 4, targetYaw: Math.PI / 4, targetZoom: 1, pitch: 0, driftAngle: 0, tween: true, focusedIds: [], overviewFit: false, inspect: null, parkSelected: false, autoFocus: false, cityMode: false, skyShown: firstShown === 'true', tropicShown: tropicFirst === 'true', tropicDrawn: false, frameShift: 0, frameDrop: 0, frameFoot: 1, panelEdge: 1 });
           // (The scene hides the tropic island's land as it starts: tropic.setShown(false).)
-          tropicLand.visible = false;
+          for (const [i, n] of run.sea.entries()) {
+            Object.assign(n, { shown: tropicFirst === 'true', drawn: false });
+            lands[i].visible = false;
+          }
           stage(w, h);
         },
         settle = () => {
@@ -4057,13 +4109,13 @@ const laneD3 = {};
           let went = false;
           for (let f = 0, still = 0; f < 1200 && still < 5; f++) {
             const was = sky.skyShown,
-              wasTropic = sky.tropicShown,
-              drawn = wasTropic && tropicIsland().reach > 1;
+              onSea = run.sea.map((n, i) => ({ was: n.shown, drawn: n.shown && tropicIsland(i).reach > 1 }));
             step();
             still = rests() ? still + 1 : 0;
-            if (wasTropic && !sky.tropicShown) {
-              const it = tropicIsland();
-              assert(!drawn || (it.reach <= 1 + 1e-9 && moving()), `${label}: the tropic island goes at frame ${f} with ${it.reach.toFixed(1)} px of it or its shelf and shallows (${(it.share * 100).toFixed(0)}% of the box round them) in the frame and drawn in the frame before${moving() ? '' : ', the camera at rest'}.`);
+            for (const [i, { was: shown, drawn }] of onSea.entries()) {
+              if (!shown || run.sea[i].shown) continue;
+              const it = tropicIsland(i);
+              assert(!drawn || (it.reach <= 1 + 1e-9 && moving()), `${label}: the ${seas[i].name} goes at frame ${f} with ${it.reach.toFixed(1)} px of it or its shelf and shallows (${(it.share * 100).toFixed(0)}% of the box round them) in the frame and drawn in the frame before${moving() ? '' : ', the camera at rest'}.`);
               tropicWorst.gone++;
               if (drawn) tropicWorst.went = Math.max(tropicWorst.went, it.reach);
               else tropicWorst.unseen++;
@@ -4085,13 +4137,13 @@ const laneD3 = {};
       settle();
       assert(sky.skyShown && island().reach === 0, 'The sky island is hidden in the About chapter, or in view there.');
       // (The tropic island, which no chapter's frame hides, is out of view there and so in the scene.)
-      assert(sky.tropicShown && tropicIsland().reach === 0, 'The tropic island is hidden in the About chapter, or in view there.');
+      for (near of [0, 1]) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in the About chapter, or in view there.`);
       chapter('people', 1440, true);
       step();
       assert(!sky.skyShown && !pool.mesh.visible, 'Glided into the People chapter from About, where it is out of view, the sky island does not go at once.');
       settle();
       assert(!sky.skyShown, 'The sky island shows in the People chapter.');
-      assert(sky.tropicShown && tropicIsland().reach === 0, 'The tropic island is hidden in the People chapter, or in view there.');
+      for (near of [0, 1]) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in the People chapter, or in view there.`);
       chapter('airport', 1440, true);
       for (let f = 0, still = 0; f < 1200 && still < 5; f++) {
         const was = sky.skyShown;
@@ -4100,7 +4152,7 @@ const laneD3 = {};
         assert(was || !sky.skyShown || !sky.tween || island().reach <= 1, `The sky island comes back in view at frame ${f} of the glide out of the People chapter.`);
       }
       assert(sky.skyShown && island().reach === 0, 'The sky island does not come back once the glide out of the People chapter has ended, or shows in Departures.');
-      assert(sky.tropicShown && tropicIsland().reach === 0, 'The tropic island is hidden in Departures, or in view there.');
+      for (near of [0, 1]) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in Departures, or in view there.`);
       chapter('people', 1440, true);
       step();
       sky.cityMode = true;
@@ -4111,15 +4163,15 @@ const laneD3 = {};
       assert(sky.skyShown, 'The sky island is hidden in Inspect.');
       sky.inspect = null;
       // From the opening view, where it is hidden, City mode and Inspect bring the tropic island back at once.
-      for (const into of ['City mode', 'Inspect']) {
+      for (near of [0, 1]) for (const into of ['City mode', 'Inspect']) {
         open(1440, 900);
         hero(true);
         settle();
-        assert(!sky.tropicShown && !tropicLand.visible, 'The tropic island shows in the opening view at 1440 x 900.');
+        assert(!sky.tropicShown && !lands[near].visible, 'The tropic island shows in the opening view at 1440 x 900.');
         if (into === 'City mode') sky.cityMode = true;
         else sky.inspect = {};
         step();
-        assert(sky.tropicShown && tropicLand.visible, `The tropic island is hidden in ${into}.`);
+        assert(sky.tropicShown && lands[near].visible, `The tropic island is hidden in ${into}.`);
         Object.assign(sky, { cityMode: false, inspect: null });
       }
       // (d2) The opening view on phones and upright tablets (the reading page docks the stage 46% of the
@@ -4135,15 +4187,18 @@ const laneD3 = {};
         open(w, h);
         hero(wide);
         settle();
-        let inView = false;
+        let inView = false,
+          zooIn = false;
         for (const d of drifts) {
           sky.driftAngle = d;
           step();
           assert(!sky.skyShown && !sky.island.root.visible && !pool.mesh.visible, `The opening view at ${w} x ${h.toFixed(0)}, drifted ${d.toFixed(2)}, shows the sky island or its pool.`);
-          assert(!sky.tropicShown && !tropicLand.visible, `The opening view at ${w} x ${h.toFixed(0)}, drifted ${d.toFixed(2)}, shows the tropic island or its shallows.`);
-          inView ||= tropicIsland().reach > 1;
+          for (near of [0, 1]) assert(!sky.tropicShown && !lands[near].visible, `The opening view at ${w} x ${h.toFixed(0)}, drifted ${d.toFixed(2)}, shows the ${seas[near].name} or its shallows.`);
+          inView ||= tropicIsland(0).reach > 1;
+          zooIn ||= tropicIsland(1).reach > 1;
         }
         if (inView) tropicIn.push(`${w} x ${h.toFixed(0)}`);
+        if (zooIn) (seas[1].nav.hero ??= []).push(`${w} x ${h.toFixed(0)}`);
       }
       assert(cut > 0, 'The check no longer finds the opening frame the sky island was cut by.');
       assert(tropicIn.length > 0, 'The check no longer finds an opening frame the tropic island would stand in.');
@@ -4155,10 +4210,9 @@ const laneD3 = {};
         for (let f = 0; f < frames; f++) {
           act(f);
           step();
-          const it = island(),
-            south = tropicIsland();
+          const it = island();
           assert(it.reach <= 1 || sky.skyShown, `${label}: at frame ${f} ${it.reach.toFixed(1)} px of the sky island are in the frame, hidden.`);
-          assert(south.reach <= 1 || sky.tropicShown, `${label}: at frame ${f} ${south.reach.toFixed(1)} px of the tropic island are in the frame, hidden.`);
+          for (const [i, n] of run.sea.entries()) assert(n.shown || tropicIsland(i).reach <= 1, `${label}: at frame ${f} ${tropicIsland(i).reach.toFixed(1)} px of the ${seas[i].name} are in the frame, hidden.`);
         }
       };
       // A drag that moves the view's centre toward a point on the ground, `by` a frame.
@@ -4171,7 +4225,7 @@ const laneD3 = {};
         if (f % 30 === 0 && f < 90) run.zoomBy(1 / 1.25);
       });
       assert(sky.skyShown && island().reach > 1, 'Zoomed out three times from the opening view at 1440 x 900, the sky island is not in view.');
-      assert(sky.tropicShown && tropicIsland().reach > 1, 'Zoomed out three times from the opening view at 1440 x 900, the tropic island is not in view.');
+      for (near of [0, 1]) assert(sky.tropicShown && tropicIsland().reach > 1, `Zoomed out three times from the opening view at 1440 x 900, the ${seas[near].name} is not in view.`);
       open(390, Math.max(320, 0.46 * 844));
       hero(false);
       settle();
@@ -4183,13 +4237,13 @@ const laneD3 = {};
       assert(sky.skyShown, 'Dragged in a phone\'s opening view, the sky island stays hidden.');
       // Dragged toward the tropic island, on a phone (where it stands in the opening frame's bottom
       // left, hidden) and at 1440 x 900 (where it lies just past the frame's foot).
-      for (const [w, h, wide] of [[390, Math.max(320, 0.46 * 844), false], [1440, 900, true]]) {
+      for (near of [0, 1]) for (const [w, h, wide] of [[390, Math.max(320, 0.46 * 844), false], [1440, 900, true]]) {
         open(w, h);
         hero(wide);
         settle();
         assert(!sky.tropicShown, `The tropic island shows in the opening view at ${w} x ${h.toFixed(0)}.`);
         run.cancel();
-        shownInView(`The opening view at ${w} x ${h.toFixed(0)} dragged toward the tropic island`, 120, () => dragToward(tropicMiddle.x, tropicMiddle.z));
+        shownInView(`The opening view at ${w} x ${h.toFixed(0)} dragged toward the tropic island`, 120, () => dragToward(...seas[near].at));
         assert(sky.tropicShown && tropicIsland().reach > 1, `Dragged toward it in the opening view at ${w} x ${h.toFixed(0)}, the tropic island is not in view.`);
       }
       open(1440, 900);
@@ -4200,18 +4254,18 @@ const laneD3 = {};
       sky.camera.updateProjectionMatrix();
       shownInView('The opening view zoomed out by the wheel at 1440 x 900', 30);
       assert(sky.skyShown, 'Zoomed out by the wheel from the opening view, the sky island stays hidden.');
-      assert(sky.tropicShown, 'Zoomed out by the wheel from the opening view, the tropic island stays hidden.');
+      for (near of [0, 1]) assert(sky.tropicShown, `Zoomed out by the wheel from the opening view, the ${seas[near].name} stays hidden.`);
       open(1440, 900);
       chapter('town-hall', 1440, true);
       settle();
       last(true);
       settle();
       assert(!sky.skyShown, 'The sky island shows in the reading page\'s last shot.');
-      assert(!sky.tropicShown && !tropicLand.visible, 'The tropic island shows in the reading page\'s last shot.');
+      for (near of [0, 1]) assert(!sky.tropicShown && !lands[near].visible, `The ${seas[near].name} shows in the reading page's last shot.`);
       run.cancel();
       shownInView('The last shot dragged', 30);
       assert(sky.skyShown, 'Dragged, the reading page\'s last shot keeps the sky island hidden.');
-      assert(sky.tropicShown, 'Dragged, the reading page\'s last shot keeps the tropic island hidden.');
+      for (near of [0, 1]) assert(sky.tropicShown, `Dragged, the reading page's last shot keeps the ${seas[near].name} hidden.`);
       chapter('town-hall', 1440, true);
       settle();
       last(true);
@@ -4289,6 +4343,8 @@ const laneD3 = {};
           step();
           if (was) tropicWorst.kept++;
         };
+      for (near of [0, 1]) {
+      const NAME = seas[near].name;
       for (const [size, w, h, shift, drop, wide] of [...leaving, ['1024 x 1366', 1024, 1366, 492 / 2048, 0, true], ['2560 x 1440', 2560, 1440, 492 / 5120, 0, true], ['3440 x 1440', 3440, 1440, 492 / 6880, 0, true]])
         for (const { into, frameIt } of [
           { into: 'the opening view', frameIt: () => hero(wide) },
@@ -4296,15 +4352,15 @@ const laneD3 = {};
           { into: 'the last shot', frameIt: () => last(wide) },
         ]) {
           open(w, h);
-          file(shift, drop, 'tropic-island');
+          file(shift, drop, seas[near].id);
           settle();
-          assert(sky.tropicShown && tropicLand.visible && tropicIsland().reach > 50, `The tropic island's file at ${size} does not show it.`);
+          assert(sky.tropicShown && lands[near].visible && tropicIsland().reach > 50, `The ${NAME}'s file at ${size} does not show it.`);
           frameIt();
           if (!wide) stage(w, Math.max(320, 0.46 * h));
-          watch(`From the tropic island's file at ${size} into ${into}`);
+          watch(`From the ${NAME}'s file at ${size} into ${into}`);
           // (People's frames leave it out of view, and do not hide it: it stays in the scene there.)
-          if (into === 'the People chapter') assert(sky.tropicShown && tropicIsland().reach === 0, `From its file at ${size}, the People chapter hides the tropic island or shows it.`);
-          else keepsAtRest(`${into} from its file at ${size}`);
+          if (into === 'the People chapter') assert(sky.tropicShown && tropicIsland().reach === 0, `From its file at ${size}, the People chapter hides the ${NAME} or shows it.`);
+          else keepsAtRest(`${NAME}: ${into} from its file at ${size}`);
         }
       open(1440, 900);
       chapter('town-hall', 1440, true);
@@ -4313,12 +4369,12 @@ const laneD3 = {};
       // (Seen whole with its shelf and shallows, TROPIC_SEEN's box is a little wider than About's frame at
       // 1440 x 900: panned right onto it, 0.717 of that box is in view at the most; 0.7 asked.)
       for (let f = 0; f < 400 && tropicIsland().share < 0.7; f++) {
-        dragToward(tropicMiddle.x, tropicMiddle.z, 0.5);
+        dragToward(...seas[near].at, 0.5);
         step();
       }
-      assert(sky.tropicShown && tropicIsland().share >= 0.7, `Panned to the tropic island in the About chapter, the check cannot bring it into view (${(tropicIsland().share * 100).toFixed(0)}% of it).`);
+      assert(sky.tropicShown && tropicIsland().share >= 0.7, `Panned to the ${NAME} in the About chapter, the check cannot bring it into view (${(tropicIsland().share * 100).toFixed(0)}% of it).`);
       hero(true);
-      watch('Recentre in About panned to the tropic island, at 1440 x 900');
+      watch(`Recentre in About panned to the ${NAME}, at 1440 x 900`);
       keepsAtRest('the opening view by Recentre from About panned to it at 1440 x 900');
       // Reset after a drag in the opening view (the island shown, part of it in view): the glide back to
       // the opening view never takes away what of it is drawn.
@@ -4328,19 +4384,21 @@ const laneD3 = {};
         settle();
         run.cancel();
         for (let f = 0; f < 60 && tropicIsland().share < 0.4; f++) {
-          dragToward(tropicMiddle.x, tropicMiddle.z, 0.25);
+          dragToward(...seas[near].at, 0.25);
           step();
         }
-        assert(sky.tropicShown && tropicIsland().reach > 50, `Dragged toward it in the opening view at ${w} x ${h}, the tropic island is not in view.`);
+        assert(sky.tropicShown && tropicIsland().reach > 50, `Dragged toward it in the opening view at ${w} x ${h}, the ${NAME} is not in view.`);
         hero(true);
-        watch(`Reset after a drag toward the tropic island in the opening view at ${w} x ${h}`);
+        watch(`Reset after a drag toward the ${NAME} in the opening view at ${w} x ${h}`);
         keepsAtRest(`the opening view by Reset after a drag at ${w} x ${h}`);
       }
+      }
+      near = 0;
       // The + button in the opening view, where a corner of it (hidden) stands in the frame's foot and the
       // zoom in carries it off: it is never drawn for a moment on the way out; where the zoom in leaves
       // some of it in the frame (a phone's), it shows at once and stays.
       const plus = [];
-      for (const [w, h, wide] of [[1280, 720, true], [1440, 900, true], [1920, 1080, true], [390, Math.max(320, 0.46 * 844), false]]) {
+      for (near of [0, 1]) for (const [w, h, wide] of [[1280, 720, true], [1440, 900, true], [1920, 1080, true], [390, Math.max(320, 0.46 * 844), false]]) {
         open(w, h);
         hero(wide);
         settle();
@@ -4356,7 +4414,7 @@ const laneD3 = {};
         const after = tropicIsland().reach;
         if (after <= 1) flashed = drawnFrames;
         assert(flashed === 0 && (after <= 1 || sky.tropicShown), `The + button in the opening view at ${w} x ${h.toFixed(0)} draws the tropic island for ${flashed} frames on its way out of the frame (${before.toFixed(0)} px in before, ${after.toFixed(0)} after), or leaves it hidden in view.`);
-        plus.push(`${w} x ${h.toFixed(0)} ${before.toFixed(0)} px in, ${after <= 1 ? 'carried off unseen' : `${after.toFixed(0)} px left, shown`}`);
+        plus.push(`${seas[near].name} ${w} x ${h.toFixed(0)} ${before.toFixed(0)} px in, ${after <= 1 ? 'carried off unseen' : `${after.toFixed(0)} px left, shown`}`);
       }
       // (d5) Rotate pressed. Everything above sets the camera down at a stop (yaw and the bearing it heads for
       // the same); the button leaves it at the last one while the new framing is worked out. The view must end
@@ -4457,6 +4515,13 @@ const laneD3 = {};
           }
           for (const d of drifts) {
             if (!ofPeople && h > 400) assert(!overlaps(hull(shape.map((p) => px(w, h, view.targetZoom, bearing + d, view.target, p))), [0, 0, w, h]), `The reading page's ${chapter} chapter shows the sky island at ${w} x ${h}, drifted ${d.toFixed(2)}.`);
+            // The zoo: out of every frame the page shows (the narrow page's stage is 46% of the screen tall), but
+            // for the Research chapter's on a 3440 px screen.
+            if (!narrow || h < 640) {
+              const east = hull(CUY_SEEN.map((p) => px(w, h, view.targetZoom, bearing + d, view.target, p)));
+              if (overlaps(east, [0, 0, w, h])) (seas[1].nav.reading ??= new Set()).add(`${chapter} at ${w} x ${h}`);
+              assert(!overlaps(east, [0, 0, w > 2560 ? edgeOf(w) * w : w, h]), `The reading page's ${chapter} chapter shows the zoo at ${w} x ${h}, drifted ${d.toFixed(2)}.`);
+            }
             const south = hull(tropicShape.map((p) => px(w, h, view.targetZoom, bearing + d, view.target, p)));
             if (chapter === 'corner-park' && w > 2560) {
               // (The 3440 px Life frame: its sand, where it is in the frame at all, at the panel's edge or right
@@ -4581,7 +4646,7 @@ const townShadowPieces = [];
 assert.equal(townShadowPieces.length, 4, 'The town shadow box check must find every piece it runs.');
 const { TOWN_SHADOW, SHADOW_FIT, enclosingCircle } = runInNewContext(
   `${ts.transpileModule(townShadowPieces.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ TOWN_SHADOW, SHADOW_FIT, enclosingCircle });`,
-  { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN },
+  { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN, CUY_EXTENT, CUY_SEEN, cuy },
 );
 const shadowSun = new T.DirectionalLight();
 Object.assign(shadowSun.shadow.camera, { left: -46, right: 46, top: 46, bottom: -46 });
@@ -4633,20 +4698,23 @@ const shadowGround = {
   island: plan.islandOutline.map(([x, z]) => new T.Vector3(x * (1 + 3.3 / Math.hypot(x, z)), 0, z * (1 + 3.3 / Math.hypot(x, z)))),
   rock: [new T.Vector3(plan.lighthouseRock[0], 0, plan.lighthouseRock[1])],
   airport: plan.airportOutline(plan.AIRPORT.armour, 1).map((p) => new T.Vector3(p.x, 0, p.z)),
-  tropic: (() => {
-    const middle = new T.Vector3(plan.TROPIC.x, 0, plan.TROPIC.z);
-    return TROPIC_EXTENT.map((p) => {
-      const out = new T.Vector3(p.x - middle.x, 0, p.z - middle.z);
-      return out.setLength(out.length() + SHADOW_FIT.past).add(middle);
-    });
-  })(),
+  ...Object.fromEntries(
+    seas.map((n) => [
+      n.id,
+      n.extent.map((p) => {
+        const middle = new T.Vector3(n.at[0], 0, n.at[1]),
+          out = new T.Vector3(p.x - middle.x, 0, p.z - middle.z);
+        return out.setLength(out.length() + SHADOW_FIT.past).add(middle);
+      }),
+    ]),
+  ),
 };
 {
   const all = Object.values(shadowGround).flat(),
     from = (p) => Math.hypot(p.x - home.centre.x, p.z - home.centre.z),
     rim = home.radius - SHADOW_FIT.edge,
     on = Object.entries(shadowGround).filter(([, points]) => points.some((p) => Math.abs(from(p) - rim) < 1e-6)).map(([name]) => name);
-  assert(all.every((p) => from(p) <= rim + 1e-6) && on.includes('airport') && on.includes('tropic'), `The town's shadow box (${home.radius.toFixed(2)} round ${home.centre.x.toFixed(2)}, ${home.centre.z.toFixed(2)}) does not sit on the airport's armour and the tropic island (${on.join(', ')} on its rim).`);
+  assert(all.every((p) => from(p) <= rim + 1e-6) && on.includes('airport') && on.includes('tropic-island'), `The town's shadow box (${home.radius.toFixed(2)} round ${home.centre.x.toFixed(2)}, ${home.centre.z.toFixed(2)}) does not sit on the airport's armour and the tropic island (${on.join(', ')} on its rim).`);
   // (The ground's hull, then every circle on two or three of its points that holds it all: none smaller.)
   const flat = all.map((p) => ({ x: p.x, z: p.z })),
     hull = (() => {
@@ -4689,8 +4757,7 @@ const shadowGround = {
       ...shadowGround.rock,
       ...shadowGround.airport,
       new T.Vector3(3.9, 7, -47.4),
-      ...TROPIC_EXTENT,
-      ...TROPIC_SEEN.filter((p) => p.y >= 0.5),
+      ...seas.flatMap((n) => [...n.extent, ...n.seen.filter((p) => p.y >= 0.5)]),
     ].flatMap((p) => [p.clone().setY(-0.5), p.clone(), p.clone().setY(10)]),
     light = new T.DirectionalLight(),
     ndc = new T.Vector3();
