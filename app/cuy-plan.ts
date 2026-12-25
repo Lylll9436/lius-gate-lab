@@ -173,7 +173,7 @@ export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
 export const HOUSE = { x: -4.5, z: 1.7, w: 4.2, d: 3.1 };
 export const house = box(HOUSE.x, HOUSE.z, HOUSE.w, HOUSE.d);
 /** Its forecourt: paving between the house, the plaza and the walk. */
-export const forecourt = union(0.3, box(-3.95, 3.84, 5.5, 1.2, 0, 0.12), box(-1.75, 1.95, 1.5, 3.4, 0, 0.1));
+export const forecourt = union(0.3, box(-4.7, 3.84, 4.0, 1.2, 0, 0.12), stroke(LOOP.costa.filter((p) => p[0] > -4.3), 0.53), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
 
 /* ---- relief ---- */
 /**
@@ -233,18 +233,18 @@ export const MEADOW = { x: 4.05, z: -0.35, r: 1.75 };
 export const hub = union(0.9, box(-4.6, 0.6, 5.6, 4.6, 0, 1), disc(PLAZA.x - 0.2, PLAZA.z - 0.55, 2.5), disc(MEADOW.x, MEADOW.z, MEADOW.r + 0.25));
 
 /* ---- the cuys' town ---- */
-export type CuyHouse = { phi: number; r: number; w: number; d: number; wall: number; roof: 'tile' | 'thatch'; tone: number; door: number; kind?: 'bell' };
+export type CuyHouse = { phi: number; r: number; w: number; d: number; wall: number; roof: 'tile' | 'thatch'; tone: number; door: number; kind?: 'bell' | 'tall' };
 /** Two rows of houses backed on the terrace walls, their streets before them, the square on the axis where the bridge lands. */
 export const TOWN: { houses: CuyHouse[]; square: { phi: number; r: number; half: number }; ramp: { phi: number; w: number }; street: [number, number] } = {
   houses: [
-    { phi: -0.31, r: 5.86, w: 0.86, d: 0.66, wall: 0.4, roof: 'thatch', tone: 1, door: 0 },
-    { phi: -0.13, r: 5.84, w: 0.95, d: 0.7, wall: 0.46, roof: 'tile', tone: 0, door: 1 },
+    { phi: -0.315, r: 5.86, w: 0.84, d: 0.66, wall: 0.4, roof: 'thatch', tone: 1, door: 0 },
+    { phi: -0.125, r: 5.84, w: 0.92, d: 0.7, wall: 0.62, roof: 'tile', tone: 0, door: 0, kind: 'tall' },
     { phi: 0.47, r: 5.84, w: 0.92, d: 0.7, wall: 0.44, roof: 'tile', tone: 2, door: 2 },
-    { phi: 0.66, r: 5.86, w: 0.84, d: 0.66, wall: 0.4, roof: 'thatch', tone: 0, door: 0 },
+    { phi: 0.67, r: 5.86, w: 0.84, d: 0.66, wall: 0.4, roof: 'thatch', tone: 0, door: 0 },
     { phi: -0.17, r: 7.24, w: 0.88, d: 0.7, wall: 0.42, roof: 'tile', tone: 2, door: 2 },
     { phi: -0.02, r: 7.24, w: 0.86, d: 0.7, wall: 0.46, roof: 'thatch', tone: 0, door: 1 },
     { phi: 0.155, r: 7.22, w: 0.8, d: 0.72, wall: 0.5, roof: 'tile', tone: 3, door: 1, kind: 'bell' },
-    { phi: 0.42, r: 7.24, w: 0.92, d: 0.7, wall: 0.44, roof: 'tile', tone: 1, door: 0 },
+    { phi: 0.42, r: 7.24, w: 0.92, d: 0.7, wall: 0.6, roof: 'tile', tone: 1, door: 0, kind: 'tall' },
     { phi: 0.565, r: 7.26, w: 0.78, d: 0.66, wall: 0.4, roof: 'thatch', tone: 2, door: 2 },
   ],
   square: { phi: 0.165, r: 5.5, half: 0.72 },
@@ -278,11 +278,13 @@ export const PLANTS = {
   quenua: [on(-0.24, 10.35, 1.1, 1), on(-0.02, 10.75, 0.95, 2), on(0.62, 10.3, 1.05, 3), on(-0.5, 9.7, 0.85, 4), on(0.86, 9.75, 0.85, 5)],
   /** Ichu tufts: loose drifts on the terraces, never a grid. */
   ichu: [
-    ...[[-0.4, 9.45, 1], [-0.33, 9.9, 0.8], [-0.12, 9.45, 0.9], [0.05, 10.2, 1], [0.1, 9.35, 0.7], [0.33, 10.55, 1], [0.4, 10.1, 0.85], [0.46, 9.45, 1], [0.54, 9.8, 0.75], [0.72, 9.5, 1], [0.78, 10.0, 0.8], [0.92, 9.3, 0.8], [-0.52, 8.95, 0.75], [0.2, 10.95, 0.8]].map(([p, r, s], k) => on(p, r, s, k + 1)),
-    ...[[-0.44, 7.25, 0.85], [-0.36, 6.85, 0.7], [-0.33, 7.45, 0.9], [0.78, 7.35, 0.9], [0.86, 6.9, 0.75], [0.74, 6.75, 0.65], [-0.5, 5.8, 0.75], [-0.46, 6.35, 0.6], [0.84, 5.85, 0.8], [0.93, 6.3, 0.7]].map(([p, r, s], k) => on(p, r, s, k + 31)),
+    ...[[-0.4, 9.45, 1], [-0.33, 9.9, 0.8], [-0.12, 9.45, 0.9], [0.05, 10.2, 1], [0.1, 9.35, 0.7], [0.33, 10.55, 1], [0.4, 10.1, 0.85], [0.46, 9.45, 1], [0.54, 9.8, 0.75], [0.72, 9.5, 1], [0.78, 10.0, 0.8], [0.92, 9.3, 0.8], [-0.52, 8.95, 0.75], [0.2, 10.95, 0.8], [-0.1, 10.9, 0.9], [0.36, 11.0, 0.8], [-0.28, 11.1, 0.85], [0.62, 10.9, 0.75], [-0.44, 10.2, 0.8]].map(([p, r, s], k) => on(p, r, s, k + 1)),
+    ...[[-0.5, 7.3, 0.85], [-0.5, 6.65, 0.7], [-0.45, 7.6, 0.8], [0.78, 7.35, 0.9], [0.86, 6.9, 0.75], [0.74, 6.75, 0.65], [-0.5, 5.8, 0.75], [-0.46, 6.35, 0.6], [0.84, 5.85, 0.8], [0.93, 6.3, 0.7]].map(([p, r, s], k) => on(p, r, s, k + 31)),
   ] as Spot[],
+  /** Totora rushes at the pool's two ends. */
+  totora: [at(...poolAt(1.15, -1.02), 1, 1), at(...poolAt(0.72, -1.38), 0.8, 2), at(...poolAt(2.3, -0.55), 0.85, 3), at(...poolAt(-2.75, -0.35), 0.75, 4)],
   /** Small flowering cushions by the walks. */
-  cushions: [on(-0.42, 7.05, 1, 1), on(0.7, 7.45, 1.05, 2), on(0.9, 7.1, 0.8, 3), on(-0.18, 9.35, 0.9, 4), on(0.5, 10.35, 1, 5), at(-1.75, 5.2, 0.9, 6), at(-8.9, 2.0, 0.8, 7), at(-6.95, -0.35, 0.9, 8), at(-6.95, 0.35, 0.75, 9)],
+  cushions: [on(0.12, 10.75, 1.1, 10), on(-0.485, 6.98, 1, 1), on(0.7, 7.45, 1.05, 2), on(0.9, 7.1, 0.8, 3), on(-0.18, 9.35, 0.9, 4), on(0.5, 10.35, 1, 5), at(-1.75, 5.2, 0.9, 6), at(-8.9, 2.0, 0.8, 7), at(-6.95, -0.35, 0.9, 8), at(-6.95, 0.35, 0.75, 9)],
   /** The forest: tall canopy at the back, cecropias on its light edges, big leaves below. */
   canopy: [at(10.0, -4.75, 1.12, 1), at(11.15, -2.35, 0.98, 2), at(8.05, -7.0, 0.86, 3), at(11.45, 0.05, 0.8, 4), at(8.95, -5.95, 0.72, 6), at(6.1, 4.75, 0.72, 5)],
   cecropia: [at(8.0, 4.95, 0.95, 1), at(9.3, -1.55, 0.95, 4), at(6.3, -3.05, 0.78, 5), at(5.05, 6.35, 0.75, 3)],

@@ -15,7 +15,7 @@ export const PLANT_LOOK = {
   agave: '#8fa68c', agaveLit: '#b9c8a8', agaveEdge: '#d3cfa0',
   ichu: '#c4a75c', ichuTip: '#e2d09a', ichuFoot: '#94854a',
   quenuaBark: '#9c5f45', quenuaPale: '#c08a68', quenuaLeaf: ['#8a9a66', '#95a56f'], quenuaTop: '#b7c08e', quenuaUnder: '#56643f',
-  kapokBark: '#a9a08d', kapokLimb: '#bdb5a2', kapokLeaf: ['#5d8a45', '#69964b'], kapokTop: '#93b765', kapokUnder: '#33552f',
+  kapokBark: '#a9a08d', kapokLimb: '#bdb5a2', kapokLeaf: ['#56823f', '#648f47'], kapokTop: '#8fb35f', kapokUnder: '#2f4f2b',
   cecropiaBark: '#b7ad9a', cecropiaLeaf: '#5f8f49', cecropiaLit: '#84ab5e', cecropiaUnder: '#a9b79a', cecropiaBud: '#a8564c',
   leaf: '#4f8142', leafLit: '#7eaa58', leafUnder: '#355f33', bract: '#b9604c', bractTip: '#d9a857',
 };
@@ -30,7 +30,7 @@ export function cactus(s: Spot, y: number) {
   const column = (points: V3[], r: number, ribs = 8) => {
     const curve = new T.CatmullRomCurve3(points.map((p) => new T.Vector3(...p)), false, 'centripetal'),
       L = curve.getLength(),
-      rows = Math.max(5, Math.round(L / 0.2)),
+      rows = Math.max(4, Math.round(L / 0.27)),
       seg = ribs * 2,
       frames = curve.computeFrenetFrames(rows, false),
       pos: number[] = [],
@@ -152,7 +152,7 @@ export function quenua(s: Spot, y: number) {
     }
   }
   clumps.push({ c: [0.02, 1.44 * s.s, 0.02], r: [0.38 * s.s, 0.18 * s.s, 0.38 * s.s] });
-  const leaf = leafyMass(clumps, { fillet: 0.05 * s.s, grid: 0.1, floor: 0.5 * s.s, round: 0.02, pitch: 0.17 * s.s, reach: 0.95, amp: 0.07 * s.s, level: 0.6, soften: 0.3, look: { body: P.quenuaLeaf[0], body2: P.quenuaLeaf[1], under: P.quenuaUnder, lit: P.quenuaTop }, y0: 0.7 * s.s, y1: 1.65 * s.s, seed: s.seed + 3 }).geometry;
+  const leaf = leafyMass(clumps, { fillet: 0.05 * s.s, grid: 0.125, floor: 0.5 * s.s, round: 0.02, pitch: 0.17 * s.s, reach: 0.95, amp: 0.085 * s.s, level: 0.6, soften: 0.3, look: { body: P.quenuaLeaf[0], body2: P.quenuaLeaf[1], under: P.quenuaUnder, lit: P.quenuaTop }, y0: 0.7 * s.s, y1: 1.65 * s.s, seed: s.seed + 3 }).geometry;
   return { wood: merged(wood).translate(s.x, y, s.z), leaf: leaf.translate(s.x, y, s.z) };
 }
 /** A kapok-like giant (lupuna): a pale trunk on buttresses, level limbs, a broad layered crown well above the forest floor. */
@@ -190,7 +190,7 @@ export function kapok(s: Spot, y: number) {
       r = (0.44 + 0.1 * h(45 + k)) * s.s;
     lobes.push({ c: [Math.cos(a) * R * 0.36, H - (0.34 + 0.12 * h(50 + k)) * s.s, Math.sin(a) * R * 0.36], r: [r, r * 0.58, r] });
   }
-  const leaf = leafyMass(lobes, { fillet: 0.12 * s.s, grid: 0.19, floor: H - (round ? 1.6 : 1.42) * s.s, round: 0.08, pitch: 0.36 * s.s, reach: 0.92, amp: 0.13 * s.s, level: 0.6, soften: 0.3, look: { body: P.kapokLeaf[0], body2: P.kapokLeaf[1], under: P.kapokUnder, lit: P.kapokTop }, y0: H - 1.5 * s.s, y1: H, seed: s.seed + 11 }).geometry;
+  const leaf = leafyMass(lobes, { fillet: 0.1 * s.s, grid: 0.135, floor: H - (round ? 1.6 : 1.42) * s.s, round: 0.06, pitch: 0.31, reach: 0.9, amp: 0.15, level: 0.58, soften: 0.18, look: { body: P.kapokLeaf[0], body2: P.kapokLeaf[1], under: P.kapokUnder, lit: P.kapokTop }, y0: H - 1.5 * s.s, y1: H, seed: s.seed + 11 }).geometry;
   return { wood: merged(wood).translate(s.x, y, s.z), leaf: leaf.translate(s.x, y, s.z) };
 }
 /** A big hand-shaped leaf: a shallow umbrella of rounded lobes, green above, silvery below. */
@@ -296,6 +296,12 @@ export function bigLeaves(s: Spot, y: number) {
     }
   return merged(list).translate(s.x, y - 0.01, s.z);
 }
+/** A small smooth bloom (20 triangles, round normals). */
+const bloom0 = () => {
+  const g = new T.IcosahedronGeometry(1, 0);
+  g.setAttribute('normal', g.getAttribute('position').clone());
+  return g.scale(0.05, 0.042, 0.05);
+};
 /** A low flowering cushion (the highlands' and the desert's small colour): a leafy mound under a scatter of soft blooms. */
 export function cushion(x: number, y: number, z: number, r: number, bloom: string, leaf: string, seed: number) {
   const { built } = crown([{ x: 0, y: r * 0.35, z: 0, r, sy: 0.55, detail: 2, florets: 12, amp: 0.16, seed }]);
@@ -305,10 +311,27 @@ export function cushion(x: number, y: number, z: number, r: number, bloom: strin
     const a = k * 2.39996 + hash(seed + k),
       e = 0.35 + (0.95 * (k + 0.5)) / 11,
       d = Math.cos(e) * r * 0.98;
-    list.push(painted(new T.IcosahedronGeometry(0.046, 1).translate(Math.cos(a) * d, r * 0.35 + Math.sin(e) * r * 0.58, Math.sin(a) * d), () => between(bloom, '#f5efe0', 0.2 * hash(seed * 3 + k))));
+    list.push(painted(bloom0().translate(Math.cos(a) * d, r * 0.35 + Math.sin(e) * r * 0.58, Math.sin(a) * d), () => between(bloom, '#f5efe0', 0.2 * hash(seed * 3 + k))));
   }
   for (const g of list) if (!g.getAttribute('normal')) g.computeVertexNormals();
   return merged(list).translate(x, y, z);
+}
+
+/** Totora: the coast's tall rushes at the pool's edge, a stand of upright round stems with brown heads. */
+export function totora(s: Spot, y: number) {
+  const list: T.BufferGeometry[] = [];
+  for (let k = 0; k < 15; k++) {
+    const h = (n: number) => hash(s.seed * 5.3 + k * 2.9 + n),
+      a = k * 2.39996,
+      d = 0.085 * Math.sqrt(k) * s.s,
+      tall = (0.62 + 0.36 * h(1)) * s.s,
+      lean = 0.1 + 0.1 * h(2),
+      x = Math.cos(a) * d,
+      z = Math.sin(a) * d;
+    list.push(painted(tube([[x, -0.12, z], [x + Math.cos(a) * lean * 0.3, tall * 0.55, z + Math.sin(a) * lean * 0.3], [x + Math.cos(a) * lean, tall, z + Math.sin(a) * lean]], [0.036, 0.034, 0.018], 4, 5), (p) => between('#7d9450', '#b7b56e', sstep(p.y, 0.2 * s.s, tall), 0.92 + 0.12 * h(3))));
+    if (k % 3 === 0) list.push(painted(new T.SphereGeometry(1, 6, 5).scale(0.045, 0.085, 0.045).translate(x + Math.cos(a) * lean * 0.96, tall * 0.98, z + Math.sin(a) * lean * 0.96), () => between('#8a6543', '#a97f52', h(4))));
+  }
+  return merged(list).translate(s.x, y, s.z);
 }
 
 export function plantAll(ctx: TownContext, g: T.Object3D, ground: (x: number, z: number) => number, pots: { x: number; y: number; z: number }[]) {
@@ -334,6 +357,7 @@ export function plantAll(ctx: TownContext, g: T.Object3D, ground: (x: number, z:
   put(wood, 'bark', 'cuy-wood');
   put(leaf, 'foliage', 'cuy-crowns');
   put([...L.cactus.map((s) => cactus(s, y(s) - 0.02)), ...L.agave.map((s) => agave(s, y(s))), ...pots.map((p, k) => agave({ x: p.x, z: p.z, s: 0.72, seed: k + 40 }, p.y, 11))], 'foliage', 'cuy-dry');
+  put(L.totora.map((s) => totora(s, Math.min(y(s), 0.05))), 'foliage', 'cuy-totora');
   put(L.leaves.map((s) => bigLeaves(s, y(s))), 'foliage', 'cuy-understorey');
   put(L.ichu.map((s) => ichu(s, y(s))), 'foliage', 'cuy-ichu');
   put(L.cushions.map((s, k) => cushion(s.x, y(s), s.z, 0.24 * s.s, ['#c98a86', '#d9b867', '#b98aa6'][k % 3], '#8d9c62', k + 3)), 'foliage', 'cuy-cushions');

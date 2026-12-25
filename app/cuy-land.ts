@@ -272,7 +272,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
       for (const [tri, s] of [[[0, 1, 2], -1], [[0, 2, 3], -1], [[0, 2, 1], 1], [[0, 3, 2], 1]] as [number[], number][])
         for (const k of tri) {
           pos.push(...q[k]);
-          nor.push(nx * -s, 0.2, nz * -s);
+          nor.push(nx * -s * 0.35, 1, nz * -s * 0.35);
           col.push(c.r, c.g, c.b);
         }
     }
@@ -303,6 +303,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
     if (!parts.length) return;
     put(g, mergeGeometries(parts)!, 'stone', { shadow: true, ground: false, name });
   }
+  const hubPaving = C.union(0.8, C.plaza, C.forecourt, C.arrival);
   const axisSide: Field = (x, z) => (x - C.PLAZA.x) * Math.cos(C.AXIS) - (z - C.PLAZA.z) * Math.sin(C.AXIS),
     inland: Field = (x, z) => -C.coast(x, z).inland,
     notWater: Field = (x, z) => -C.water(x, z) - 0.02,
@@ -318,23 +319,41 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
     put(g, tile({ ...base, fields: [inland, notWater, notSierra, (x, z) => -C.hub(x, z), axisSide], tone: colour(L.desert[0], L.desert[1]) }), 'sand', { name: 'cuy-costa', dry: true });
     put(g, tile({ ...base, fields: [inland, notWater, notSierra, (x, z) => -C.hub(x, z), (x, z) => -axisSide(x, z)], tone: forestFloor() }), 'grass', { name: 'cuy-selva' });
     // Wind ripples on the desert: a few crescents, lighter where they face the sun and darker in their lee, dying out at their ends.
-    const dunes: [number, number, number, number, number][] = [[-2.6, 6.35, 2.3, 1.1, 0.25], [-5.3, 6.6, 1.3, 1.0, 0.5], [-10.2, -1.2, 1.0, 1.7, -0.3], [-9.75, 2.9, 0.8, 0.9, 0.3], [0.9, 6.6, 1.2, 0.8, 0.45]];
-    const ripple = (shift: number, thin: number): Field => (x, z) => {
-      let best = 9;
-      for (const [cx, cz, a, b, turn] of dunes) {
-        const dx = x - cx,
-          dz = z - cz,
-          u = dx * Math.cos(turn) + dz * Math.sin(turn),
-          v = -dx * Math.sin(turn) + dz * Math.cos(turn);
-        best = Math.min(best, thin - Math.cos((Math.PI * 2 * (v + 0.16 * Math.cos(u * 1.15 + cx) + 0.05 * Math.sin(u * 2.9 + cz) + shift)) / 0.44) + 1.5 * ((u / a) ** 2 + (v / b) ** 2));
-      }
-      return best * 0.1;
+    const strips = (hex: string, lift: number, shift: number) => {
+      const pos: number[] = [],
+        col: number[] = [],
+        c = new T.Color(hex);
+      // Each dune: its middle, how long its ripples run, how many, and their turn.
+      for (const [cx, cz, long, count, turn] of [[-2.7, 6.0, 2.5, 6, 0.3], [-5.35, 6.75, 1.7, 5, 0.55], [-10.35, -1.5, 1.5, 5, -0.95], [-9.9, 3.25, 1.2, 4, 0.7], [0.75, 6.75, 1.5, 4, 0.5]] as const)
+        for (let k = 0; k < count; k++) {
+          const v0 = (k - (count - 1) / 2) * 0.31 + shift,
+            half = (long / 2) * (1 - 0.32 * Math.abs((k - (count - 1) / 2) / count) - 0.2 * hash(k * 3.1 + cx)),
+            off = (hash(k * 7.7 + cz) - 0.5) * 0.5,
+            n = 14,
+            row = Array.from({ length: n + 1 }, (_, i) => {
+              const u = -half + (2 * half * i) / n,
+                v = v0 + 0.11 * Math.cos(u * 1.7 + cx + k * 0.35) + 0.04 * Math.sin(u * 3.9 + cz + k * 0.6),
+                w = 0.062 * Math.sin((Math.PI * i) / n) ** 0.7,
+                at = (d: number): XZ => [cx + (u + off) * Math.cos(turn) - (v + d) * Math.sin(turn), cz + (u + off) * Math.sin(turn) + (v + d) * Math.cos(turn)];
+              return [at(-w), at(w)];
+            });
+          for (let i = 0; i < n; i++) {
+            const q = [row[i][0], row[i][1], row[i + 1][1], row[i + 1][0]];
+            if (q.some(([x, z]) => C.coast(x, z).inland < 0.05 || C.pool(x, z) < 0.15 || C.costaWalk(x, z) < 0.08 || hubPaving(x, z) < 0.08 || C.channels(x, z) < 0.3 || C.hub(x, z) < 0.05 || axisSide(x, z) > -0.8)) continue;
+            for (const [x, z] of [q[0], q[1], q[2], q[0], q[2], q[3]]) {
+              pos.push(x, C.low(x, z) + lift, z);
+              col.push(c.r, c.g, c.b);
+            }
+          }
+        }
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new T.Float32BufferAttribute(pos.map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
+      geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
+      put(g, geo, 'sand', { dry: true });
     };
-    const costaOnly: Field[] = [inland, notWater, notSierra, (x, z) => -C.hub(x, z), axisSide, (x, z) => 0.1 - C.pool(x, z)];
-    for (const [shift, thin, hex, lift] of [[0, 0.42, '#f1e2c2', 0.007], [0.14, 0.55, '#cfb385', 0.005]] as const) {
-      const c = new T.Color(hex);
-      put(g, tile({ height: C.low, cell: 0.13, lift, fields: [ripple(shift, thin), ...costaOnly], tone: () => c, box: [-12, -3.2, 3.2, 8.6] }), 'sand', { dry: true });
-    }
+    strips('#cdb084', 0.007, 0.075);
+    strips('#f2e4c6', 0.01, 0);
     const S = C.SIERRA,
       rings: [number, number][] = [[0, S.r1], [S.r1, S.r2], [S.r2, S.r3], [S.r3, 99]];
     rings.forEach(([a, b], k) =>
@@ -416,7 +435,6 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
   }
 
   /* ---- the walks ---- */
-  const hubPaving = C.union(0.8, C.plaza, C.forecourt, C.arrival);
   function walks(g: T.Object3D) {
     const flat = (hex: string) => {
       const c = new T.Color(hex);
@@ -430,8 +448,12 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
     // The plaza, the house's forecourt and the arrival: one pale stone floor with a flush kerb.
     banded(hubPaving, [notWater, C.house, inlandBy(-0.15)].map((f, i) => (i === 1 ? out(f) : f)), C.low, L.plaza, L.kerb, 0.1, 'paving', 0.03);
     // One darker ring of stone round the plaza, inside its rim.
-    const ring: Field = (x, z) => Math.abs(radius(x, z) - 2.0) - 0.055;
-    put(g, tile({ fields: [ring], height: C.low, tone: flat(L.kerb), cell: 0.16, lift: 0.037, box: [-2, -2, 3.2, 3.2] }), 'stone', {});
+    {
+      const ring = new T.RingGeometry(1.94, 2.06, 72).rotateX(-Math.PI / 2).translate(C.PLAZA.x, C.PLAZA.y + 0.036, C.PLAZA.z).toNonIndexed(),
+        c = new T.Color(L.kerb);
+      ring.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: ring.getAttribute('position').count }, () => [c.r, c.g, c.b]).flat(), 3));
+      put(g, ring, 'stone', {});
+    }
     // The Costa's: crushed shell between light stone kerbs.
     banded(C.costaWalk, [notWater, notSierra, out(hubPaving)], C.low, L.shell, '#c9b592', 0.1, 'sand', 0.022, true);
     // The Sierra's: grey setts.
@@ -513,7 +535,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
     const gap = (phi: number, w: number, r: number) => (x: number, z: number) => Math.abs(C.toPolar(x, z).phi - phi) * r > w;
     const [w0, w1] = [-0.56, 0.98];
     const terraceWall = (r: number, k: number, seed: number, cope: number, keep?: (x: number, z: number) => boolean) => {
-      heart(g, arc(r, w0 - 0.1, w1 + 0.1).filter(([x, z]) => C.channels(x, z) > 0), (x, z) => C.terrace(k, x, z) - 0.04, (x, z) => C.terrace(k + 1, x, z) - 0.012, 0.0, '#97907f');
+      heart(g, arc(r, w0 - 0.1, w1 + 0.1).filter(([x, z]) => C.channels(x, z) > 0), (x, z) => C.terrace(k, x, z) - 0.04, (x, z) => C.terrace(k + 1, x, z) + 0.001, 0.0, '#a5a868');
       wall(g, arc(r, w0, w1), {
         low: (x, z) => C.terrace(k, x, z) - 0.04,
         high: (x, z) => (C.terrace(k + 1, x, z) - C.terrace(k, x, z) > 0.04 ? C.terrace(k + 1, x, z) + cope : -1),
@@ -538,7 +560,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
       list.push({ x, z, r, seed, y: shoreHeight(Math.max(0, width)) });
     };
     // The Sierra's headland: big worn andesite, in three outcrops of different size.
-    for (const [b, w, s, seed] of [[-2.95, 1.2, 1, 3], [-2.86, 0.4, 1.35, 5], [-2.76, 1.3, 0.8, 7], [-2.68, 2.2, 0.45, 9], [-3.05, 2.3, 0.5, 11], [-2.42, 1.0, 0.9, 13], [-2.33, 1.9, 0.6, 15], [-2.52, 1.9, 0.4, 17], [2.95, 1.1, 0.95, 19], [3.04, 1.9, 0.55, 21], [2.86, 1.9, 0.5, 23], [2.78, 0.9, 0.5, 25]] as const)
+    for (const [b, w, s, seed] of [[-2.95, 1.2, 1, 3], [-2.86, 0.4, 1.35, 5], [-2.76, 1.3, 0.8, 7], [-2.68, 2.2, 0.45, 9], [-3.05, 2.3, 0.5, 11], [-2.42, 1.0, 0.9, 13], [-2.33, 1.9, 0.6, 15], [-2.52, 1.9, 0.4, 17], [-2.6, 0.2, 0.5, 18], [-3.12, 0.5, 0.62, 27], [3.1, 0.3, 0.42, 28], [2.95, 1.1, 0.95, 19], [3.04, 1.9, 0.55, 21], [2.86, 1.9, 0.5, 23], [2.78, 0.9, 0.5, 25]] as const)
       shoreRock(b, w, [0.72 * s, 0.56 * s, 0.6 * s], seed);
     // Either side of the channels' mouths, and lone ones on the sand.
     for (const [b, w, s, seed] of [[-1.78, 1.5, 0.5, 31], [-1.72, 2.3, 0.32, 33], [-2.13, 1.3, 0.62, 35], [2.4, 1.6, 0.55, 37], [2.33, 2.4, 0.3, 39], [2.67, 1.6, 0.5, 41], [1.15, 1.7, 0.42, 43], [1.06, 2.5, 0.28, 45], [0.05, 1.5, 0.36, 47], [2.0, 1.6, 0.4, 49]] as const)
@@ -550,7 +572,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
       [-3.05, 0.5, 1.15, 51, 0.8], [-2.55, 1.35, 0.8, 53, 0.55], [-3.45, -0.35, 0.7, 55, 0.5], [-2.1, 1.75, 0.5, 57, 0.5], [-3.0, -0.85, 0.42, 58, 0.5],
       [-0.95, 2.0, 1.1, 59, 0.62], [-0.2, 1.85, 0.62, 61, 0.45], [0.55, 1.9, 0.85, 63, 0.66], [1.05, 1.5, 0.42, 65, 0.5],
       [2.75, 0.45, 1.0, 67, 0.7], [2.55, -0.45, 0.6, 69, 0.5], [3.1, 1.15, 0.5, 71, 0.5],
-      [-0.7, 0.6, 0.95, 73, 0.46], [-1.2, 0.95, 0.5, 74, 0.4], [-0.25, 0.25, 0.42, 75, 0.36],
+      [-1.1, -1.42, 0.5, 76, 0.3], [-0.55, -1.5, 0.36, 77, 0.3], [1.3, -1.3, 0.55, 78, 0.32], [1.75, -1.55, 0.4, 79, 0.36], [-0.7, 0.6, 0.95, 73, 0.46], [-1.2, 0.95, 0.5, 74, 0.4], [-0.25, 0.25, 0.42, 75, 0.36],
     ] as const) {
       const [x, z] = P(a, o);
       list.push({ x, z, r: [0.66 * s, 0.6 * s * sq, 0.54 * s], seed, tones: warm, y: C.pool(x, z) < 0 ? -0.16 : Math.max(-0.02, groundAt(x, z) - 0.03) });

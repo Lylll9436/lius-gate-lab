@@ -244,6 +244,58 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     cluster(g, posts, W.timberDark, 'wood');
   }
 
+  /** One course of straw, `w` across and `l` down the slope (local +z, y out of it): low round bundles side by side, their ends uneven, a thick edge at the eaves. */
+  function straw(w: number, l: number, seed: number) {
+    const n = Math.round(w / 0.088),
+      cols = n * 2,
+      rows = 3,
+      pos: number[] = [],
+      nor: number[] = [],
+      col: number[] = [],
+      idx: number[] = [],
+      put = (x: number, y: number, z: number, nx: number, ny: number, nz: number, c: T.Color) => {
+        pos.push(x, y, z);
+        nor.push(nx, ny, nz);
+        c.toArray(col, col.length);
+      };
+    for (let i = 0; i <= cols; i++) {
+      const b = Math.floor(i / 2),
+        ridge = i % 2 === 1,
+        h = (k: number) => hash(seed * 5.3 + b * 3.7 + k),
+        x = (i / cols - 0.5) * w,
+        end = l * (1 + (ridge ? 0.05 : -0.05) + 0.07 * (h(1) - 0.5)),
+        tone = (v: number) => between(ridge ? '#c9ae6f' : '#94793f', ridge ? '#e0cc97' : '#b39a5f', v, 0.94 + 0.12 * h(2));
+      for (let r = 0; r <= rows; r++) {
+        const v = r / rows;
+        put(x, (ridge ? 0.052 : 0.022) * (0.7 + 0.3 * v), v * end, 0, 0.95, 0.12 + 0.25 * v, tone(v));
+      }
+      // The cut edge of the straw, down to the roof boards.
+      put(x, (ridge ? 0.05 : 0.02), end, 0, 0.2, 1, tone(0.35));
+      put(x, -0.05, end - 0.015, 0, 0, 1, between('#94793f', '#94793f', 0, 0.85));
+    }
+    const R = rows + 3;
+    for (let i = 0; i < cols; i++)
+      for (let r = 0; r < R - 1; r++) {
+        if (r === rows) continue;
+        const a = i * R + r,
+          b = a + R;
+        idx.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    // Round the bundles by leaning each side's normal away from its ridge.
+    for (let i = 0; i <= cols; i++)
+      for (let r = 0; r <= rows; r++) {
+        const k = (i * R + r) * 3;
+        if (i % 2 === 0) nor[k] = 0;
+        const v = new T.Vector3(nor[k], nor[k + 1], nor[k + 2]).normalize();
+        nor.splice(k, 3, v.x, v.y, v.z);
+      }
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
+    g.setAttribute('color', new T.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    return g;
+  }
   /* ---- the cuys' town ---- */
   function cuyHouse(g: T.Object3D, s: C.CuyHouse, i: number) {
     const [x, z] = C.polar(s.phi, s.r),
@@ -265,16 +317,26 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     parts.solid(f, new T.ShapeGeometry(parts.shapeOf(parts.trapezoid(dw, dh, 0.01))), '#6a4b36', 'paint', dx, 0.08, front + 0.006, false);
     box(f, dx - (dw / 2 + 0.05), 0.08 + dh * 0.46, front + 0.075, 0.03, dh * 0.86, 0.13, joinery, 'paint', { ry: 0.35 }).userData.noShadow = true;
       const wx = -dx * 1.15;
-      parts.trapFrame(f, wx, 0.2, front - 0.02, 0.13, 0.14, 0.04, 0.06, joinery, 'paint');
-      parts.pane(f, wx, 0.2, front + 0.012, 0.13, 0.14, { window: 'villa', windowLit: true });
+      parts.trapFrame(f, wx, 0.19, front - 0.02, 0.16, 0.16, 0.04, 0.06, joinery, 'paint');
+      parts.pane(f, wx, 0.19, front + 0.012, 0.16, 0.16, { window: 'villa', windowLit: true });
       // A flower box under the window.
-      box(f, wx, 0.165, front + 0.055, 0.22, 0.05, 0.07, W.timberDark, 'wood').userData.noShadow = true;
-      cluster(f, [-0.07, 0, 0.07].map((q, k): Piece => ({ geometry: new T.IcosahedronGeometry(0.036, 1), at: [wx + q, 0.205, front + 0.062 + 0.008 * k] })), [W.crimson, W.mustard, '#c98a86'][i % 3], 'foliage', { shadow: false });
+      box(f, wx, 0.15, front + 0.055, 0.24, 0.05, 0.07, W.timberDark, 'wood').userData.noShadow = true;
+      cluster(f, [-0.07, 0, 0.07].map((q, k): Piece => ({ geometry: new T.IcosahedronGeometry(0.036, 1), at: [wx + q, 0.19, front + 0.062 + 0.008 * k] })), [W.crimson, W.mustard, '#c98a86'][i % 3], 'foliage', { shadow: false });
+      if (s.kind === 'tall') {
+        // A second storey: a little timber balcony on two brackets, a door and a lit window behind it.
+        const y2 = 0.42;
+        parts.pane(f, dx, y2, front + 0.012, 0.15, 0.17, { window: 'villa', windowLit: true });
+        parts.trapFrame(f, dx, y2, front - 0.02, 0.15, 0.17, 0.035, 0.055, W.adobe[3], 'paint');
+        parts.trapFrame(f, wx, y2 + 0.01, front - 0.02, 0.13, 0.14, 0.035, 0.055, W.adobe[3], 'paint');
+        parts.pane(f, wx, y2 + 0.01, front + 0.012, 0.13, 0.14, { window: 'villa' });
+        box(f, 0, y2 - 0.025, front + 0.07, w * 0.86, 0.045, 0.15, W.timber, 'wood', { bevel: 0.01 }).userData.noShadow = true;
+        cluster(f, [{ geometry: chamfered(w * 0.86, 0.05, 0.05), at: [0, y2 + 0.13, front + 0.125] }, ...Array.from({ length: 7 }, (_, k): Piece => ({ geometry: chamfered(0.05, 0.13, 0.04), at: [((k + 0.5) / 7 - 0.5) * w * 0.84, y2 + 0.05, front + 0.125] }))], W.blue, 'paint', { shadow: false });
+      }
     }
     const bell = s.kind === 'bell',
       // The roof: two slopes down to the street and to the terrace behind, the ridge along the street (the bell house's runs back from its front).
-      R = at(f, 0, 0, 0, bell ? PI / 2 : 0),
-      [rw, rd] = bell ? [d, w] : [w, d],
+      R = at(f, 0, 0, bell ? -0.1 : 0, bell ? PI / 2 : 0),
+      [rw, rd] = bell ? [d - 0.12, w] : [w, d],
       rise = bell ? 0.26 : 0.23 + 0.03 * (i % 2),
       e = 0.1,
       half = rd / 2 + e,
@@ -287,19 +349,12 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
       const r = box(R, 0, ridgeY - (half * Math.tan(a)) / 2 + thick / 2, (q * half) / 2, rw + 0.14 - (tile ? 0 : 0.06), thick, len, tile ? W.clay : W.thatchDark, tile ? 'pantile' : 'foliage', { rx: q * a, bevel: tile ? 0.02 : 0.03 });
       Object.assign(r.userData, { roof: true, eaveY: wall + 0.03 });
       if (tile) continue;
-      // Ichu laid in bundles down the slope, their ends ragged at the eaves, a second layer over the upper half.
-      const straw: Piece[][] = [[], []];
-      for (const [k0, n, from, to] of [[0, 9, 0.02, 1.07], [1, 8, 0, 0.62]] as const)
-        for (let k = 0; k < n; k++) {
-          const j = (z: number) => hash(i * 31 + k0 * 17 + k * 3 + (q + 1) * 7 + z),
-            l = len * (to - from) * (0.93 + 0.1 * j(1)),
-            u = ((k + 0.5) / n - 0.5) * (rw + 0.12),
-            mid = from * len + l / 2,
-            up = thick + 0.012 + k0 * 0.04 + 0.012 * j(2);
-          straw[k % 2].push({ geometry: prism([[-(rw + 0.12) / n / 2 - 0.006, 0], [(rw + 0.12) / n / 2 + 0.006, 0], [(rw + 0.12) / n / 2 - 0.02, 0.045], [-(rw + 0.12) / n / 2 + 0.02, 0.045]], Math.round(l * 25) / 25, 0.012, -Math.round(l * 25) / 50), at: [u, ridgeY - Math.sin(a) * mid + Math.cos(a) * (up - thick / 2) + 0.01, q * (Math.cos(a) * mid + Math.sin(a) * (up - thick / 2))], rotation: [q * a, 0, 0] });
-        }
-      cluster(R, straw[0], W.thatch, 'foliage');
-      cluster(R, straw[1], '#d6c18c', 'foliage');
+      // Ichu thatch over it: two courses of straw laid down the slope in small soft bundles, ragged at their ends.
+      for (const [k0, from, to] of [[0, 0.0, 1.07], [1, 0, 0.6]] as const) {
+        const m = mesh(R, straw(rw + 0.13 - k0 * 0.03, len * (to - from), i * 7 + k0 * 3 + q), 'foliage');
+        m.position.set(0, ridgeY + thick / 2 + Math.cos(a) * (thick / 2 + 0.012 + k0 * 0.042), q * Math.sin(a) * (thick / 2 + k0 * 0.042));
+        m.rotation.set(a, q > 0 ? 0 : PI, 0, 'YXZ');
+      }
     }
     // The gables, between the slopes.
     parts.solid(R, new T.ExtrudeGeometry(new T.Shape([[-rd / 2 + 0.02, 0], [rd / 2 - 0.02, 0], [0, rise - 0.01]].map((p) => new T.Vector2(p[0], p[1]))), { depth: rw - 0.04, bevelEnabled: false }).rotateY(PI / 2), adobe, 'paint', -rw / 2 + 0.02, wall + 0.05, 0);
