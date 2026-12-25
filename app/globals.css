@@ -900,13 +900,14 @@ body:has(.mode-explore),
   display: grid;
   place-items: center;
 }
+/* Thirteen rows (the twelve places and the park) fit a 900 px window without scrolling. */
 .directory-row {
   width: 100%;
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) 16px;
   align-items: center;
   gap: 10px;
-  padding: 8px;
+  padding: 7px 8px;
   border-radius: 10px;
   text-align: left;
   color: var(--ink-2);
@@ -1659,11 +1660,11 @@ body:has(.mode-explore),
   margin-right: 8px;
 }
 
-/* The sky island's file while a neighbour's record is published for it (lab-content's
-   NeighbourFile): her role and affiliation over her profile, then her group on a flat ink tint as
-   the departures board's (no border, no frost of its own, no glow or shadow on the text), with the
-   way out to its website in the site's primary button and outbound arrow. Her full profile folds
-   out as on a person's card. */
+/* A neighbour's island's file while their record is published for it (lab-content's NeighbourFile):
+   their role and affiliation over their profile, then their group on a flat ink tint as the
+   departures board's (no border, no frost of its own, no glow or shadow on the text), with the way
+   out to its website in the site's primary button and outbound arrow. Their full profile folds out
+   as on a person's card. */
 .neighbour-role {
   display: flex;
   flex-direction: column;
@@ -1671,14 +1672,14 @@ body:has(.mode-explore),
   gap: 4px;
   margin-bottom: 10px;
 }
-/* Her role and affiliation, the first facts in her file, in the text's own ink at night (a person's
-   file has the third ink there). By day every file's eyebrows and grey text take the day inks (Text
-   on the glass by day): her role the ink-green, her affiliation the ink. */
+/* Their role and affiliation, the first facts in their file, in the text's own ink at night (a
+   person's file has the third ink there). By day every file's eyebrows and grey text take the day
+   inks (Text on the glass by day): their role the ink-green, their affiliation the ink. */
 .neighbour-role .eyebrow,
 .neighbour-role .institution {
   color: var(--ink);
 }
-/* Her name, for screen readers only (the eyebrow above the title shows it): hidden as the stage
+/* Their name, for screen readers only (the eyebrow above the title shows it): hidden as the stage
    caption's chip is. */
 .neighbour-role .neighbour-name {
   position: absolute;
@@ -1688,8 +1689,8 @@ body:has(.mode-explore),
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* Her profile in the text's own ink, a size down from a record's lead, so the file's first screen
-   holds her group's name and its button below it, in English too. */
+/* Their profile in the text's own ink, a size down from a record's lead, so the file's first screen
+   holds their group's name and its button below it, in English too. */
 .neighbour-file .record-lead {
   font-size: 15px;
   line-height: 1.55;
@@ -1700,12 +1701,15 @@ body:has(.mode-explore),
   border-radius: 16px;
   background: color-mix(in oklab, var(--ink) 5%, transparent);
 }
+/* The group's two names; where they do not fit one line (CUY Lab's never do, UIA's on a phone), two
+   even lines, never one word left over. The Neighbours card's likewise. */
 .neighbour-group h3 {
   font-family: var(--font-display);
   font-weight: 500;
   font-size: 19px;
   line-height: 1.3;
   letter-spacing: -0.01em;
+  text-wrap: balance;
   margin-bottom: 6px;
 }
 /* In the text's own ink: the tint darkens the glass by day, and the second ink on it measured 2.6:1
@@ -1777,6 +1781,7 @@ body:has(.mode-explore),
   font-weight: 500;
   line-height: 1.3;
   letter-spacing: -0.01em;
+  text-wrap: balance;
   color: var(--ink);
 }
 .neighbours p {
