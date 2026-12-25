@@ -989,6 +989,8 @@ function shadeDistricts(zones: T.Group, night: number) {
     part.material.color.copy(part.userData.color).multiplyScalar(1 - 0.62 * night);
 }
 
+/** How long the islands take to fade into a frame that shows their places (ms). */
+const DISSOLVE_MS = 280;
 /** The page's calls that move the camera or change what it frames: those that wait for the islands with it (patient). */
 const FRAMING = ['select', 'enter', 'reset', 'overview', 'rotate', 'zoom', 'setPlan', 'focusDistrict', 'focusPark', 'focusBuildings', 'setCityMode', 'setYaw', 'setFrameShift'] as const;
 
@@ -1515,6 +1517,9 @@ export async function createCity(
     // The tropic island in view, likewise (followIslands), and whether any of it was drawn in the frame.
     tropicShown = false,
     tropicDrawn = false,
+    // The last picture without an island that comes into a frame at rest (dissolve): 'due' as that frame
+    // is drawn, then fading out over the canvas.
+    veil: Animation | 'due' | null = null,
     skyCast = false,
     // Which box the sun's shadow has while the island casts: its own (SKY_TIGHT) or its file's wide
     // one round it and the land in view (skyWideBox); none while the town has it. And the last wide box
@@ -2624,6 +2629,8 @@ export async function createCity(
     camera.updateProjectionMatrix();
     renderer.setSize(Math.max(1, width), Math.max(1, height), false);
     ink.resize(width, height);
+    // (A picture of the frame as it was fades over it no longer.)
+    if (veil && veil !== 'due') veil.finish();
     controls.minZoom = width >= height ? WIDEST.wide : WIDEST.tall;
     inspectionAutoFit = true;
     if (autoFocus) fitFocused();
@@ -3116,6 +3123,7 @@ export async function createCity(
     followSky(dt);
     animateExtras(dt, now, blend);
     ink.render();
+    if (veil === 'due') dissolve();
     placeHomeTags();
     if (!warmTimer) warmTimer = window.setTimeout(() => void warmLighting(), 1500);
   }
@@ -3318,16 +3326,19 @@ export async function createCity(
    */
   const awaited = new Set<BuildingId>(model.later.map((place) => place.id)),
     landed = new Set<LaterId>(),
-    kept: (() => void)[] = [],
+    kept: { name: (typeof FRAMING)[number]; call: () => void }[] = [],
     standing = (id: LaterId) => !awaited.has(id);
   /**
-   * Each of them as the scene knows it: the frames that hide it (islandHidden's `hides`), whether any of
-   * it, or of what it lays on the sea, is in this one, and what else it needs to join the town.
+   * Each of them as the scene knows it: the frames that hide it (islandHidden's `hides`), what of it can
+   * show (`seen`, and the `pool` it lays on the sea; `edge`: the px of either that count, as in
+   * islandShown), and what else it needs to join the town.
    */
-  const neighbours: Record<LaterId, { hides: ReadonlySet<BuildingId>; inFrame: () => boolean; join?: () => Steps }> = {
+  const neighbours: Record<LaterId, { hides: ReadonlySet<BuildingId>; seen: readonly T.Vector3[]; edge: number; pool?: { points: readonly T.Vector3[]; on: T.Object3D }; join?: () => Steps }> = {
     'sky-island': {
       hides: SKY_HIDES,
-      inFrame: () => Math.max(islandOnScreen(SKY_EXTENT).reach, islandOnScreen(POOL_SQUARE, seaShadow.mesh.matrixWorld).reach) > SKY_LEAVE.edge,
+      seen: SKY_EXTENT,
+      edge: SKY_LEAVE.edge,
+      pool: { points: POOL_SQUARE, on: seaShadow.mesh },
       *join() {
         skyPick = { hit: yield* addSkyHitSteps(city, island), root: island.root };
         island.root.traverse((o) => {
@@ -3339,8 +3350,14 @@ export async function createCity(
     },
     'tropic-island': {
       hides: TROPIC_HIDES,
-      inFrame: () => islandOnScreen(TROPIC_SEEN).reach > TROPIC_LEAVE.edge,
+      seen: TROPIC_SEEN,
+      edge: TROPIC_LEAVE.edge,
     },
+  };
+  /** Whether this frame would show any of a neighbour island: it has some of its place in it, and doesn't hide it. */
+  const wouldShow = (id: LaterId) => {
+    const { hides, seen, edge, pool } = neighbours[id];
+    return !islandHidden(hides) && Math.max(islandOnScreen(seen).reach, pool ? islandOnScreen(pool.points, pool.on.matrixWorld).reach : 0) > edge;
   };
   // The town is ready to be drawn (and so are the lights the islands' shaders are compiled in).
   let ready = false,
@@ -3390,33 +3407,67 @@ export async function createCity(
    * nobody looks (before the first frame, in a hidden tab, the stage scrolled away, Inspect's building
    * alone in it), where the rule hides it or it is out of the frame, under the visitor's hand as it moves
    * the view (as a hidden one comes back), or as the camera that waited for them all sets off. With
-   * the last of them the calls that waited are made.
+   * the last of them the calls that waited are made. And a frame at rest with an island's place in it has
+   * it fade in (dissolve): a phone's, which grew to the whole screen round the town alone as City mode
+   * was asked for, or one the visitor's own hand or a zoom button took there before the islands stood.
    */
   function admitIslands() {
-    if (!landed.size) return;
-    const unseen = !skyKnown || document.hidden || !inViewport || !!inspect || (kept.length > 0 && landed.size === awaited.size),
-      inHand = !tween && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8);
+    if (!landed.size || veil) return;
+    const unseen = !skyKnown || document.hidden || !inViewport || !!inspect,
+      inHand = !tween && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8),
+      setOff = kept.length > 0 && landed.size === awaited.size;
     camera.updateMatrixWorld();
+    if (!unseen && !inHand) {
+      // (Asked for in a frame with no more of any of them in it than a cut slice, City mode has them all come as it sets off.)
+      const fades = setOff ? !reduced && model.later.some(({ id }) => islandOnScreen(neighbours[id].seen).share > 0.5) : !tween && [...landed].some(wouldShow);
+      if (fades) {
+        veil = 'due';
+        return;
+      }
+    }
     for (const id of landed) {
-      if (!unseen && !inHand && !islandHidden(neighbours[id].hides) && neighbours[id].inFrame()) continue;
+      if (!unseen && !inHand && !setOff && wouldShow(id)) continue;
       landed.delete(id);
       awaited.delete(id);
     }
     if (!awaited.size) release();
   }
+  /**
+   * The islands that have landed come into a frame that shows their places: the picture just drawn,
+   * without them, is laid over the canvas and fades out, while the scene goes on under it with them. City
+   * mode, where it waited for them, is entered now (it shows them: islandHidden), and the camera sets off
+   * once the picture is gone.
+   */
+  function dissolve() {
+    const last = document.createElement('canvas'),
+      over = () => {
+        last.remove();
+        veil = null;
+        if (!disposed && !awaited.size) release();
+      };
+    last.width = renderer.domElement.width;
+    last.height = renderer.domElement.height;
+    last.getContext('2d')?.drawImage(renderer.domElement, 0, 0);
+    last.style.cssText = 'position: absolute; inset: 0; opacity: 0; pointer-events: none;';
+    container.appendChild(last);
+    veil = last.animate({ opacity: [1, 0] }, DISSOLVE_MS);
+    veil.finished.then(over, over);
+    for (const id of landed) awaited.delete(id);
+    landed.clear();
+    if (kept[0]?.name === 'setCityMode') kept.shift()!.call();
+  }
   /** Whether the visitor waits for the islands: in City mode or on the way there, or with the view in their own hands. */
   const visitorWaits = () => awaited.size > landed.size && skyKnown && (kept.length > 0 || cityMode || !(autoFocus || parkSelected));
   /** The calls that waited, made now, in their order. */
   function release() {
-    for (const call of kept.splice(0)) call();
+    for (const { call } of kept.splice(0)) call();
   }
   /**
-   * The page's calls, of which those that frame the view wait while it would show an island that is
-   * still going up: City mode's, and a zoom's (it hands the visitor the opening view, and the islands
-   * come into it). The town and its camera stay as they are until then, and set off as if the call had
-   * only just come, so a visitor who is faster than the build never sees the sea without the islands,
-   * nor one of them pop up. (The page itself answers at once, and the visitor's own hand on the map
-   * never waits: OrbitControls' 'start' releases them.)
+   * The page's calls, of which those that frame the view in City mode, and City mode itself, wait while an
+   * island is still going up. The town and its camera stay as they are until then, and set off as if the
+   * call had only just come, so a visitor who is faster than the build never flies out over a sea without
+   * the islands, nor sees one of them pop up (admitIslands). (The page itself answers at once, and the
+   * visitor's own hand on the map never waits: OrbitControls' 'start' releases them.)
    */
   function patient(calls: CityAPI): CityAPI {
     const waiting = { ...calls };
@@ -3425,8 +3476,12 @@ export async function createCity(
       Object.assign(waiting, {
         [name]: (...args: unknown[]) => {
           const mode = name === 'setCityMode' ? !!args[0] : cityMode;
-          if (awaited.size && !gaveUp && (kept.length || mode || name === 'zoom')) kept.push(() => call(...args));
-          else call(...args);
+          if (awaited.size && !gaveUp && (kept.length || mode)) kept.push({ name, call: () => call(...args) });
+          else {
+            // (Any that still wait for the islands to fade in go first.)
+            release();
+            call(...args);
+          }
           // (Back to reading before they stood: its views do without them.)
           if (name === 'setCityMode' && !mode) release();
         },
@@ -3697,6 +3752,7 @@ export async function createCity(
       renderer.domElement.removeEventListener('pointerdown', touchIntent, true);
       controls.removeEventListener('start', release);
       controls.removeEventListener('start', cancel);
+      if (veil && veil !== 'due') veil.cancel();
       controls.dispose();
       renderer.domElement.removeEventListener('pointerdown', down);
       renderer.domElement.removeEventListener('pointerup', up);
@@ -3742,7 +3798,7 @@ export async function createCity(
       model,
       api,
       frameCost: () => frameCost,
-      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, awaited: [...awaited], landed: [...landed], kept: kept.length, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
+      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, awaited: [...awaited], landed: [...landed], kept: kept.length, veil: !!veil, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
       /** Advance n frames of ~16.7 ms, updating and rendering regardless of visibility. */
       tick(frames = 1) {
         let t = last || performance.now();
