@@ -110,7 +110,7 @@ export function agave(s: Spot, y: number, count = 15) {
 export function ichu(s: Spot, y: number) {
   const h = (n: number) => hash(s.seed * 11.1 + n * 1.3),
     list: T.BufferGeometry[] = [],
-    n = Math.round(13 + 3 * s.s);
+    n = Math.round(10 + 3 * s.s);
   for (let k = 0; k < n; k++) {
     const inner = k < n * 0.35,
       a = k * 2.39996 + h(k) * 0.5,
@@ -190,7 +190,7 @@ export function kapok(s: Spot, y: number) {
       r = (0.44 + 0.1 * h(45 + k)) * s.s;
     lobes.push({ c: [Math.cos(a) * R * 0.36, H - (0.34 + 0.12 * h(50 + k)) * s.s, Math.sin(a) * R * 0.36], r: [r, r * 0.58, r] });
   }
-  const leaf = leafyMass(lobes, { fillet: 0.1 * s.s, grid: 0.135, floor: H - (round ? 1.6 : 1.42) * s.s, round: 0.06, pitch: 0.31, reach: 0.9, amp: 0.15, level: 0.58, soften: 0.18, look: { body: P.kapokLeaf[0], body2: P.kapokLeaf[1], under: P.kapokUnder, lit: P.kapokTop }, y0: H - 1.5 * s.s, y1: H, seed: s.seed + 11 }).geometry;
+  const leaf = leafyMass(lobes, { fillet: 0.1 * s.s, grid: 0.155, floor: H - (round ? 1.6 : 1.42) * s.s, round: 0.06, pitch: 0.31, reach: 0.9, amp: 0.15, level: 0.58, soften: 0.18, look: { body: P.kapokLeaf[0], body2: P.kapokLeaf[1], under: P.kapokUnder, lit: P.kapokTop }, y0: H - 1.5 * s.s, y1: H, seed: s.seed + 11 }).geometry;
   return { wood: merged(wood).translate(s.x, y, s.z), leaf: leaf.translate(s.x, y, s.z) };
 }
 /** A big hand-shaped leaf: a shallow umbrella of rounded lobes, green above, silvery below. */
@@ -304,7 +304,7 @@ const bloom0 = () => {
 };
 /** A low flowering cushion (the highlands' and the desert's small colour): a leafy mound under a scatter of soft blooms. */
 export function cushion(x: number, y: number, z: number, r: number, bloom: string, leaf: string, seed: number) {
-  const { built } = crown([{ x: 0, y: r * 0.35, z: 0, r, sy: 0.55, detail: 2, florets: 12, amp: 0.16, seed }]);
+  const { built } = crown([{ x: 0, y: r * 0.35, z: 0, r, sy: 0.55, detail: 1, florets: 9, amp: 0.14, seed }]);
   paintCrown(built, { tones: [leaf, leaf], top: '#c3cc93', under: '#5b6b3f' }, 0, r, new T.Vector3(0, 0, 0), seed, { floor: 0.7 });
   const list = [mergeCrown(built)];
   for (let k = 0; k < 11; k++) {
@@ -320,7 +320,7 @@ export function cushion(x: number, y: number, z: number, r: number, bloom: strin
 /** Totora: the coast's tall rushes at the pool's edge, a stand of upright round stems with brown heads. */
 export function totora(s: Spot, y: number) {
   const list: T.BufferGeometry[] = [];
-  for (let k = 0; k < 15; k++) {
+  for (let k = 0; k < 12; k++) {
     const h = (n: number) => hash(s.seed * 5.3 + k * 2.9 + n),
       a = k * 2.39996,
       d = 0.085 * Math.sqrt(k) * s.s,

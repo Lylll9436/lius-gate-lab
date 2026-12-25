@@ -313,24 +313,22 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
       dw = 0.2,
       dh = 0.27;
     if (s.kind !== 'bell') {
-    parts.trapFrame(f, dx, 0.08, front - 0.02, dw, dh, 0.05, 0.075, W.adobe[3], 'paint', true);
+    parts.trapFrame(f, dx, 0.08, front - 0.02, dw, dh, 0.07, 0.08, W.adobe[3], 'paint', true);
     parts.solid(f, new T.ShapeGeometry(parts.shapeOf(parts.trapezoid(dw, dh, 0.01))), '#6a4b36', 'paint', dx, 0.08, front + 0.006, false);
-    box(f, dx - (dw / 2 + 0.05), 0.08 + dh * 0.46, front + 0.075, 0.03, dh * 0.86, 0.13, joinery, 'paint', { ry: 0.35 }).userData.noShadow = true;
+    box(f, dx - (dw / 2 + 0.06), 0.08 + dh * 0.46, front + 0.085, 0.07, dh * 0.86, 0.13, joinery, 'paint', { ry: 0.35, bevel: 0.012 }).userData.noShadow = true;
       const wx = -dx * 1.15;
-      parts.trapFrame(f, wx, 0.19, front - 0.02, 0.16, 0.16, 0.04, 0.06, joinery, 'paint');
-      parts.pane(f, wx, 0.19, front + 0.012, 0.16, 0.16, { window: 'villa', windowLit: true });
+      parts.trapFrame(f, wx, 0.2, front - 0.02, 0.16, 0.15, 0.07, 0.07, joinery, 'paint');
+      parts.pane(f, wx, 0.2, front + 0.012, 0.16, 0.15, { window: 'villa', windowLit: true });
       // A flower box under the window.
-      box(f, wx, 0.15, front + 0.055, 0.24, 0.05, 0.07, W.timberDark, 'wood').userData.noShadow = true;
+      box(f, wx, 0.14, front + 0.06, 0.28, 0.07, 0.08, W.timberDark, 'wood').userData.noShadow = true;
       cluster(f, [-0.07, 0, 0.07].map((q, k): Piece => ({ geometry: new T.IcosahedronGeometry(0.036, 1), at: [wx + q, 0.19, front + 0.062 + 0.008 * k] })), [W.crimson, W.mustard, '#c98a86'][i % 3], 'foliage', { shadow: false });
       if (s.kind === 'tall') {
         // A second storey: a little timber balcony on two brackets, a door and a lit window behind it.
-        const y2 = 0.42;
+        const y2 = 0.4;
         parts.pane(f, dx, y2, front + 0.012, 0.15, 0.17, { window: 'villa', windowLit: true });
-        parts.trapFrame(f, dx, y2, front - 0.02, 0.15, 0.17, 0.035, 0.055, W.adobe[3], 'paint');
-        parts.trapFrame(f, wx, y2 + 0.01, front - 0.02, 0.13, 0.14, 0.035, 0.055, W.adobe[3], 'paint');
-        parts.pane(f, wx, y2 + 0.01, front + 0.012, 0.13, 0.14, { window: 'villa' });
-        box(f, 0, y2 - 0.025, front + 0.07, w * 0.86, 0.045, 0.15, W.timber, 'wood', { bevel: 0.01 }).userData.noShadow = true;
-        cluster(f, [{ geometry: chamfered(w * 0.86, 0.05, 0.05), at: [0, y2 + 0.13, front + 0.125] }, ...Array.from({ length: 7 }, (_, k): Piece => ({ geometry: chamfered(0.05, 0.13, 0.04), at: [((k + 0.5) / 7 - 0.5) * w * 0.84, y2 + 0.05, front + 0.125] }))], W.blue, 'paint', { shadow: false });
+                parts.pane(f, wx, y2 + 0.01, front + 0.012, 0.13, 0.14, { window: 'villa' });
+        box(f, 0, y2 - 0.035, front + 0.07, w * 0.88, 0.07, 0.16, W.timber, 'wood', { bevel: 0.012 }).userData.noShadow = true;
+        cluster(f, [{ geometry: chamfered(w * 0.88, 0.07, 0.07), at: [0, y2 + 0.13, front + 0.12] }, ...Array.from({ length: 5 }, (_, k): Piece => ({ geometry: chamfered(0.075, 0.12, 0.07), at: [((k + 0.5) / 5 - 0.5) * w * 0.9, y2 + 0.05, front + 0.12] }))], W.blue, 'paint', { shadow: false });
       }
     }
     const bell = s.kind === 'bell',
@@ -365,7 +363,7 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
       const b = at(f, 0, 0, front - 0.02);
       box(b, 0, (wall + 0.1) / 2, 0, w + 0.1, wall + 0.1, 0.14, W.adobe[3], 'paint', { bevel: 0.02 });
       let y0 = wall + 0.09;
-      for (const [ww, hh] of [[w * 0.82, 0.11], [w * 0.56, 0.11]]) {
+      for (const [ww, hh] of [[w * 0.82, 0.09], [w * 0.56, 0.09]]) {
         box(b, 0, y0 + hh / 2, 0, ww, hh + 0.02, 0.14, W.adobe[3], 'paint', { bevel: 0.018 });
         y0 += hh;
       }
@@ -403,7 +401,7 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
       cluster(f, [{ geometry: prism([[-0.12, -0.05], [run, -0.05], [run, 0.02], [0, rise], [-0.12, rise]], R.w, 0.015, -R.w / 2), at: [0, 0, 0], rotation: [0, -PI / 2, 0] }], '#dcc6a0', 'paint');
       for (const s of [-1, 1]) cluster(f, [{ geometry: prism([[-0.12, -0.05], [run + 0.04, -0.05], [run + 0.04, 0.08], [0, rise + 0.07], [-0.12, rise + 0.07]], 0.09, 0.02, -0.045), at: [s * (R.w / 2 + 0.03), 0, 0], rotation: [0, -PI / 2, 0] }], W.stone[1], 'stone');
       const k = atan2(rise, run);
-      cluster(f, [0.18, 0.36, 0.54, 0.72].map((u): Piece => ({ geometry: chamfered(R.w - 0.06, 0.03, 0.05), at: [0, rise * (1 - u / run) + 0.02, u], rotation: [k, 0, 0] })), W.timberDark, 'wood', { shadow: false });
+      cluster(f, [0.18, 0.36, 0.54, 0.72].map((u): Piece => ({ geometry: chamfered(R.w - 0.06, 0.05, 0.07), at: [0, rise * (1 - u / run) + 0.015, u], rotation: [k, 0, 0] })), W.timberDark, 'wood', { shadow: false });
     }
     // The cuys' kitchen gardens on the upper terrace's west end: three narrow beds, quinoa in crimson and gold, greens.
     const beds: [number, number, string][] = [[-0.36, 6.62, W.crimson], [-0.345, 6.98, W.mustard], [-0.335, 7.34, '#7f9f55']];
@@ -518,11 +516,29 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     cylinder(f, 0.62, 0.195, 0.58, 0.28, 0.28, 0.04, palette.poolEdge, 'paint', 20).userData.noShadow = true;
     f.updateMatrix();
     // Where birds sit: four boughs a little in from their tips, and the ring beam.
-    const spots: V3[] = [[0.8, 1.68, 0.28], [-0.39, 2.21, 0.58], [-0.74, 1.5, -0.39], [0.26, 2.0, -0.72], P(1.5, R * 0.93, H + 0.125)];
+    const spots: V3[] = [[0.8, 1.68, 0.28], P(2.62, R * 0.93, H + 0.125), P(3.7, R * 0.93, H + 0.125), P(0.4, R * 0.93, H + 0.125), P(1.5, R * 0.93, H + 0.125)];
     return spots.map((q) => () => {
       const u = new T.Vector3(...q).applyMatrix4(f.matrix);
       return { x: u.x, y: u.y, z: u.z };
     });
+  }
+
+  /** The keeper's barrow of greens, left by the meadow's wall. */
+  function barrow(g: T.Object3D, x: number, z: number, ry: number) {
+    const f = at(g, x, groundAt(x, z) + 0.01, z, ry);
+    cluster(f, [{ geometry: prism([[-0.24, 0], [0.2, 0], [0.32, 0.2], [-0.32, 0.2]], 0.36, 0.02, -0.18), at: [0, 0.19, 0] }], W.blue, 'paint');
+    cluster(f, [rod([-0.62, 0.3, 0.14], [0.36, 0.17, 0.1], 0.038), rod([-0.62, 0.3, -0.14], [0.36, 0.17, -0.1], 0.038), rod([-0.2, 0.22, 0.14], [-0.24, 0, 0.16], 0.036), rod([-0.2, 0.22, -0.14], [-0.24, 0, -0.16], 0.036)], W.timber, 'wood');
+    const wheel = new T.Mesh(new T.CylinderGeometry(0.13, 0.13, 0.08, 16).rotateX(PI / 2), material(W.charcoal, 'paint'));
+    wheel.position.set(0.38, 0.13, 0);
+    wheel.castShadow = wheel.receiveShadow = true;
+    f.add(wheel);
+    const heap: T.BufferGeometry[] = [];
+    for (let k = 0; k < 16; k++) {
+      const a = k * 2.39996,
+        d = 0.055 * Math.sqrt(k);
+      heap.push(painted(tube([[d * cos(a) * 0.7, 0.33, d * sin(a) * 0.6], [d * cos(a) * 1.3, 0.47, d * sin(a)], [d * cos(a) * 1.9 + 0.03, 0.5 - 0.05 * hash(k), d * sin(a) * 1.5]], [0.036, 0.034, 0.015], 4, 5), () => between('#6f9a45', '#a3bd66', hash(k * 3), 1)));
+    }
+    mesh(f, merged(heap), 'foliage');
   }
 
   /* ---- lamps ---- */
@@ -588,25 +604,25 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
       near = (ahead: number, left: number): XZ => [K.at[0] + ahead * sin(K.ry) + left * cos(K.ry), K.at[1] + ahead * cos(K.ry) - left * sin(K.ry)],
       facing = (p: XZ, q: XZ) => atan2(q[0] - p[0], q[1] - p[1]);
     const greens = near(0.55, 0.03);
-    for (const [ahead, left, coat, pose] of [[0.86, 0.12, 'caramel', 'upright'], [0.72, -0.36, 'chocolate', 'nibble'], [0.62, 0.5, 'cream', 'nibble'], [1.22, -0.3, 'tricolour', 'trot'], [0.1, 0.72, 'silver', 'stand']] as const) {
+    for (const [ahead, left, coat, pose] of [[0.88, 0.12, 'caramel', 'upright'], [0.72, -0.36, 'chocolate', 'nibble'], [0.64, 0.5, 'cream', 'nibble'], [1.3, 0.55, 'tricolour', 'trot'], [0.05, 0.8, 'silver', 'stand']] as const) {
       const p = near(ahead, left);
       put(zoo.cuy({ coat, pose, seed: seed++ }), p[0], p[1], facing(p, greens));
     }
     // Alpacas on the meadow.
-    for (const [phi, r, ry, tone, grazing] of [[0.02, 9.95, 0.9, 'cream', false], [0.27, 9.75, -0.5, 'fawn', true], [-0.24, 9.75, 1.9, 'fawn', false]] as const) {
+    for (const [phi, r, ry, tone, grazing] of [[0.03, 9.9, 0.9, 'cream', false], [0.3, 9.75, -0.5, 'fawn', true], [-0.155, 9.6, 1.5, 'fawn', false]] as const) {
       const [x, z] = C.polar(phi, r);
       put(zoo.alpaca({ tone, grazing, seed: seed++ }), x, z, ry);
     }
     // Humboldt penguins on the pool's rocks and its sand.
     const P = C.poolPoint;
-    for (const [a, o, ry, pose, y] of [[-2.15, -0.98, 0.7, 'stand', null], [-1.72, -1.3, 0.1, 'turn', null], [-2.55, -1.15, 1.3, 'flap', null], [-0.82, 0.62, 0.5, 'stand', 0.27], [-0.5, 0.5, 1.3, 'turn', 0.2], [1.75, -1.15, -0.3, 'stand', null], [2.1, -0.95, 0.7, 'turn', null], [0.75, -1.0, 0.2, 'swim', -0.24]] as const) {
+    for (const [a, o, ry, pose, y] of [[-2.15, -0.98, 0.7, 'stand', null], [-2.55, -1.15, 1.3, 'flap', null], [-0.82, 0.62, 0.5, 'stand', 0.27], [-0.5, 0.5, 1.3, 'turn', 0.2], [1.75, -1.15, -0.3, 'stand', null], [2.1, -0.95, 0.7, 'turn', null]] as const) {
       const [x, z] = P(a, o);
-      put(zoo.penguin({ pose: pose === 'swim' ? 'stand' : pose, seed: seed++, scale: 1.12 }), x, z, ry, y ?? groundAt(x, z) + 0.01);
+      put(zoo.penguin({ pose, seed: seed++, scale: 1.12 }), x, z, ry, y ?? groundAt(x, z) + 0.01);
     }
     // Macaws on their perches.
-    for (const [i, t, ry, kind] of [[0, 0.42, 1.0, 'scarlet'], [1, 0.55, 0.2, 'blue'], [2, 0.5, 0.9, 'blue'], [3, 0.36, 0.5, 'scarlet'], [4, 0, 0.75, 'scarlet']] as const) {
+    for (const [i, t, ry, kind] of [[1, 0, 0.1, 'scarlet'], [2, 0, 0.9, 'blue'], [3, 0, 1.3, 'blue'], [4, 0, 0.75, 'scarlet']] as const) {
       const p = perch[i](t);
-      put(zoo.macaw({ kind, seed: seed++, scale: 1.15 }), p.x, p.z, ry, p.y);
+      put(zoo.macaw({ kind, seed: seed++, scale: 1.25 }), p.x, p.z, ry, p.y);
     }
   }
   /** The keeper in his three places, one shown at a time (the group's userData.show). */
@@ -649,6 +665,7 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     edges(g);
     const perch = aviary(g);
     lampsAt(g);
+    barrow(g, 4.35, -1.45, 0.5);
     plantAll(ctx, g, groundAt, TERRACE_POTS);
     animals(g, perch);
     return keeper(figures);
