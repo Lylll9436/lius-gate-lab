@@ -71,15 +71,20 @@ const models = new Map(
     return [id, { root }];
   }),
 );
-// The tropic island's building: a model of the town's, out between and behind the two (the scene
-// leaves it out of picking while the island is hidden: setShown hides its root, which pickTarget skips).
-{
+// The neighbours' islands on the sea, each with its building: models of the town's, the tropic
+// island's out between and behind the two, the cuy island's out to the right before them (the scene
+// leaves one out of picking while its island is hidden: its root is hidden, which pickTarget skips).
+const seaIslands = [
+  { id: 'tropic-island', name: 'tropic island', at: [0, 0, -5] },
+  { id: 'cuy-island', name: 'cuy island', at: [6, 0, 2.6] },
+];
+for (const { id, at } of seaIslands) {
   const root = new T.Group();
-  root.userData.buildingId = 'tropic-island';
-  root.position.set(0, 0, -5);
+  root.userData.buildingId = id;
+  root.position.set(...at);
   root.add(new T.Mesh(new T.BoxGeometry(1.6, 1, 1.6), new T.MeshBasicMaterial()));
   root.updateMatrixWorld(true);
-  models.set('tropic-island', { root });
+  models.set(id, { root });
 }
 const parkHit = new T.Mesh(new T.BoxGeometry(1.5, 0.2, 1.5));
 parkHit.position.set(0, 0, 3);
@@ -217,41 +222,50 @@ for (const id of [...models.keys(), 'corner-park', 'sky-island']) {
   assert.deepEqual(selection, [], 'Hidden, the sky island must not open.');
   skyRoot.visible = true;
 }
-// The tropic island's building answers on itself as any building does; hidden (the opening view and
-// the last shot, while the camera holds them), it answers neither the pointer nor a click.
-{
-  const on = eventAt('tropic-island');
+// A sea island's building answers on itself as any building does; hidden (the opening view and the
+// last shot, while the camera holds them), it answers neither the pointer nor a click, and the other
+// island still does.
+for (const { id, name } of seaIslands) {
+  const on = eventAt(id),
+    others = seaIslands.filter((other) => other.id !== id),
+    // (Hidden as the scene hides it: for the tropic island, its flag and its building's root together.)
+    show = (shown) => {
+      if (id === 'tropic-island') h.tropicShown = shown;
+      models.get(id).root.visible = shown;
+    };
   emit('pointermove', on);
   f.updateHover();
-  assert.deepEqual(visible(), ['tropic-island'], 'The tropic island must answer the pointer.');
+  assert.deepEqual(visible(), [id], `The ${name} must answer the pointer.`);
   emit('pointerdown', on);
   emit('pointerup', on);
-  assert.deepEqual(selection.splice(0), ['tropic-island'], 'A click on the tropic island must open it.');
-  // (Hidden as setShown hides it: the scene's flag and its building's root together.)
-  h.tropicShown = false;
-  models.get('tropic-island').root.visible = false;
+  assert.deepEqual(selection.splice(0), [id], `A click on the ${name} must open it.`);
+  show(false);
   emit('pointermove', on);
   f.updateHover();
-  assert.deepEqual(visible(), [], 'Hidden, the tropic island must name nothing.');
+  assert.deepEqual(visible(), [], `Hidden, the ${name} must name nothing.`);
   emit('pointerdown', on);
   emit('pointerup', on);
-  assert.deepEqual(selection, [], 'Hidden, the tropic island must not open.');
-  h.tropicShown = true;
-  models.get('tropic-island').root.visible = true;
-  hoverPins.push('the tropic island picked only while it is in view');
+  assert.deepEqual(selection, [], `Hidden, the ${name} must not open.`);
+  for (const other of others) {
+    emit('pointermove', eventAt(other.id));
+    f.updateHover();
+    assert.deepEqual(visible(), [other.id], `With the ${name} hidden, the ${other.name} must still answer.`);
+  }
+  show(true);
+  hoverPins.push(`the ${name} picked only while it is in view`);
 }
-// The tropic island: a building model of the town's whose ground answers for it, as addHitBoxes
-// hangs it (a slab of the island's waterline, no taller than its lawn, on its building's box; here a
-// toy island's round slab): the pointer on its lawn or its beach names it and a click opens it; the
-// open sea beside it does not; and hidden (its root not drawn: the scene leaves the island out of the
-// opening view), it answers neither the pointer nor a click. The toy island's own model stands in for
-// the town's island's only for this (its label is the island's own).
-{
+// A sea island: a building model of the town's whose ground answers for it, as addHitBoxes hangs the
+// tropic island's (a slab of the island's waterline, no taller than its lawn, on its building's box;
+// here a toy island's round slab): the pointer on its lawn or its beach names it and a click opens it;
+// the open sea beside it does not; and hidden (its root not drawn: the scene leaves the island out of
+// the opening view), it answers neither the pointer nor a click. The toy island's own model stands in
+// for the town's island's only for this (its label is the island's own).
+for (const { id, name } of seaIslands) {
   const at = new T.Vector3(4.6, 0, -1.6),
     root = new T.Group(),
     hit = new T.Mesh(new T.BoxGeometry(0.8, 1.4, 0.6), new T.MeshBasicMaterial({ visible: false })),
     ground = new T.Mesh(new T.CylinderGeometry(1, 1, 0.3, 32).scale(1.6, 1, 1.2), hit.material);
-  root.userData.buildingId = hit.userData.buildingId = ground.userData.buildingId = 'tropic-island';
+  root.userData.buildingId = hit.userData.buildingId = ground.userData.buildingId = id;
   root.position.copy(at);
   root.add(new T.Mesh(new T.BoxGeometry(0.7, 1.2, 0.5), new T.MeshBasicMaterial()));
   root.children[0].position.set(0, 0.75, -0.3);
@@ -262,32 +276,32 @@ for (const id of [...models.keys(), 'corner-park', 'sky-island']) {
   hit.updateMatrixWorld(true);
   const island = { root, hit },
     town = h.models;
-  h.models = new Map([...town, ['tropic-island', island]]);
+  h.models = new Map([...town, [id, island]]);
   const lawn = eventAt(at.clone().add(new T.Vector3(-1.1, 0.3, 0.45))),
     sea = eventAt(at.clone().add(new T.Vector3(0, 0, 1.9)));
   h.ray.setFromCamera(new T.Vector2(((lawn.clientX - 42) / 800) * 2 - 1, (-(lawn.clientY - 20) / 500) * 2 + 1), camera);
-  assert(h.ray.intersectObject(root, true).length === 0 && h.ray.intersectObject(hit, true).length > 0, 'The check points at no lawn of the tropic island.');
+  assert(h.ray.intersectObject(root, true).length === 0 && h.ray.intersectObject(hit, true).length > 0, `The check points at no lawn of the ${name}.`);
   emit('pointermove', lawn);
   f.updateHover();
-  assert.deepEqual(visible(), ['tropic-island'], 'The tropic island must answer on its lawn.');
+  assert.deepEqual(visible(), [id], `The ${name} must answer on its lawn.`);
   emit('pointerdown', lawn);
   emit('pointerup', lawn);
-  assert.deepEqual(selection.splice(0), ['tropic-island'], 'A click on the tropic island\'s lawn must open it.');
+  assert.deepEqual(selection.splice(0), [id], `A click on the ${name}'s lawn must open it.`);
   emit('pointermove', sea);
   f.updateHover();
-  assert.deepEqual(visible(), [], 'The open sea beside the tropic island must name nothing.');
+  assert.deepEqual(visible(), [], `The open sea beside the ${name} must name nothing.`);
   root.visible = false;
   for (const e of [lawn, eventAt(at.clone().add(new T.Vector3(0, 0.75, -0.3)))]) {
     emit('pointermove', e);
     f.updateHover();
-    assert.deepEqual(visible(), [], 'Hidden, the tropic island must name nothing.');
+    assert.deepEqual(visible(), [], `Hidden, the ${name} must name nothing.`);
     emit('pointerdown', e);
     emit('pointerup', e);
-    assert.deepEqual(selection, [], 'Hidden, the tropic island must not open.');
+    assert.deepEqual(selection, [], `Hidden, the ${name} must not open.`);
   }
   root.visible = true;
   h.models = town;
-  hoverPins.push('the tropic island on its own ground (its lawn, not the sea beside it) and not while hidden');
+  hoverPins.push(`the ${name} on its own ground (its lawn, not the sea beside it) and not while hidden`);
 }
 emit('pointermove', {
   clientX: 43,
@@ -497,14 +511,16 @@ assert(
       const p = placeOf(id),
         free = cityMode && frameShift ? 800 * (1 - 2 * frameShift) + 16 : 800,
         // Above a sheet: its top as the frame drop gives it (fileFrame centres the drop between the
-        // masthead's 58 px foot and the sheet's top).
-        foot = cityMode && frameDrop ? 500 * (1 + 2 * frameDrop) - 58 : 500,
+        // masthead's 58 px foot and the sheet's top). With none, above the bars along the foot of the
+        // stage (62 px of it: globals.css's .hud, 46 tall and 16 from the edge), under which the cuy
+        // island's label went in City mode's overview beside the file.
+        foot = !cityMode ? 500 : frameDrop ? 500 * (1 + 2 * frameDrop) - 58 : 500 - 62,
         plainAt = api.labelPosition({ x: e.clientX - 42, y: e.clientY - 20 }, toy, { width: free, height: foot }),
         s = f.subjectBox(id);
       assert(s && s.right > s.left && s.bottom > s.top, `The scene finds no box on screen for ${id}.`);
       if (cityMode) {
         kept++;
-        assert(p.x + toy.width <= free - 10 + 0.5 && p.y + toy.height <= foot - 10 + 0.5 && !(p.x < s.right && p.x + toy.width > s.left && p.y < s.bottom && p.y + toy.height > s.top), `In City mode${frameShift ? ' beside the file' : frameDrop ? ' above the sheet' : ''} the label for ${id} lands at ${p.x}, ${p.y} on its place (${[s.left, s.top, s.right, s.bottom].map((n) => n.toFixed(0)).join(', ')}), under the file or under the sheet.`);
+        assert(p.x + toy.width <= free - 10 + 0.5 && p.y + toy.height <= foot - 10 + 0.5 && !(p.x < s.right && p.x + toy.width > s.left && p.y < s.bottom && p.y + toy.height > s.top), `In City mode${frameShift ? ' beside the file' : frameDrop ? ' above the sheet' : ''} the label for ${id} lands at ${p.x}, ${p.y} on its place (${[s.left, s.top, s.right, s.bottom].map((n) => n.toFixed(0)).join(', ')}), under the file, under the sheet or under the bars.`);
       } else assert(same(p, { x: Math.round(plainAt.x), y: Math.round(plainAt.y) }), `On the reading page the label for ${id} moves.`);
     }
   }

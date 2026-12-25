@@ -2864,13 +2864,14 @@ export async function createCity(
       if (visible) {
         // In City mode the label keeps clear of the place it names, of the file beside it (its left
         // edge, from the frame shift) and of the sheet or bars below (their top, from the frame drop,
-        // which page.tsx's fileFrame centres between them and the masthead's 58 px foot).
+        // which page.tsx's fileFrame centres between them and the masthead's 58 px foot; with no drop
+        // the bars lie along the stage's foot, their top 62 px over it: globals.css's .hud).
         const p = labelPosition(
           { x: hover.x - rect.left, y: hover.y - rect.top },
           { width: element.offsetWidth, height: element.offsetHeight },
           {
             width: cityMode && frameShift > 0 ? Math.min(width, width * (1 - 2 * frameShift) + 16) : width,
-            height: cityMode && frameDrop < 0 ? Math.max(0, height * (1 + 2 * frameDrop) - 58) : height,
+            height: !cityMode ? height : Math.max(0, frameDrop < 0 ? height * (1 + 2 * frameDrop) - 58 : height - 62),
           },
           cityMode ? subjectBox(b.id) : undefined,
         );
