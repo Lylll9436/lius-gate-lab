@@ -54,7 +54,7 @@ const load = (name) => import(pathToFileURL(path.join(output, name + '.mjs')).hr
 const { buildings } = await load('city-data');
 const { districts } = await load('city-districts');
 const plan = await load('town-plan');
-const { buildCityModel, pairMovingParts, followMovingParts, addHitBoxes, pickTarget } = await load('city-scene');
+const { buildCityModel, pairMovingParts, followMovingParts, addHitBoxes, pickTarget, homeTagPins } = await load('city-scene');
 const { fitStudy } = await load('city-inspection');
 const { createStreetLighting } = await load('city-lighting');
 const { createIslandWater } = await load('city-water');
@@ -887,6 +887,29 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
   moved.geometry.translate(0, 7, 0);
   through(moved, 0);
 }
+// The People chapter's name tags stand 0.3 over the middle of their homes' chimney pots: the mean of the
+// highest corners of the home's triangles, however its merged meshes hold them (by vertex, a tag stood
+// up to 0.0075 off, a pixel on some screens).
+for (const id of plan.chapterSubjects.people) {
+  const { root: home } = models.get(id),
+    { anchor, pots } = homeTagPins(home),
+    top = new T.Box3().setFromObject(home).max.y,
+    middle = new T.Vector3(),
+    corner = new T.Vector3();
+  let count = 0;
+  home.traverse((o) => {
+    if (!o.isMesh) return;
+    const p = byCorner(o.geometry).getAttribute('position');
+    for (let i = 0; i < p.count; i++)
+      if (corner.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).y > top - 0.01) {
+        middle.add(corner);
+        count++;
+      }
+  });
+  middle.divideScalar(count).setY(top + 0.3);
+  assert(count > 5 && pots.distanceTo(middle) < 1e-9 && anchor.distanceTo(home.getWorldPosition(corner).setY(top + 0.3)) < 1e-9, `The name tag over ${id} stands ${pots.distanceTo(middle).toFixed(4)} off its chimney pots.`);
+}
+assert(/\.\.\.homeTagPins\(root\)/.test(await fs.readFile(path.join(root, 'app/city-scene.ts'), 'utf8')), 'The name tags are not pinned by homeTagPins.');
 // batchSteps() is batch() in short steps, for a page that is being looked at: taken a step at a time,
 // two builds of the same places in turn (a step of one, a step or two of the other), it merges the archive
 // and a home into the same meshes, to the last bit, with the same night lights in their panes; and what

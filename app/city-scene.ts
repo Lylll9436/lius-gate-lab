@@ -478,6 +478,36 @@ export function pickTarget(
 }
 
 /**
+ * Where a home's name tag is pinned (the People chapter): 0.3 above the top of the home (its chimney
+ * pots), over the middle of the house (`anchor`). The chimney stands at one end or at the back, so
+ * `pots`, as high over the pots themselves, keeps the tag clear of it on screen: over the middle of the
+ * highest corners of the home's triangles. (The corners, not the vertices: a merged mesh holds a vertex
+ * once, however many triangles meet in it, and by vertex the tag stood a pixel off.)
+ */
+export function homeTagPins(root: T.Object3D) {
+  root.updateWorldMatrix(true, true);
+  const top = new T.Box3().setFromObject(root).max.y,
+    anchor = root.getWorldPosition(new T.Vector3()).setY(top + 0.3),
+    pots = new T.Vector3(),
+    corner = new T.Vector3();
+  let count = 0;
+  root.traverse((object) => {
+    if (!(object instanceof T.Mesh)) return;
+    const { index } = object.geometry,
+      position = object.geometry.getAttribute('position');
+    for (let i = 0; i < (index ?? position).count; i++) {
+      corner.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(object.matrixWorld);
+      if (corner.y <= top - 0.01) continue;
+      pots.add(corner);
+      count++;
+    }
+  });
+  if (count) pots.divideScalar(count);
+  else pots.copy(anchor);
+  return { anchor, pots: pots.setY(top + 0.3) };
+}
+
+/**
  * What the City overview must show of the sky island (plan.SKY and its slots), as points of its
  * own silhouette rather than its box's corners (they overstate a round island two and a half
  * times; sky-placement.md section 2.1): sixteen round the rim's widest ring, the chimney copes'
@@ -1554,43 +1584,11 @@ export async function createCity(
       ),
     },
   ];
-  // The People chapter's name tags: each is pinned 0.3 above the top of its home (the
-  // chimney pots), over the middle of the house. The chimney stands at one end or at the
-  // back, so `pots` (0.3 above the pots themselves) keeps the tag clear of it on screen.
-  const homeTags = Array.from(
-    container.parentElement!.querySelectorAll<HTMLElement>('[data-home-tag]'),
-    (element) => {
-      const root = models.get(element.dataset.homeTag as BuildingId)?.root,
-        anchor = new T.Vector3(),
-        pots = new T.Vector3();
-      if (root) {
-        root.updateWorldMatrix(true, true);
-        const top = new T.Box3().setFromObject(root).max.y;
-        root.getWorldPosition(anchor);
-        anchor.y = top + 0.3;
-        // The middle of the highest corners of its triangles: the tops of the chimney pots. (Its
-        // corners, not its vertices: a merged mesh holds a vertex once, however many triangles meet in it.)
-        const corner = new T.Vector3();
-        let count = 0;
-        root.traverse((object) => {
-          if (!(object instanceof T.Mesh)) return;
-          const { index } = object.geometry,
-            position = object.geometry.getAttribute('position');
-          for (let i = 0; i < (index ?? position).count; i++) {
-            corner.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(object.matrixWorld);
-            if (corner.y > top - 0.01) {
-              pots.add(corner);
-              count++;
-            }
-          }
-        });
-        if (count) pots.divideScalar(count);
-        else pots.copy(anchor);
-        pots.y = top + 0.3;
-      }
-      return { element, anchor, pots, found: !!root, shown: false, placed: '' };
-    },
-  ).filter((tag) => tag.found);
+  // The People chapter's name tags, each pinned over its home (homeTagPins).
+  const homeTags = Array.from(container.parentElement!.querySelectorAll<HTMLElement>('[data-home-tag]')).flatMap((element) => {
+    const root = models.get(element.dataset.homeTag as BuildingId)?.root;
+    return root ? [{ element, ...homeTagPins(root), shown: false, placed: '' }] : [];
+  });
   const tagPoint = new T.Vector3();
   let tagsOn = false;
   let focusedIds: BuildingId[] = [],
