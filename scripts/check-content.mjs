@@ -399,7 +399,7 @@ const fixture = async (name) => JSON.parse(await fs.readFile(path.join(root, 'sc
  * Each neighbour's fixture, in their order, with the place whose file shows them and the facts of it:
  * their group's website and their own pages (the sources' own addresses), their group's names, their
  * place in it (`lead`, as its site states it), the one tie the sources state (`tied`, of the connection
- * line; `tie` says it in words) and, where it is settled, their role and affiliation.
+ * line; `tie` says it in words) and, where they are settled, their role (one of `roles`) and affiliation.
  */
 const neighbourFixtures = [
   {
@@ -423,7 +423,7 @@ const neighbourFixtures = [
       site: 'https://ual.sg/',
       links: ['https://ual.sg/author/filip-biljecki/'],
       names: ['UAL', 'Urban Analytics Lab'],
-      role: { en: 'ASSOCIATE PROFESSOR', zh: '副教授' },
+      roles: [{ en: 'ASSOCIATE PROFESSOR', zh: '副教授' }],
       affiliation: {
         en: 'Department of Architecture, College of Design and Engineering, National University of Singapore',
         zh: '新加坡国立大学设计与工程学院 · 建筑系',
@@ -447,8 +447,12 @@ const neighbourFixtures = [
       site: 'https://cuylab.org/',
       links: ['https://cuylab.org/members/matias-quintana.html', 'https://matiasquintana.com/'],
       names: ['CUY Lab', 'Computational Urban Systems Lab'],
-      // (He joins in January 2027: his role, here and in both records, is the owner's to update then.)
-      role: { en: 'INCOMING ASSISTANT PROFESSOR', zh: '候任助理教授' },
+      // (He joins in January 2027: until then the first, from then on the second, which the owner
+      // enters in content/lab.json alone.)
+      roles: [
+        { en: 'INCOMING ASSISTANT PROFESSOR', zh: '候任助理教授' },
+        { en: 'ASSISTANT PROFESSOR', zh: '助理教授' },
+      ],
       affiliation: {
         en: 'College of Integrative Studies, Singapore Management University',
         zh: '新加坡管理大学 · College of Integrative Studies',
@@ -508,7 +512,7 @@ const factFaults = (it, facts, which) => {
     [same([it.group.name.en, it.group.fullName.en], facts.names), name + '’s names (' + which + ') are not ' + facts.names.join(' and ') + '.'],
     [it.group.site.url === facts.site, name + '’s website (' + which + ') is not ' + facts.site + '.'],
     [same(it.links.map((l) => l.url), facts.links), it.id + '’s own pages (' + which + ') are not ' + facts.links.join(' and ') + '.'],
-    [!facts.role || same(it.role, facts.role), it.id + '’s role (' + which + ') is not ' + facts.role?.en + '.'],
+    [!facts.roles || facts.roles.some((role) => same(it.role, role)), it.id + '’s role (' + which + ') is not ' + facts.roles?.map((role) => role.en).join(' or ') + '.'],
     [!facts.affiliation || same(it.affiliation, facts.affiliation), it.id + '’s affiliation (' + which + ') is not ' + facts.affiliation?.en + '.'],
     [facts.tied(it.group.connection), 'The tie to ' + name + ' (' + which + ') is that ' + facts.tie + '.'],
     [same(it.group.lead, facts.lead), it.id + '’s place in ' + name + ' (' + which + ') is not as its site states it: ' + facts.lead.en],
@@ -529,7 +533,8 @@ for (const [why, i, edit, fault] of [
   ['another name for the group', 2, (n) => (n.group.name = { en: 'CUY', zh: 'CUY' }), /names .* are not CUY Lab and Computational Urban Systems Lab/],
   ['another website', 2, (n) => (n.group.site.url = 'https://matiasquintana.com/'), /website .* is not https:\/\/cuylab\.org\//],
   ['his own site left out', 2, (n) => n.links.pop(), /own pages .* are not/],
-  ['a role he does not hold yet', 2, (n) => (n.role.en = 'ASSISTANT PROFESSOR'), /role .* is not INCOMING ASSISTANT PROFESSOR/],
+  ['a role he does not hold', 2, (n) => (n.role = { en: 'PROFESSOR', zh: '教授' }), /role .* is not INCOMING ASSISTANT PROFESSOR or ASSISTANT PROFESSOR\.$/],
+  ['his role changed in one language only', 2, (n) => (n.role.en = 'ASSISTANT PROFESSOR'), /role .* is not INCOMING ASSISTANT PROFESSOR or/],
   ['another college', 2, (n) => (n.affiliation.en = 'Singapore Management University'), /affiliation .* is not College of Integrative Studies/],
   ['the talk left out', 2, (n) => (n.group.connection.en = n.group.connection.en.split('. ')[0] + '.'), /The tie to CUY Lab/],
   ['work the two did not do together', 2, (n) => (n.group.connection.en += ' The two collaborate.'), /The tie to CUY Lab/],
@@ -544,6 +549,8 @@ for (const [why, i, edit, fault] of [
   const faults = factFaults(changed, facts, 'a test record');
   assert(faults.length === 1 && fault.test(faults[0]), 'A record with ' + why + ' does not get its one fact wrong: ' + JSON.stringify(faults));
 }
+// Once he has joined, his role is the plain one: no fact stands in the way of the owner's edit.
+assert.deepEqual(factFaults({ ...structuredClone(matias), role: { en: 'ASSISTANT PROFESSOR', zh: '助理教授' } }, neighbourFixtures[2].facts, 'a test record'), [], 'Matias Quintana’s role cannot be updated when he joins.');
 /** The real catalogue with her record (the fixture) as its one neighbour, changed by `edit`. */
 const editedNeighbour = (edit) => {
   const cat = structuredClone(withHer);
