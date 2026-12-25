@@ -618,7 +618,9 @@ function createProps(material: Material): AlisonProps {
   const tube = streamGeometry(),
     stream = part(water, [tube], material, 'paint', 'water-stream');
   // The tube where the stream is whole, and the ring each corner goes with, for poseAlison to move
-  // them from (the batched mesh that takes this one's place keeps its corners in the same order).
+  // them from (`keepCorners`: the batched mesh that takes this one's place has the same corners in the
+  // same order, none welded).
+  stream.userData.keepCorners = true;
   water.userData.rest = Float32Array.from(stream.geometry.getAttribute('position').array);
   water.userData.ring = tube.userData.ring;
   for (const g of [can, cup, saucer, water]) g.visible = false;

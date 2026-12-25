@@ -1,12 +1,12 @@
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   COURSE_HEIGHT,
   GROUND_KINDS,
   SURFACE_UV_KINDS,
   WASH_PEAK,
   projectMaterialUV,
+  readsUV,
   surfacePattern,
   type SurfaceKind,
 } from './city-materials';
@@ -16,6 +16,23 @@ import type { TownContext } from './town-shared';
 /* ------------------------------------------------------------------ */
 /* Static batching by surface family                                   */
 /* ------------------------------------------------------------------ */
+/*
+ * What a merged mesh holds, a vertex. Nearly all the town's vertex data is these meshes, so each
+ * value takes the bytes it needs and no more, and every vertex is held once (the meshes are indexed:
+ * a triangle's corners name their vertices):
+ * - position: 3 floats, in the batched group's frame.
+ * - normal: 3 of 4 Int16, normalised (a step of 1/32767, 0.002 of a degree).
+ * - color: 4 half floats, linear (r, g, b and 1). Not bytes: a lit white edge runs past 1, and linear
+ *   bytes would step in the darks; a half's step is a two-thousandth of the value, whatever it is.
+ * - aBake: 4 normalised bytes (contact, eave, corner, pattern; city-materials' bakeShader).
+ * - uv: 2 floats, and only where the mesh's material reads it (city-materials' readsUV): masonry,
+ *   roofs, wood, glass, streets, sand and textured ground. Leaves, metal, paint, cloth and bark have none.
+ * - aWash (4 floats) and aWindow (4 normalised bytes): only on washed meshes and on glass.
+ * Read them through the attributes' getX to getW (three's fromBufferAttribute does), which give the
+ * plain values back whatever the form; never through `.array`. Normals and colours take 4 components
+ * where 3 are read because a vertex attribute has to start on 4 bytes: 3 x 16 bits is a form Direct3D has
+ * none for and Metal reads slowly, so the browser would repack it itself, at the first frame.
+ */
 /** batch() bakes contact and eave distances up to this many units (the shader's `aBake * 4.`). */
 const BAKE_RANGE = 4;
 /** The concave-corner distance's reach (aBake.z, 0..1 over this many units). */
@@ -38,26 +55,86 @@ function isSquareBox(o: T.Mesh, toG: T.Matrix4) {
   }
   return true;
 }
-/** Where a ray from q along unit d enters box b, within `limit` (limit when it misses). */
-function rayBox(q: number[], d: number[], b: T.Box3, limit: number) {
+/** Where a ray from q along the unit direction at d[k] enters the box at b[j] (its low corner, then its high one), within `limit` (limit when it misses). */
+function rayBox(q: Float64Array, d: Float64Array, k: number, b: number[], j: number, limit: number) {
   let t0 = 0,
     t1 = limit;
-  const lo = [b.min.x, b.min.y, b.min.z],
-    hi = [b.max.x, b.max.y, b.max.z];
   for (let a = 0; a < 3; a++) {
-    if (Math.abs(d[a]) < 1e-9) {
-      if (q[a] < lo[a] || q[a] > hi[a]) return limit;
+    const way = d[k + a],
+      lo = b[j + a],
+      hi = b[j + 3 + a];
+    if (Math.abs(way) < 1e-9) {
+      if (q[a] < lo || q[a] > hi) return limit;
       continue;
     }
-    let ta = (lo[a] - q[a]) / d[a],
-      tb = (hi[a] - q[a]) / d[a];
-    if (ta > tb) [ta, tb] = [tb, ta];
-    t0 = Math.max(t0, ta);
-    t1 = Math.min(t1, tb);
+    const ta = (lo - q[a]) / way,
+      tb = (hi - q[a]) / way;
+    t0 = Math.max(t0, Math.min(ta, tb));
+    t1 = Math.min(t1, Math.max(ta, tb));
     if (t0 > t1) return limit;
   }
   return t0;
 }
+/** The points `from` to `to` of p through m into `out`: BufferGeometry.applyMatrix4's own sums, kept as floats. */
+function movePoints(p: Float32Array, m: number[], out: Float32Array, from: number, to: number) {
+  const [e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15] = m;
+  for (let i = from * 3; i < to * 3; i += 3) {
+    const x = p[i],
+      y = p[i + 1],
+      z = p[i + 2],
+      w = 1 / (e3 * x + e7 * y + e11 * z + e15);
+    out[i] = (e0 * x + e4 * y + e8 * z + e12) * w;
+    out[i + 1] = (e1 * x + e5 * y + e9 * z + e13) * w;
+    out[i + 2] = (e2 * x + e6 * y + e10 * z + e14) * w;
+  }
+}
+/** The first `count` normals of n through a normal matrix into `out`, of unit length. */
+function turnNormals(n: Float32Array, m: number[], out: Float32Array, count: number) {
+  const [e0, e1, e2, e3, e4, e5, e6, e7, e8] = m;
+  for (let i = 0; i < count * 3; i += 3) {
+    const a = n[i],
+      b = n[i + 1],
+      c = n[i + 2],
+      x = e0 * a + e3 * b + e6 * c,
+      y = e1 * a + e4 * b + e7 * c,
+      z = e2 * a + e5 * b + e8 * c,
+      k = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    out[i] = x * k;
+    out[i + 1] = y * k;
+    out[i + 2] = z * k;
+  }
+}
+/** The box round the first `count` points of p. */
+function boundsOf(p: Float32Array, count: number) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < count * 3; i += 3) {
+    const x = p[i],
+      y = p[i + 1],
+      z = p[i + 2];
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+  }
+  return new T.Box3(new T.Vector3(x0, y0, z0), new T.Vector3(x1, y1, z1));
+}
+/** The sphere three would cull the points by (computeBoundingSphere's): about the middle of their box. */
+function sphereOf(p: Float32Array, count: number, box: T.Box3) {
+  const c = box.getCenter(new T.Vector3());
+  let far = 0;
+  for (let i = 0; i < count * 3; i += 3) {
+    const dx = c.x - p[i],
+      dy = c.y - p[i + 1],
+      dz = c.z - p[i + 2];
+    far = Math.max(far, dx * dx + dy * dy + dz * dz);
+  }
+  return new T.Sphere(c, Math.sqrt(far));
+}
+/** The nearest half float to a colour's component (0 or more), from its bits as a float. */
+const half = (float: number, value: number) => (float < 0x38800000 ? Math.round(value * 2 ** 24) : ((float + 0x1000) >>> 13) - 0x1c000),
+  HALF_ONE = 0x3c00;
 
 /*
  * Night windows. Every glass pane carries its own light in `aWindow` (four normalised bytes, the
@@ -168,31 +245,172 @@ function windowLight(o: T.Object3D, role: WindowRole, at: T.Vector3, claimed: Cl
  */
 export type Wash = { x: number; y: number; z: number; nx: number; nz: number; strength: number; half: number; glow?: boolean };
 /**
- * A washed mesh's aWash in g's space (geometry already there; toG takes its parent's frame to g's),
- * per vertex: x the lamp's strength, faded out on faces turned from the wall (a pier's returns stay
- * dark, its bevels take a little), y the distance across the wall from the lamp, z the height over
- * it, w the half width negated (the shader's gate: see city-materials' wash). Linear in position,
- * so they interpolate exactly across a face.
+ * A washed mesh's aWash in g's space (its `count` vertices' places `at` and `normals` already there;
+ * toG takes its parent's frame to g's), written into `out` from vertex `start`: x the lamp's strength,
+ * faded out on faces turned from the wall (a pier's returns stay dark, its bevels take a little), y
+ * the distance across the wall from the lamp, z the height over it, w the half width negated (the
+ * shader's gate: see city-materials' wash). Linear in position, so they interpolate exactly across a face.
  */
-function washAttribute(wash: Wash, toG: T.Matrix4, geometry: T.BufferGeometry) {
-  const p = geometry.getAttribute('position'),
-    n = geometry.getAttribute('normal'),
-    lamp = new T.Vector3(wash.x, wash.y, wash.z).applyMatrix4(toG),
-    out = new T.Vector3(wash.nx, 0, wash.nz).transformDirection(toG),
-    values = new Float32Array(p.count * 4);
-  for (let i = 0; i < p.count; i++) {
+function writeWash(wash: Wash, toG: T.Matrix4, at: Float32Array, normals: Float32Array, count: number, out: Float32Array, start: number) {
+  const lamp = new T.Vector3(wash.x, wash.y, wash.z).applyMatrix4(toG),
+    face = new T.Vector3(wash.nx, 0, wash.nz).transformDirection(toG);
+  for (let i = 0, a = 0, w = start * 4; i < count; i++, a += 3, w += 4) {
+    out[w + 3] = -wash.half;
     if (wash.glow) {
-      values.set([wash.strength, 0, WASH_PEAK, -wash.half], i * 4);
+      out[w] = wash.strength;
+      out[w + 2] = WASH_PEAK;
       continue;
     }
-    const dx = p.getX(i) - lamp.x,
-      dz = p.getZ(i) - lamp.z,
-      facing = n.getX(i) * out.x + n.getY(i) * out.y + n.getZ(i) * out.z;
-    values.set([wash.strength * T.MathUtils.smoothstep(facing, 0.3, 0.9), dx * out.z - dz * out.x, p.getY(i) - lamp.y, -wash.half], i * 4);
+    const dx = at[a] - lamp.x,
+      dz = at[a + 2] - lamp.z,
+      facing = normals[a] * face.x + normals[a + 1] * face.y + normals[a + 2] * face.z;
+    out[w] = wash.strength * T.MathUtils.smoothstep(facing, 0.3, 0.9);
+    out[w + 1] = dx * face.z - dz * face.x;
+    out[w + 2] = at[a + 1] - lamp.y;
   }
-  return new T.BufferAttribute(values, 4);
 }
 
+/* ------------------------------------------------------------------ */
+/* A mesh's geometry as batch() reads it                               */
+/* ------------------------------------------------------------------ */
+/**
+ * A geometry's vertices once each, as plain floats, and its triangles' corners as places in them.
+ * An indexed geometry keeps its own vertices, in their own order; an un-indexed one is welded: the
+ * corners that share a position, a normal and a colour to the last bit are one vertex, so nothing
+ * that reads them can tell (the bake is worked out once a vertex, not once a corner).
+ */
+type Source = {
+  /** The vertices the triangles use come first, `used` of `all`: a crown culled inside keeps vertices no triangle has. Those count in its bounds and its height, and are never drawn. */
+  used: number;
+  all: number;
+  position: Float32Array;
+  normal: Float32Array;
+  color: Float32Array | null;
+  /** Kept only where batch() can read it: a geometry's own (`longitudinalUV`), or a round part's, that runs round it. */
+  uv: Float32Array | null;
+  /** The geometry's own aWash (the garden lamps' pools). */
+  wash: Float32Array | null;
+  corners: Uint16Array | Uint32Array;
+};
+const ROUND_GEOMETRY = new Set(['CylinderGeometry', 'ConeGeometry', 'LatheGeometry', 'SphereGeometry']);
+type Attribute = T.BufferAttribute | T.InterleavedBufferAttribute;
+/** The first `size` components of an attribute as plain floats: its own array where that is what it holds. */
+function floats(a: Attribute, size: number) {
+  if (a instanceof T.BufferAttribute && a.array instanceof Float32Array && a.itemSize === size) return a.array;
+  const out = new Float32Array(a.count * size),
+    read = [a.getX, a.getY, a.getZ, a.getW];
+  for (let i = 0; i < a.count; i++) for (let c = 0; c < size; c++) out[i * size + c] = read[c].call(a, i);
+  return out;
+}
+/** `list`'s vertices of an array of `size` floats a vertex. */
+function pick(array: Float32Array, size: number, list: Uint32Array, count: number) {
+  const out = new Float32Array(count * size);
+  if (size === 3)
+    for (let i = 0, k = 0; i < count; i++, k += 3) {
+      const j = list[i] * 3;
+      out[k] = array[j];
+      out[k + 1] = array[j + 1];
+      out[k + 2] = array[j + 2];
+    }
+  else for (let i = 0; i < count; i++) for (let c = 0; c < size; c++) out[i * size + c] = array[list[i] * size + c];
+  return out;
+}
+/** The bits of an array of floats, to compare them exactly. */
+const bits = (array: Float32Array) => new Uint32Array(array.buffer, array.byteOffset, array.length);
+/**
+ * Welds corners `from` to `to` of an un-indexed geometry onto the `count` vertices found so far, by an
+ * open table of their positions' and normals' bits (`rest`: whatever else must match): `corners` gets each corner's
+ * vertex, `first` each vertex's first corner. Returns the count.
+ */
+function weld(p: Uint32Array, n: Uint32Array, rest: { bits: Uint32Array; size: number }[], table: Int32Array, mask: number, corners: Uint32Array, first: Uint32Array, from: number, to: number, count: number) {
+  for (let i = from, a = from * 3; i < to; i++, a += 3) {
+    const x = p[a], y = p[a + 1], z = p[a + 2], nx = n[a], ny = n[a + 1], nz = n[a + 2];
+    let h = Math.imul(x, 0x9e3779b1) ^ Math.imul(y, 0x85ebca77) ^ Math.imul(z, 0xc2b2ae3d) ^ Math.imul(nx, 0x27d4eb2f) ^ Math.imul(ny, 0x165667b1) ^ Math.imul(nz, 0x2c1b3c6d);
+    h = Math.imul(h ^ (h >>> 15), 0x297a2d39);
+    for (let slot = (h ^ (h >>> 13)) & mask; ; slot = (slot + 1) & mask) {
+      const v = table[slot];
+      if (v < 0) {
+        table[slot] = count;
+        first[count] = i;
+        corners[i] = count++;
+        break;
+      }
+      const j = first[v],
+        b = j * 3;
+      if (p[b] !== x || p[b + 1] !== y || p[b + 2] !== z || n[b] !== nx || n[b + 1] !== ny || n[b + 2] !== nz) continue;
+      let same = true;
+      for (const r of rest) for (let c = 0; c < r.size && same; c++) same = r.bits[i * r.size + c] === r.bits[j * r.size + c];
+      if (same) {
+        corners[i] = v;
+        break;
+      }
+    }
+  }
+  return count;
+}
+
+/** batchSteps pauses each time it has done about this much work (vertices shaded, or what costs as much): some 0.3 ms on a laptop. */
+const STEP = 6000;
+/** Its loops take this many vertices at a time, so no mesh is too big to pause in. */
+const RUN = 4096;
+/** Reads a mesh's geometry (Source), pausing whenever `due` says the step is full. `scratch` keeps the weld's table from one geometry to the next (only the part it needs is cleared). */
+function* read(o: T.Mesh, scratch: { table: Int32Array }, due: (work: number) => boolean): Generator<undefined, Source, undefined> {
+  let geometry = o.geometry;
+  if (!geometry.getAttribute('normal')) (geometry = geometry.clone()).computeVertexNormals();
+  const { position: p, normal: n, color: c, uv: t, aWash: w } = geometry.attributes as Record<string, Attribute | undefined>,
+    count = p!.count,
+    position = floats(p!, 3),
+    normal = floats(n!, 3),
+    color = c ? floats(c, 3) : null,
+    uv = t && (geometry.userData.longitudinalUV || ROUND_GEOMETRY.has(geometry.type)) ? floats(t, 2) : null,
+    wash = w ? floats(w, 4) : null,
+    /** The vertices `order` lists, the first `used` of them the triangles'. */
+    take = (order: Uint32Array, used: number, all: number, corners: Uint16Array | Uint32Array): Source => ({
+      used,
+      all,
+      position: pick(position, 3, order, all),
+      normal: pick(normal, 3, order, all),
+      color: color && pick(color, 3, order, all),
+      uv: uv && pick(uv, 2, order, all),
+      wash: wash && pick(wash, 4, order, all),
+      corners,
+    });
+  if (geometry.index) {
+    const own = geometry.index.array as Uint16Array | Uint32Array,
+      place = new Int32Array(count).fill(-1);
+    let used = 0;
+    for (let i = 0; i < own.length; i++) place[own[i]] = 0;
+    for (let v = 0; v < count; v++) if (place[v] === 0) place[v] = used++;
+    if (due(own.length / 8)) yield;
+    if (used === count) return { used, all: count, position, normal, color, uv, wash, corners: own };
+    // Vertices no triangle uses go last, where the merge leaves them out.
+    const order = new Uint32Array(count),
+      corners = new Uint32Array(own.length);
+    for (let v = 0, last = used; v < count; v++) order[place[v] < 0 ? (place[v] = last++) : place[v]] = v;
+    for (let i = 0; i < own.length; i++) corners[i] = place[own[i]];
+    return take(order, used, count, corners);
+  }
+  if (o.userData.keepCorners) return { used: count, all: count, position, normal, color, uv, wash, corners: Uint32Array.from({ length: count }, (_, i) => i) };
+  const size = 2 ** Math.ceil(Math.log2(count * 1.5)),
+    corners = new Uint32Array(count),
+    first = new Uint32Array(count),
+    rest: { bits: Uint32Array; size: number }[] = [];
+  if (color) rest.push({ bits: bits(color), size: 3 });
+  if (uv) rest.push({ bits: bits(uv), size: 2 });
+  if (wash) rest.push({ bits: bits(wash), size: 4 });
+  if (scratch.table.length < size) scratch.table = new Int32Array(size);
+  scratch.table.fill(-1, 0, size);
+  let found = 0;
+  for (let i = 0; i < count; i += RUN) {
+    found = weld(bits(position), bits(normal), rest, scratch.table, size - 1, corners, first, i, Math.min(count, i + RUN), found);
+    if (due(Math.min(count - i, RUN) / 4)) yield;
+  }
+  return take(first, found, found, corners);
+}
+
+/* ------------------------------------------------------------------ */
+/* Surface coordinates                                                 */
+/* ------------------------------------------------------------------ */
 /*
  * Surface coordinates for the bake shader's patterns (uv, in units; see city-materials' SURFACE_PATTERN).
  * Masonry and roofs: x across the face (horizontal, in the batch's frame, so courses and bonds
@@ -204,70 +422,327 @@ function washAttribute(wash: Wash, toG: T.Matrix4, geometry: T.BufferGeometry) {
  * the face is not planked (narrower than 0.42: posts, rails, beams, single boards such as the
  * pier's deck planks); round wood is
  * planked (staves) from a radius of 0.2.
+ * `at` and `normals` are the vertices' in the batch's frame, `bounds` the mesh's there.
  */
-const ROUND_GEOMETRY = new Set(['CylinderGeometry', 'ConeGeometry', 'LatheGeometry', 'SphereGeometry']);
-function surfaceUV(o: T.Mesh, geometry: T.BufferGeometry, bounds: T.Box3, kind: SurfaceKind) {
-  const p = geometry.getAttribute('position'),
-    n = geometry.getAttribute('normal'),
-    count = p.count,
-    uv = new Float32Array(count * 2),
-    src = o.geometry,
-    srcUV = src.getAttribute('uv'),
-    srcP = src.getAttribute('position'),
-    s = o.scale;
-  const round = ROUND_GEOMETRY.has(src.type) && !!srcUV && srcUV.count === count;
+function surfaceUV(o: T.Mesh, source: Source, at: Float32Array, normals: Float32Array, bounds: T.Box3, kind: SurfaceKind, uv: Float32Array, start: number) {
+  const { used, all, position: own, normal: ownNormals, uv: ownUV } = source,
+    s = o.scale,
+    round = ROUND_GEOMETRY.has(o.geometry.type) && !!ownUV;
   let radius = 0;
   if (round) {
-    for (let i = 0; i < count; i++) radius += Math.hypot(srcP.getX(i) * s.x, srcP.getZ(i) * s.z);
-    radius /= count;
+    for (let i = 0; i < all; i++) radius += Math.hypot(own[i * 3] * s.x, own[i * 3 + 2] * s.z);
+    radius /= all;
   }
-  const around = (i: number) => srcUV.getX(i) * 2 * Math.PI * radius;
+  const around = (i: number) => ownUV![i * 2] * 2 * Math.PI * radius;
   if (kind === 'wood') {
-    src.computeBoundingBox();
-    const size = src.boundingBox!.getSize(new T.Vector3()).multiply(s).toArray(),
-      sn = src.getAttribute('normal'),
-      long = size.indexOf(Math.max(...size));
-    for (let i = 0; i < count; i++) {
-      const lp = [srcP.getX(i) * s.x, srcP.getY(i) * s.y, srcP.getZ(i) * s.z];
+    const size = boundsOf(own, all).getSize(new T.Vector3()).multiply(s).toArray(),
+      scale = s.toArray(),
+      long = size.indexOf(Math.max(...size)),
+      [b, c] = [0, 1, 2].filter((a) => a !== long),
+      wide = size[b] >= size[c] ? b : c;
+    for (let i = 0, k = start * 2; i < used; i++, k += 2) {
+      const a = i * 3;
       if (round) {
-        uv[i * 2] = lp[1];
-        uv[i * 2 + 1] = around(i) + (radius >= 0.2 ? 0 : 1000);
+        uv[k] = own[a + 1] * scale[1];
+        uv[k + 1] = around(i) + (radius >= 0.2 ? 0 : 1000);
         continue;
       }
-      const ln = sn ? [Math.abs(sn.getX(i)), Math.abs(sn.getY(i)), Math.abs(sn.getZ(i))] : [0, 1, 0],
-        face = ln.indexOf(Math.max(...ln)),
-        others = [0, 1, 2].filter((a) => a !== long),
-        across = face === long ? (size[others[0]] >= size[others[1]] ? others[0] : others[1]) : 3 - long - face;
-      uv[i * 2] = lp[long];
-      uv[i * 2 + 1] = lp[across] + (face !== long && size[across] >= 0.42 ? 0 : 1000);
+      const lx = Math.abs(ownNormals[a]),
+        ly = Math.abs(ownNormals[a + 1]),
+        lz = Math.abs(ownNormals[a + 2]),
+        face = lx >= ly && lx >= lz ? 0 : ly >= lz ? 1 : 2,
+        across = face === long ? wide : 3 - long - face;
+      uv[k] = own[a + long] * scale[long];
+      uv[k + 1] = own[a + across] * scale[across] + (face !== long && size[across] >= 0.42 ? 0 : 1000);
     }
-  } else {
-    const course = COURSE_HEIGHT[kind],
-      tall = bounds.max.y - bounds.min.y,
-      fit = course && tall / course < 2.5 ? Math.max(1, Math.round(tall / course)) * course / tall : 1;
-    for (let i = 0; i < count; i++) {
-      const px = p.getX(i),
-        py = p.getY(i),
-        pz = p.getZ(i),
-        nx = n.getX(i),
-        ny = n.getY(i),
-        nz = n.getZ(i),
-        hn = Math.hypot(nx, nz);
-      if (round) {
-        uv[i * 2] = around(i);
-        uv[i * 2 + 1] = (py - bounds.min.y) * fit;
-      } else if (hn > 0.25) {
-        uv[i * 2] = (px * nz - pz * nx) / hn;
-        // Up the face: height on a wall, the distance up the slope on a roof.
-        uv[i * 2 + 1] = hn > 0.97 ? (py - bounds.min.y) * fit : (py * (1 - ny * ny) - ny * (nx * px + nz * pz)) / hn;
-      } else {
-        uv[i * 2] = px;
-        uv[i * 2 + 1] = pz;
-      }
+    return;
+  }
+  const course = COURSE_HEIGHT[kind],
+    foot = bounds.min.y,
+    tall = bounds.max.y - foot,
+    fit = course && tall / course < 2.5 ? (Math.max(1, Math.round(tall / course)) * course) / tall : 1;
+  for (let i = 0, a = 0, k = start * 2; i < used; i++, a += 3, k += 2) {
+    const px = at[a],
+      py = at[a + 1],
+      pz = at[a + 2],
+      nx = normals[a],
+      ny = normals[a + 1],
+      nz = normals[a + 2];
+    if (round) {
+      uv[k] = around(i);
+      uv[k + 1] = (py - foot) * fit;
+      continue;
+    }
+    const hn = Math.hypot(nx, nz);
+    if (hn > 0.25) {
+      uv[k] = (px * nz - pz * nx) / hn;
+      // Up the face: height on a wall, the distance up the slope on a roof.
+      uv[k + 1] = hn > 0.97 ? (py - foot) * fit : (py * (1 - ny * ny) - ny * (nx * px + nz * pz)) / hn;
+    } else {
+      uv[k] = px;
+      uv[k + 1] = pz;
     }
   }
-  geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
 }
+/**
+ * Pane coordinates for the glass glint, in units from the pane's middle: x across the face
+ * (to the right seen from outside, so every pane leans the same way on screen), y up. The
+ * middle is the whole opening's, so an arched pane's band runs over the arch too.
+ * A curtain wall (`paneSpan`) is one sheet several units tall, and measured in units its whole
+ * upper storey would sit in the shader's clamped top lean (a pale strip). Its height maps
+ * instead onto one gentle sweep, -0.6 at the foot to 0.2 at the head. A `flatGlass` face (the
+ * clock dials) keeps one lean all over, so it reads as an even face under the glass. A sash pane
+ * (`sashPane`, 0.2-0.4 tall) reads its glint as a 0.95-tall window would: the shared glint constants
+ * stay, the pane's coordinates stretch to about +-0.475.
+ */
+function paneUV(count: number, at: Float32Array, normals: Float32Array, bounds: T.Box3, look: { flatGlass?: boolean; paneSpan?: boolean; sashPane?: boolean }, uv: Float32Array, start: number) {
+  if (look.flatGlass) return;
+  const mid = bounds.getCenter(new T.Vector3()),
+    foot = bounds.min.y,
+    tall = Math.max(1e-3, bounds.max.y - foot);
+  for (let i = 0, a = 0, k = start * 2; i < count; i++, a += 3, k += 2) {
+    // Across = up x normal; a face looking straight up or down has no across.
+    const ax = normals[a + 2],
+      az = -normals[a],
+      len = Math.hypot(ax, az);
+    uv[k] = len > 0.1 ? ((at[a] - mid.x) * ax + (at[a + 2] - mid.z) * az) / len : 0;
+    uv[k + 1] = look.paneSpan ? -0.6 + (0.8 * (at[a + 1] - foot)) / tall : at[a + 1] - mid.y;
+  }
+  if (!look.sashPane) return;
+  const stretch = 0.95 / tall;
+  for (let k = start * 2; k < (start + count) * 2; k++) uv[k] *= stretch;
+}
+
+/* ------------------------------------------------------------------ */
+/* One mesh on its way into its merged mesh                            */
+/* ------------------------------------------------------------------ */
+/** One merged mesh in the making: how much it holds, and which of the optional attributes it needs. */
+type Group = { mat: T.Material; cast: boolean; glass: boolean; vertices: number; corners: number; uv: boolean; wash: boolean; out?: Merged };
+type Merged = {
+  position: Float32Array;
+  normal: Int16Array;
+  /** Half floats (Float16BufferAttribute's own array). */
+  color: Uint16Array;
+  bake: Uint8Array;
+  uv: Float32Array | null;
+  wash: Float32Array | null;
+  lights: Uint8Array | null;
+  index: Uint16Array | Uint32Array;
+};
+/** A mesh's vertices' places in g's frame, its bounds there, each vertex's height over the ground (solids only), and where it goes in its group. */
+type Piece = {
+  o: T.Mesh;
+  kind: SurfaceKind;
+  color: T.Color;
+  toG: T.Matrix4;
+  source: Source;
+  at: Float32Array;
+  bounds: T.Box3;
+  size: T.Vector3;
+  heights: Float64Array | null;
+  object: T.Object3D;
+  group: Group;
+  start: number;
+  corner: number;
+};
+/** Writes a piece's uv into its merged mesh, where its kind reads one (a plain stone piece among brick ones stays at 0); returns whether it did. */
+function writeUV({ o, kind, source, at, bounds, start }: Piece, normals: Float32Array, uv: Float32Array) {
+  const { used } = source;
+  if (!readsUV(kind, o.material as T.MeshStandardMaterial)) return false;
+  if (kind === 'glass') paneUV(used, at, normals, bounds, o.userData, uv, start);
+  else if (kind !== 'grass' && o.geometry.userData.longitudinalUV) uv.set(source.uv!.subarray(0, used * 2), start * 2);
+  else if (SURFACE_UV_KINDS.has(kind)) surfaceUV(o, source, at, normals, bounds, kind, uv, start);
+  else {
+    // Projected along its faces: grass in the batch's frame, so its drifts run on from one lawn to the next; the rest in the mesh's own.
+    const grass = kind === 'grass',
+      flat = new T.BufferGeometry();
+    flat.setAttribute('position', new T.BufferAttribute((grass ? at : source.position).slice(0, used * 3), 3));
+    flat.setAttribute('normal', new T.BufferAttribute((grass ? normals : source.normal).slice(0, used * 3), 3));
+    if (!grass) flat.scale(o.scale.x, o.scale.y, o.scale.z);
+    projectMaterialUV(flat, kind);
+    uv.set(flat.getAttribute('uv').array, start * 2);
+  }
+  return true;
+}
+/** The heights of the points `from` to `to` over the ground under them (`toWorld` takes them to the world, where `floor` is measured). */
+function heightsOver(at: Float32Array, toWorld: number[], floor: (x: number, z: number) => number, out: Float64Array, from: number, to: number) {
+  const [e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15] = toWorld;
+  for (let i = from, a = from * 3; i < to; i++, a += 3) {
+    const x = at[a],
+      y = at[a + 1],
+      z = at[a + 2],
+      w = 1 / (e3 * x + e7 * y + e11 * z + e15);
+    out[i] = (e1 * x + e5 * y + e9 * z + e13) * w - floor((e0 * x + e4 * y + e8 * z + e12) * w, (e2 * x + e6 * y + e10 * z + e14) * w);
+  }
+}
+/** The lowest and the highest of an object's heights, with one more mesh's. */
+type Reach = { low: number; high: number };
+function widen(r: Reach, heights: Float64Array) {
+  let { low, high } = r;
+  for (let i = 0; i < heights.length; i++) {
+    const v = Math.fround(heights[i]);
+    if (v < low) low = v;
+    if (v > high) high = v;
+  }
+  r.low = low;
+  r.high = high;
+}
+/** A piece's corners into its merged mesh's index, its vertices starting at `start`. */
+function offset(corners: Uint16Array | Uint32Array, start: number, out: Uint16Array | Uint32Array, to: number) {
+  for (let i = 0; i < corners.length; i++) out[to + i] = corners[i] + start;
+}
+/** What a piece's shading takes that is the same for all its vertices (see shade). */
+type Shading = {
+  /** The material's colour, times the shade of the piece's own where it has one. */
+  r: number;
+  g: number;
+  b: number;
+  own: number;
+  pattern: number;
+  solid: boolean;
+  /** Whether it takes the contact and eave bakes, and the overhangs over it: [eave, x0, x1, z0, z1] each. */
+  contact: boolean;
+  over: number[];
+  /** A receiver's size (null: it takes no corner bake), and the boxes its faces can meet: [x0, y0, z0, x1, y1, z1] each. */
+  span: T.Vector3 | null;
+  near: number[];
+  /** Bevels that catch the light; glass that brightens upwards, from `foot` over `tall`. */
+  rounded: boolean;
+  pane: boolean;
+  foot: number;
+  tall: number;
+  /** The top-lit gradient, `amp` strong, from `low` over `rise`. */
+  amp: number;
+  low: number;
+  rise: number;
+};
+const ways = new Float64Array(12),
+  probe = new Float64Array(3);
+/**
+ * The distance (0..1 units) from a point on a receiver's face to the nearest concave corner it
+ * makes with another box (a rounded box has vertices only at its bevel rows, so this reads the
+ * steps a face meets at its edges: a wall on its plinth or a ledge, a ledge against a wall):
+ * from just off the face, along the face both ways and down (a wall standing on a ledge), or
+ * along a top face (a ledge meeting a wall), along the face's spans of CORNER_SPAN or more.
+ * Boxes the probe starts inside are hidden overlaps and ignored. Linear across a face, like the
+ * other bake distances.
+ */
+function cornerAt(near: number[], span: T.Vector3, px: number, py: number, pz: number, nx: number, ny: number, nz: number) {
+  const hn = Math.hypot(nx, nz);
+  let k = 0;
+  const way = (dx: number, dy: number, dz: number) => {
+    if (Math.abs(dx) * span.x + Math.abs(dy) * span.y + Math.abs(dz) * span.z < CORNER_SPAN) return;
+    ways[k++] = dx;
+    ways[k++] = dy;
+    ways[k++] = dz;
+  };
+  if (ny >= 0.6) {
+    way(1, 0, 0);
+    way(-1, 0, 0);
+    way(0, 0, 1);
+    way(0, 0, -1);
+  } else if (hn > 0.6) {
+    way(nz / hn, 0, -nx / hn);
+    way(-nz / hn, 0, nx / hn);
+    way(0, -1, 0);
+  }
+  probe[0] = px + nx * 0.05;
+  probe[1] = py + ny * 0.05;
+  probe[2] = pz + nz * 0.05;
+  let best = CORNER_REACH;
+  for (let b = 0; b < near.length; b += 6) {
+    if (probe[0] > near[b] && probe[0] < near[b + 3] && probe[1] > near[b + 1] && probe[1] < near[b + 4] && probe[2] > near[b + 2] && probe[2] < near[b + 5]) continue;
+    for (let d = 0; d < k; d += 3) best = Math.min(best, rayBox(probe, ways, d, near, b, best));
+  }
+  return best;
+}
+/** How far a point (py up; qx, qz just off its face) is below the nearest overhang, at most BAKE_RANGE. */
+function eaveAt(over: number[], qx: number, py: number, qz: number) {
+  let eave = BAKE_RANGE;
+  for (let b = 0; b < over.length; b += 5) if (over[b] > py - 0.06 && qx >= over[b + 1] && qx <= over[b + 2] && qz >= over[b + 3] && qz <= over[b + 4]) eave = Math.min(eave, Math.max(0, over[b] - py));
+  return eave;
+}
+const unit = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+/** RUN vertices' colours as floats, and those floats' bits. */
+const tones = new Float32Array(RUN * 3),
+  toneBits = bits(tones);
+/**
+ * Shades a piece's vertices `from` to `to` (at most RUN of them) and writes them into its merged mesh:
+ * their normals, the bake (contact, eave, corner, pattern) and their colours.
+ */
+function shade(s: Shading, { source, at, heights, start }: Piece, normals: Float32Array, out: Merged, from: number, to: number) {
+  const { normal, bake, color } = out,
+    { color: paint, normal: ownNormals } = source;
+  for (let i = from, a = from * 3, q = (start + from) * 4, c = 0; i < to; i++, a += 3, q += 4, c += 3) {
+    const nx = normals[a],
+      ny = normals[a + 1],
+      nz = normals[a + 2];
+    let h = BAKE_RANGE,
+      eave = BAKE_RANGE,
+      corner = CORNER_REACH,
+      tone = s.own,
+      warm = 0;
+    if (s.solid) {
+      const px = at[a],
+        py = at[a + 1],
+        pz = at[a + 2];
+      if (s.span && ny > -0.6) corner = cornerAt(s.near, s.span, px, py, pz, nx, ny, nz);
+      // Contact: height above the ground; eave: depth below the nearest overhang.
+      if (s.contact && ny < 0.6) {
+        h = heights![i];
+        if (s.over.length && ny > -0.6) eave = eaveAt(s.over, px + nx * 0.08, py, pz + nz * 0.08);
+      }
+      // Bright tops, bevels that catch the light (mesh-local normals), glass that brightens upwards.
+      if (ny > 0.6) tone *= 1.04;
+      if (s.rounded) {
+        const e = 1 - Math.max(Math.abs(ownNormals[a]), Math.abs(ownNormals[a + 1]), Math.abs(ownNormals[a + 2]));
+        if (ny < -0.2) tone *= 1 - 0.35 * e;
+        else {
+          const lift = 0.35 * e * unit(ny * 0.8 + 0.4);
+          tone *= 1 + lift;
+          warm = lift * 0.3;
+        }
+      }
+      if (s.pane) tone *= T.MathUtils.lerp(0.7, 1.15, (py - s.foot) / s.tall);
+    }
+    normal[q] = Math.round(nx * 32767);
+    normal[q + 1] = Math.round(ny * 32767);
+    normal[q + 2] = Math.round(nz * 32767);
+    bake[q] = Math.round(unit(h / BAKE_RANGE) * 255);
+    bake[q + 1] = Math.round(unit(eave / BAKE_RANGE) * 255);
+    bake[q + 2] = Math.round(unit(corner / CORNER_REACH) * 255);
+    bake[q + 3] = s.pattern;
+    tones[c] = s.r * (paint ? paint[a] : 1) * tone * (1 + warm);
+    tones[c + 1] = s.g * (paint ? paint[a + 1] : 1) * tone;
+    tones[c + 2] = s.b * (paint ? paint[a + 2] : 1) * tone * (1 - 0.6 * warm);
+    if (s.amp > 0) {
+      const lit = 1 + s.amp * (TOP_LIT[0] - 1 + (TOP_LIT[1] - TOP_LIT[0]) * unit((Math.fround(heights![i]) - s.low) / s.rise));
+      tones[c] *= lit;
+      tones[c + 1] *= lit;
+      tones[c + 2] *= lit;
+    }
+  }
+  for (let c = 0, q = (start + from) * 4; c < (to - from) * 3; c += 3, q += 4) {
+    color[q] = half(toneBits[c], tones[c]);
+    color[q + 1] = half(toneBits[c + 1], tones[c + 1]);
+    color[q + 2] = half(toneBits[c + 2], tones[c + 2]);
+    color[q + 3] = HALF_ONE;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Batching                                                            */
+/* ------------------------------------------------------------------ */
+/** What stands round a batch's meshes: overhangs (a roof or a flat slab, its eave's height `top`) and square boxes, `seen` by the last look through their grid. */
+type Cap = { id: number; box: T.Box3; top: number; bay: boolean; seen: number };
+type Solid = { id: number; box: T.Box3; seen: number };
+/**
+ * `windows` is the role of g's glass where a pane has no `userData.window` of its own (home by
+ * default), `place` the name its panes are listed under (g's name by default). `floor` is the
+ * ground the 'terrain' contact is measured from (the terrain by default; the airport's own deck,
+ * plan.deckHeight, for the airport).
+ */
+export type BatchOptions = { contact?: 'terrain' | 'local' | 'none'; localFloor?: number; windows?: WindowRole; place?: string; floor?: (x: number, z: number) => number };
 
 export function createBatch(ctx: TownContext) {
   const { library, lamps } = ctx;
@@ -276,141 +751,130 @@ export function createBatch(ctx: TownContext) {
   const claimed: Claimed = { off: new Set(), wake: new Set() },
     windows: WindowPane[] = [],
     groupLight = new Map<string, number[]>();
-  /**
-   * Pane coordinates for the glass glint, in units from the pane's middle: x across the face
-   * (to the right seen from outside, so every pane leans the same way on screen), y up. The
-   * middle is the whole opening's, so an arched pane's band runs over the arch too.
-   * A curtain wall (`paneSpan`) is one sheet several units tall, and measured in units its whole
-   * upper storey would sit in the shader's clamped top lean (a pale strip). Its height maps
-   * instead onto one gentle sweep, -0.6 at the foot to 0.2 at the head. A `flatGlass` face (the
-   * clock dials) keeps one lean all over, so it reads as an even face under the glass.
-   */
-  function paneUV(geometry: T.BufferGeometry, bounds: T.Box3, look: { flatGlass?: boolean; paneSpan?: boolean }) {
-    const p = geometry.getAttribute('position'),
-      n = geometry.getAttribute('normal'),
-      mid = bounds.getCenter(new T.Vector3()),
-      tall = Math.max(1e-3, bounds.max.y - bounds.min.y),
-      uv = new Float32Array(p.count * 2);
-    if (!look.flatGlass)
-      for (let i = 0; i < p.count; i++) {
-        // Across = up x normal; a face looking straight up or down has no across.
-        const ax = n.getZ(i), az = -n.getX(i), len = Math.hypot(ax, az);
-        uv[i * 2] = len > 0.1 ? ((p.getX(i) - mid.x) * ax + (p.getZ(i) - mid.z) * az) / len : 0;
-        uv[i * 2 + 1] = look.paneSpan ? -0.6 + (0.8 * (p.getY(i) - bounds.min.y)) / tall : p.getY(i) - mid.y;
-      }
-    geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  /** A pane's light into its merged mesh, listed once in `windows`. */
+  function light({ o, source, group, start }: Piece, role: WindowRole, place: string) {
+    // A window group (a bay storey's sash panes) is one light: its first pane draws and claims, the rest reuse it.
+    const name: string | undefined = o.userData.windowGroup;
+    let own = name ? groupLight.get(name) : undefined;
+    if (!own) {
+      const at = o.getWorldPosition(new T.Vector3());
+      role = o.userData.window ?? role;
+      own = windowLight(o, role, at, claimed);
+      if (name) groupLight.set(name, own);
+      windows.push({ role, place, at, light: own.map((v) => v / 255) });
+    }
+    // A pane's own vertex shade may dim its light as well (`glowShade`: the share of the
+    // shade's darkening that carries into the glow), so the departures board's tile joints,
+    // drawn by shading alone, still part its tiles at night instead of three solid bars.
+    const lights = group.out!.lights!,
+      shades = o.userData.glowShade > 0 ? source.color : null;
+    for (let i = 0, q = start * 4; i < source.used; i++, q += 4) {
+      lights.set(own, q);
+      if (shades) lights[q] = Math.round(own[0] * (1 - o.userData.glowShade * unit(1 - (shades[i * 3] + shades[i * 3 + 1] + shades[i * 3 + 2]) / 3)));
+    }
   }
   /**
-   * `windows` is the role of g's glass where a pane has no `userData.window` of its own (home by
-   * default), `place` the name its panes are listed under (g's name by default). `floor` is the
-   * ground the 'terrain' contact is measured from (the terrain by default; the airport's own deck,
-   * plan.deckHeight, for the airport).
+   * batch() in short steps, for a page that is being looked at: the same work in the same order (it is
+   * what batch() runs, to its end), pausing after every few thousand vertices, so whoever drives it
+   * can hand the main thread back whenever its slice is up. Nothing in g changes until the last steps,
+   * which take the old meshes out and put the merged ones in. Run one batch to its end before the
+   * next: the panes' night lights are handed out in order.
    */
-  function batch(g: T.Object3D, opts: { contact?: 'terrain' | 'local' | 'none'; localFloor?: number; windows?: WindowRole; place?: string; floor?: (x: number, z: number) => number } = {}) {
+  function* batchSteps(g: T.Object3D, opts: BatchOptions = {}): Generator<undefined, void, undefined> {
+    let load = 0;
+    /** Whether this much more work fills a step. */
+    const due = (work: number) => {
+      load += work;
+      if (load < STEP) return false;
+      load = 0;
+      return true;
+    };
     const mode = opts.contact ?? 'terrain',
-      localFloor = opts.localFloor ?? 0,
       floor = opts.floor ?? plan.terrainHeight;
     g.updateMatrixWorld(true);
     const inv = g.matrixWorld.clone().invert(),
-      groups = new Map<string, { mat: T.Material; cast: boolean; list: T.BufferGeometry[] }>(),
-      old: T.Mesh[] = [];
-    const kindOf = (o: T.Mesh) => (o.material as T.Material).userData?.surfaceKind as SurfaceKind;
+      kindOf = (o: T.Mesh) => (o.material as T.Material).userData?.surfaceKind as SurfaceKind,
+      meshes: { o: T.Mesh; toG: T.Matrix4 }[] = [];
+    g.traverse((o) => {
+      if (o instanceof T.Mesh && !lamps.includes(o)) meshes.push({ o, toG: inv.clone().multiply(o.matrixWorld) });
+    });
+
     // Pass 1: overhangs in g space (roofs and flat solid slabs, never foliage, ground or a `band`
     // course such as a bay's sill or string course), in a 4-unit grid. A `bayCap` (a bay's own
     // cornice or roof) darkens only meshes tagged `bay`, so the main wall behind keeps its bake.
-    type Cap = { id: number; box: T.Box3; top: number; bay: boolean };
-    const caps = new Map<number, Cap[]>();
-    const cellOf = (x: number, z: number) => (Math.floor(x / 4) + 512) * 1024 + Math.floor(z / 4) + 512;
     // Concave corners: the axis-aligned boxes (plain or rounded, square to g) that a face can meet,
-    // in a 1-unit grid; see cornerAt below.
-    type Solid = { id: number; box: T.Box3; seen: number; inside: boolean };
-    const solids = new Map<number, Solid[]>(),
+    // in a grid of the same cells; see cornerAt.
+    const caps = new Map<number, Cap[]>(),
+      solids = new Map<number, Solid[]>(),
       receivers = new Map<number, T.Vector3>(); // the boxes whose faces take the corner bake (0.4 or more across), by size
-    const unitCell = (x: number, z: number) => (Math.floor(x) + 512) * 1024 + Math.floor(z) + 512;
+    /** The grid's cells a box covers, `margin` wider all round. */
+    function cells({ min, max }: T.Box3, margin = 0) {
+      const keys: number[] = [],
+        x1 = Math.floor((max.x + margin) / 4),
+        z1 = Math.floor((max.z + margin) / 4);
+      for (let x = Math.floor((min.x - margin) / 4); x <= x1; x++) for (let z = Math.floor((min.z - margin) / 4); z <= z1; z++) keys.push((x + 512) * 1024 + z + 512);
+      return keys;
+    }
+    function file<V>(grid: Map<number, V[]>, box: T.Box3, value: V) {
+      for (const key of cells(box)) {
+        const list = grid.get(key);
+        if (list) list.push(value);
+        else grid.set(key, [value]);
+      }
+    }
     if (mode !== 'none')
-      g.traverse((o) => {
-        if (!(o instanceof T.Mesh) || lamps.includes(o)) return;
+      for (const { o, toG } of meshes) {
         const k = kindOf(o);
-        if (GROUND_KINDS.has(k) || k === 'foliage' || o.userData.ground) return;
-        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-        const toG = inv.clone().multiply(o.matrixWorld),
-          box = o.geometry.boundingBox!.clone().applyMatrix4(toG),
+        if (GROUND_KINDS.has(k) || k === 'foliage' || o.userData.ground) continue;
+        const p = o.geometry.getAttribute('position');
+        o.geometry.boundingBox ??= boundsOf(floats(p, 3), p.count);
+        const box = o.geometry.boundingBox.clone().applyMatrix4(toG),
           s = box.getSize(new T.Vector3());
         if (mode === 'terrain' && k !== 'glass' && k !== 'bark' && Math.min(s.x, s.y, s.z) >= 0.04 && isSquareBox(o, toG)) {
-          const solid = { id: o.id, box, seen: 0, inside: false };
           if (Math.max(s.x, s.y, s.z) >= 0.4) receivers.set(o.id, s);
-          for (let cx = Math.floor(box.min.x); cx <= Math.floor(box.max.x); cx++)
-            for (let cz = Math.floor(box.min.z); cz <= Math.floor(box.max.z); cz++) {
-              const key = (cx + 512) * 1024 + cz + 512;
-              const list = solids.get(key);
-              if (list) list.push(solid);
-              else solids.set(key, [solid]);
-            }
+          file(solids, box, { id: o.id, box, seen: 0 });
         }
-        if (o.userData.band) return;
-        if (!o.userData.roof && !(s.y <= 0.3 && s.y >= 0.03 && Math.min(s.x, s.z) >= 0.5)) return;
-        // A sloped roof's box drops below the wall plate, so roofs say where their eave is.
-        const top =
-          o.userData.eaveY !== undefined
-            ? new T.Vector3(0, o.userData.eaveY, 0).applyMatrix4(inv.clone().multiply(o.parent!.matrixWorld)).y
-            : box.min.y;
-        const cap = { id: o.id, box, top, bay: !!o.userData.bayCap };
-        for (let cx = Math.floor(box.min.x / 4); cx <= Math.floor(box.max.x / 4); cx++)
-          for (let cz = Math.floor(box.min.z / 4); cz <= Math.floor(box.max.z / 4); cz++) {
-            const key = (cx + 512) * 1024 + cz + 512;
-            const list = caps.get(key);
-            if (list) list.push(cap);
-            else caps.set(key, [cap]);
-          }
-      });
-    /**
-     * The distance (0..1 units) from a point on a receiver's face to the nearest concave corner it
-     * makes with another box (a rounded box has vertices only at its bevel rows, so this reads the
-     * steps a face meets at its edges: a wall on its plinth or a ledge, a ledge against a wall):
-     * from just off the face, along the face both ways and down (a wall standing on a ledge), or
-     * along a top face (a ledge meeting a wall), along the face's spans of CORNER_SPAN or more.
-     * Boxes the probe starts inside are hidden overlaps and ignored. Linear across a face, like the
-     * other bake distances.
-     */
-    const probe = [0, 0, 0],
-      dirs: number[][] = [];
-    let stamp = 0;
-    function cornerAt(id: number, px: number, py: number, pz: number, nx: number, ny: number, nz: number) {
-      const hn = Math.hypot(nx, nz),
-        span = receivers.get(id)!;
-      dirs.length = 0;
-      if (ny >= 0.6) dirs.push([1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]);
-      else if (hn > 0.6) dirs.push([nz / hn, 0, -nx / hn], [-nz / hn, 0, nx / hn], [0, -1, 0]);
-      for (let i = dirs.length - 1; i >= 0; i--) {
-        const [dx, dy, dz] = dirs[i];
-        if (Math.abs(dx) * span.x + Math.abs(dy) * span.y + Math.abs(dz) * span.z < CORNER_SPAN) dirs.splice(i, 1);
+        if (!o.userData.band && (o.userData.roof || (s.y <= 0.3 && s.y >= 0.03 && Math.min(s.x, s.z) >= 0.5))) {
+          // A sloped roof's box drops below the wall plate, so roofs say where their eave is.
+          const top = o.userData.eaveY !== undefined ? new T.Vector3(0, o.userData.eaveY, 0).applyMatrix4(inv.clone().multiply(o.parent!.matrixWorld)).y : box.min.y;
+          file(caps, box, { id: o.id, box, top, bay: !!o.userData.bayCap, seen: 0 });
+        }
+        if (due(p.count / 4 + 60)) yield;
       }
-      probe[0] = px + nx * 0.05;
-      probe[1] = py + ny * 0.05;
-      probe[2] = pz + nz * 0.05;
-      let best = CORNER_REACH;
-      stamp++;
-      for (const d of dirs)
-        for (let cx = Math.floor(Math.min(probe[0], probe[0] + d[0] * CORNER_REACH)); cx <= Math.floor(Math.max(probe[0], probe[0] + d[0] * CORNER_REACH)); cx++)
-          for (let cz = Math.floor(Math.min(probe[2], probe[2] + d[2] * CORNER_REACH)); cz <= Math.floor(Math.max(probe[2], probe[2] + d[2] * CORNER_REACH)); cz++)
-            for (const solid of solids.get(unitCell(cx, cz)) ?? []) {
-              if (solid.id === id) continue;
-              const b = solid.box;
-              if (solid.seen !== stamp) {
-                solid.seen = stamp;
-                if (probe[0] > b.min.x && probe[0] < b.max.x && probe[1] > b.min.y && probe[1] < b.max.y && probe[2] > b.min.z && probe[2] < b.max.z) {
-                  solid.inside = true;
-                  continue;
-                }
-                solid.inside = false;
-              } else if (solid.inside) continue;
-              best = Math.min(best, rayBox(probe, d, b, best));
-            }
-      return best;
+    let look = 0;
+    /** The overhangs that can darken a mesh (its bounds in g): [eave, x0, x1, z0, z1] each. */
+    function capsOver(o: T.Mesh, b: T.Box3) {
+      const out: number[] = [];
+      if (!caps.size) return out;
+      look++;
+      for (const key of cells(b, 0.1))
+        for (const c of caps.get(key) ?? []) {
+          if (c.seen === look) continue;
+          c.seen = look;
+          const { min, max } = c.box;
+          if (c.id === o.id || (c.bay && !o.userData.bay) || c.top <= b.min.y - 0.06 || c.top >= b.max.y + BAKE_RANGE) continue;
+          if (min.x <= b.max.x + 0.1 && max.x >= b.min.x - 0.1 && min.z <= b.max.z + 0.1 && max.z >= b.min.z - 0.1) out.push(c.top, min.x, max.x, min.z, max.z);
+        }
+      return out;
     }
+    /** The boxes a receiver's faces can meet within CORNER_REACH of its bounds: [x0, y0, z0, x1, y1, z1] each. */
+    function solidsBy(o: T.Mesh, b: T.Box3) {
+      const out: number[] = [],
+        close = b.clone().expandByScalar(CORNER_REACH + 0.1);
+      look++;
+      for (const key of cells(close))
+        for (const s of solids.get(key) ?? []) {
+          if (s.seen === look) continue;
+          s.seen = look;
+          if (s.id !== o.id && s.box.intersectsBox(close)) out.push(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, s.box.max.z);
+        }
+      return out;
+    }
+
+    // Pass 2: each mesh's vertices read once each and put in g's frame, its bounds there, the merged
+    // mesh it goes into and, for solids, each vertex's height over the ground.
     // The top-lit gradient's objects: a building's shell or a mover is one object, the land's and
-    // the park's are their top-level parts (a tree, a lamp, a cottage). Each vertex's height above
-    // the ground (or, for a mover, above its foot) is kept until the object's height is known.
+    // the park's are their top-level parts (a tree, a lamp, a cottage).
     const whole = opts.place !== undefined || mode !== 'terrain';
     const objectOf = (o: T.Object3D) => {
       if (whole) return g;
@@ -418,205 +882,159 @@ export function createBatch(ctx: TownContext) {
       while (top.parent && top.parent !== g) top = top.parent;
       return top;
     };
-    const toned: { colors: Float32Array; heights: Float32Array; object: T.Object3D }[] = [],
-      reach = new Map<T.Object3D, { low: number; high: number }>();
-    const world = new T.Vector3();
-    g.traverse((o) => {
-      if (!(o instanceof T.Mesh)) return;
-      if (lamps.includes(o)) return;
+    const pieces: Piece[] = [],
+      groups = new Map<string, Group>(),
+      sources = new Map<T.BufferGeometry, Source>(),
+      reach = new Map<T.Object3D, Reach>(),
+      looks = new Map<T.Material, { mat: T.Material; reads: boolean }>(),
+      scratch = { table: new Int32Array(0) };
+    for (const { o, toG } of meshes) {
       let keep: T.Object3D | null = o;
-      while (keep && keep !== g) {
-        if (keep.userData.keepSeparate) return;
-        keep = keep.parent;
+      while (keep && keep !== g && !keep.userData.keepSeparate) keep = keep.parent;
+      if (keep && keep !== g) continue;
+      const material = o.material as T.MeshStandardMaterial;
+      if (!(material instanceof T.MeshStandardMaterial)) continue;
+      const kind = material.userData.surfaceKind as SurfaceKind;
+      let own = looks.get(material);
+      if (!own) looks.set(material, (own = { mat: library.batchMaterial(material, material.side === T.DoubleSide), reads: readsUV(kind, material) }));
+      let source = sources.get(o.geometry);
+      if (!source) sources.set(o.geometry, (source = yield* read(o, scratch, due)));
+      const at = new Float32Array(source.all * 3);
+      for (let i = 0; i < source.all; i += RUN) {
+        movePoints(source.position, toG.elements, at, i, Math.min(source.all, i + RUN));
+        if (due(RUN / 8)) yield;
       }
-      const source = o.material as T.MeshStandardMaterial;
-      if (!(source instanceof T.MeshStandardMaterial)) return;
-      const mat = library.batchMaterial(source, source.side === T.DoubleSide);
-      const geometry = o.geometry.clone();
-      if (!geometry.userData.longitudinalUV) {
-        const local = geometry.clone().scale(o.scale.x, o.scale.y, o.scale.z);
-        projectMaterialUV(local, source.userData.surfaceKind);
-        geometry.setAttribute('uv', local.getAttribute('uv').clone());
-        local.dispose();
-      }
-      geometry.applyMatrix4(inv.clone().multiply(o.matrixWorld));
+      const bounds = boundsOf(at, source.all),
+        size = bounds.getSize(new T.Vector3());
       // Cast by size: glass volumes cast, flowers, trims and thin panes do not, water never does.
-      geometry.computeBoundingBox();
-      const bb = geometry.boundingBox!,
-        size = bb.getSize(new T.Vector3());
-      const k = source.userData.surfaceKind as SurfaceKind;
-      const cast = Math.max(size.x, size.y, size.z) >= 0.3 && k !== 'water'
-        && !(k === 'glass' && Math.min(size.x, size.y, size.z) < 0.3) && !o.userData.noShadow;
-      const key = mat.uuid + (cast ? '|c' : '|n');
-      if (source.userData.surfaceKind === 'grass') projectMaterialUV(geometry, 'grass');
-      if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
-      if (SURFACE_UV_KINDS.has(k) && !geometry.userData.longitudinalUV) surfaceUV(o, geometry, bb, k);
-      if (k === 'glass') {
-        paneUV(geometry, bb, o.userData);
-        if (o.userData.sashPane) {
-          // A sash pane (0.2-0.4 tall) reads its glint as a 0.95-tall window would: the shared
-          // glint constants stay, the pane's coordinates stretch to about +-0.475.
-          const uv = geometry.getAttribute('uv') as T.BufferAttribute,
-            stretch = 0.95 / Math.max(1e-3, size.y);
-          for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * stretch, uv.getY(i) * stretch);
+      const cast = Math.max(size.x, size.y, size.z) >= 0.3 && kind !== 'water' && !(kind === 'glass' && Math.min(size.x, size.y, size.z) < 0.3) && !o.userData.noShadow,
+        key = own.mat.uuid + (cast ? '|c' : '|n');
+      let group = groups.get(key);
+      if (!group) groups.set(key, (group = { mat: own.mat, cast, glass: kind === 'glass', vertices: 0, corners: 0, uv: false, wash: false }));
+      const object = objectOf(o),
+        // Solids get the bake; ground surfaces and wafer-thin decals keep their own shading.
+        solid = !GROUND_KINDS.has(kind) && !o.userData.ground && size.y >= 0.03;
+      let heights: Float64Array | null = null;
+      if (solid) {
+        // Height above the ground (or the mover's floor), for the contact and the top-lit gradient.
+        heights = new Float64Array(source.all);
+        if (mode === 'terrain')
+          for (let i = 0; i < source.all; i += RUN) {
+            heightsOver(at, g.matrixWorld.elements, floor, heights, i, Math.min(source.all, i + RUN));
+            if (due(Math.min(source.all - i, RUN))) yield;
+          }
+        else for (let i = 0; i < source.all; i++) heights[i] = at[i * 3 + 1] - (mode === 'local' ? (opts.localFloor ?? 0) : 0);
+        if (kind !== 'glass') {
+          const r = reach.get(object) ?? { low: Infinity, high: -Infinity };
+          widen(r, heights);
+          reach.set(object, r);
         }
       }
-      const count = geometry.getAttribute('position').count,
-        previous = geometry.getAttribute('color'),
-        positions = geometry.getAttribute('position'),
-        normals = geometry.getAttribute('normal'),
-        meshNormals = o.geometry.getAttribute('normal');
-      // Solids get the bake; ground surfaces and wafer-thin decals keep their own shading.
-      const solid = !GROUND_KINDS.has(k) && !o.userData.ground && size.y >= 0.03,
-        rounded = o.geometry instanceof RoundedBoxGeometry,
-        span = Math.max(1e-3, size.y);
-      const colors = new Float32Array(count * 3),
-        heights = new Float32Array(count),
-        bake = new Uint8Array(count * 4),
-        object = objectOf(o),
-        corners = solid && receivers.has(o.id);
-      // The surface pattern (city-materials' SURFACE_PATTERN), for solids only.
-      const pattern = solid && k !== 'glass' ? surfacePattern(k) : 0;
-      // Dressed stone (cornices, quoins, sills, rocks): each piece a shade of its own, within 2.5%.
-      const piece = k === 'stone' && solid ? 1 + 0.05 * (plan.hash(bb.min.x * 12.9898 + bb.min.y * 78.233 + bb.min.z * 37.719) - 0.5) : 1;
-      for (let i = 0; i < count; i++) {
-        let h = BAKE_RANGE,
-          eave = BAKE_RANGE,
-          corner = CORNER_REACH,
-          shade = piece,
-          warm = 0;
-        if (solid) {
-          const px = positions.getX(i),
-            py = positions.getY(i),
-            pz = positions.getZ(i),
-            nx = normals.getX(i),
-            ny = normals.getY(i),
-            nz = normals.getZ(i);
-          // Height above the ground (or the mover's floor), for the contact and the top-lit gradient.
-          let above = py;
-          if (mode === 'local') above = py - localFloor;
-          else if (mode === 'terrain') {
-            world.set(px, py, pz).applyMatrix4(g.matrixWorld);
-            above = world.y - floor(world.x, world.z);
-          }
-          heights[i] = above;
-          if (corners && ny > -0.6) corner = cornerAt(o.id, px, py, pz, nx, ny, nz);
-          // Contact: height above the ground; eave: depth below the nearest overhang.
-          if (mode !== 'none' && ny < 0.6) {
-            h = above;
-            if (Math.abs(ny) < 0.6) {
-              const qx = px + nx * 0.08,
-                qz = pz + nz * 0.08;
-              for (const c of caps.get(cellOf(qx, qz)) ?? [])
-                if (c.id !== o.id && (!c.bay || o.userData.bay) && c.top > py - 0.06 && qx >= c.box.min.x && qx <= c.box.max.x && qz >= c.box.min.z && qz <= c.box.max.z)
-                  eave = Math.min(eave, Math.max(0, c.top - py));
-            }
-          }
-          // Bright tops, bevels that catch the light (mesh-local normals), glass that brightens upwards.
-          if (ny > 0.6) shade *= 1.04;
-          if (rounded) {
-            const e = 1 - Math.max(Math.abs(meshNormals.getX(i)), Math.abs(meshNormals.getY(i)), Math.abs(meshNormals.getZ(i)));
-            if (ny < -0.2) shade *= 1 - 0.35 * e;
-            else {
-              const lift = 0.35 * e * T.MathUtils.clamp(ny * 0.8 + 0.4, 0, 1);
-              shade *= 1 + lift;
-              warm = lift * 0.3;
-            }
-          }
-          if (k === 'glass' && !o.userData.flatGlass) shade *= T.MathUtils.lerp(0.7, 1.15, (py - bb.min.y) / span);
-        }
-        bake[i * 4] = Math.round(T.MathUtils.clamp(h / BAKE_RANGE, 0, 1) * 255);
-        bake[i * 4 + 1] = Math.round(T.MathUtils.clamp(eave / BAKE_RANGE, 0, 1) * 255);
-        bake[i * 4 + 2] = Math.round(T.MathUtils.clamp(corner / CORNER_REACH, 0, 1) * 255);
-        bake[i * 4 + 3] = pattern;
-        colors[i * 3] = source.color.r * (previous ? previous.getX(i) : 1) * shade * (1 + warm);
-        colors[i * 3 + 1] = source.color.g * (previous ? previous.getY(i) : 1) * shade;
-        colors[i * 3 + 2] = source.color.b * (previous ? previous.getZ(i) : 1) * shade * (1 - 0.6 * warm);
-      }
-      geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
-      geometry.setAttribute('aBake', new T.BufferAttribute(bake, 4, true));
-      // The night wash, where a solid asks for it (the rest of its batch gets zeros below).
-      if (o.userData.wash && solid && k !== 'glass') geometry.setAttribute('aWash', washAttribute(o.userData.wash, inv.clone().multiply(o.parent!.matrixWorld), geometry));
-      if (solid && k !== 'glass') {
-        toned.push({ colors, heights, object });
-        const r = reach.get(object) ?? { low: Infinity, high: -Infinity };
-        for (const v of heights) {
-          r.low = Math.min(r.low, v);
-          r.high = Math.max(r.high, v);
-        }
-        reach.set(object, r);
-      }
-      if (k === 'glass') {
-        // A window group (a bay storey's sash panes) is one light: its first pane draws and claims, the rest reuse it.
-        const group: string | undefined = o.userData.windowGroup;
-        let light = group ? groupLight.get(group) : undefined;
-        if (!light) {
-          const at = o.getWorldPosition(new T.Vector3()),
-            role: WindowRole = o.userData.window ?? opts.windows ?? 'home';
-          light = windowLight(o, role, at, claimed);
-          if (group) groupLight.set(group, light);
-          windows.push({ role, place: opts.place ?? g.name, at, light: light.map((v) => v / 255) });
-        }
-        const bytes = light,
-          lights = new Uint8Array(count * 4).map((_, i) => bytes[i % 4]),
-          // A pane's own vertex shade may dim its light as well (`glowShade`: the share of the
-          // shade's darkening that carries into the glow), so the departures board's tile joints,
-          // drawn by shading alone, still part its tiles at night instead of three solid bars.
-          glowShade: number = o.userData.glowShade ?? 0;
-        if (glowShade > 0 && previous)
-          for (let i = 0; i < count; i++) {
-            const tone = (previous.getX(i) + previous.getY(i) + previous.getZ(i)) / 3;
-            lights[i * 4] = Math.round(bytes[0] * (1 - glowShade * T.MathUtils.clamp(1 - tone, 0, 1)));
-          }
-        geometry.setAttribute('aWindow', new T.BufferAttribute(lights, 4, true));
-      }
-      if (!groups.has(key)) groups.set(key, { mat, cast, list: [] });
-      groups.get(key)!.list.push(geometry);
-      old.push(o);
-    });
-    // Tonal depth: each object a little deeper at its foot and lighter toward its top (TOP_LIT),
-    // over its height up to 5 units; objects under about a unit tall fade to no gradient.
-    for (const { colors, heights, object } of toned) {
-      const r = reach.get(object)!,
-        foot = mode === 'none' ? r.low : 0,
-        tall = Math.min(5, r.high - foot),
-        amp = T.MathUtils.smoothstep(tall, 0.4, 1.6);
-      if (amp <= 0) continue;
-      for (let i = 0; i < heights.length; i++) {
-        const t = T.MathUtils.clamp((heights[i] - foot) / tall, 0, 1),
-          tone = 1 + amp * (TOP_LIT[0] - 1 + (TOP_LIT[1] - TOP_LIT[0]) * t);
-        colors[i * 3] *= tone;
-        colors[i * 3 + 1] *= tone;
-        colors[i * 3 + 2] *= tone;
-      }
+      pieces.push({ o, kind, color: material.color, toG, source, at, bounds, size, heights, object, group, start: group.vertices, corner: group.corners });
+      group.vertices += source.used;
+      group.corners += source.corners.length;
+      group.uv ||= own.reads;
+      group.wash ||= !!source.wash || (!!o.userData.wash && solid && kind !== 'glass');
+      if (due(source.all / 4 + 60)) yield;
     }
-    old.forEach((o) => o.removeFromParent());
-    for (const { mat, cast, list: geometries } of groups.values()) {
-      // A batch with a washed piece in it gives the rest of it a wash of 0 (merging wants every
-      // piece to carry the same attributes); one without carries none, so it is as it was.
-      if (geometries.some((geo) => geo.getAttribute('aWash')))
-        for (const geo of geometries) if (!geo.getAttribute('aWash')) geo.setAttribute('aWash', new T.BufferAttribute(new Float32Array(geo.getAttribute('position').count * 4), 4));
-      const normalized = geometries.map((geo) => {
-        const plain = geo.index ? geo.toNonIndexed() : geo;
-        for (const name of Object.keys(plain.attributes))
-          if (!['position', 'normal', 'color', 'uv', 'aBake', 'aWash', 'aWindow'].includes(name)) plain.deleteAttribute(name);
-        if (!plain.getAttribute('normal')) plain.computeVertexNormals();
-        return plain;
-      });
-      const merged = mergeGeometries(normalized, false);
-      if (merged) {
-        const mesh = new T.Mesh(merged, mat);
-        mesh.castShadow = cast;
-        mesh.receiveShadow = true;
-        g.add(mesh);
+
+    // Pass 3: every vertex's shading, written straight into its merged mesh.
+    const colors = new Map<Group, T.Float16BufferAttribute>();
+    for (const group of groups.values()) {
+      const { vertices: n, corners } = group,
+        color = new T.Float16BufferAttribute(n * 4, 4);
+      colors.set(group, color);
+      group.out = {
+        position: new Float32Array(n * 3),
+        normal: new Int16Array(n * 4),
+        color: color.array as Uint16Array,
+        bake: new Uint8Array(n * 4),
+        uv: group.uv ? new Float32Array(n * 2) : null,
+        wash: group.wash ? new Float32Array(n * 4) : null,
+        lights: group.glass ? new Uint8Array(n * 4) : null,
+        // (An index of 65535 itself is the primitive restart in WebGL2.)
+        index: n <= 65535 ? new Uint16Array(corners) : new Uint32Array(corners),
+      };
+      if (due(n / 4)) yield;
+    }
+    let normals = new Float32Array(RUN * 3);
+    const turn = new T.Matrix3();
+    for (const piece of pieces) {
+      const { o, kind, color, source, at, bounds, heights, group, start } = piece,
+        { used } = source,
+        out = group.out!,
+        solid = !!heights,
+        glass = kind === 'glass';
+      out.position.set(at.subarray(0, used * 3), start * 3);
+      offset(source.corners, start, out.index, piece.corner);
+      if (normals.length < used * 3) normals = new Float32Array(used * 3);
+      turnNormals(source.normal, turn.getNormalMatrix(piece.toG).elements, normals, used);
+      if (due((used + source.corners.length) / 6 + 60)) yield;
+      if (out.uv && writeUV(piece, normals, out.uv) && due(used)) yield;
+      // The night wash, where a solid asks for it, or its geometry brings its own (the rest of its batch stays at 0).
+      if (o.userData.wash && solid && !glass) writeWash(o.userData.wash, inv.clone().multiply(o.parent!.matrixWorld), at, normals, used, out.wash!, start);
+      else if (source.wash) out.wash!.set(source.wash.subarray(0, used * 4), start * 4);
+      // Tonal depth: each object a little deeper at its foot and lighter toward its top (TOP_LIT),
+      // over its height up to 5 units; objects under about a unit tall fade to no gradient.
+      const r = solid && !glass ? reach.get(piece.object)! : null,
+        low = r && mode === 'none' ? r.low : 0,
+        rise = r ? Math.min(5, r.high - low) : 1,
+        span = (solid && receivers.get(o.id)) || null,
+        shading: Shading = {
+          r: color.r,
+          g: color.g,
+          b: color.b,
+          // Dressed stone (cornices, quoins, sills, rocks): each piece a shade of its own, within 2.5%.
+          own: kind === 'stone' && solid ? 1 + 0.05 * (plan.hash(bounds.min.x * 12.9898 + bounds.min.y * 78.233 + bounds.min.z * 37.719) - 0.5) : 1,
+          // The surface pattern (city-materials' SURFACE_PATTERN), for solids only.
+          pattern: solid && !glass ? surfacePattern(kind) : 0,
+          solid,
+          contact: mode !== 'none',
+          over: solid ? capsOver(o, bounds) : [],
+          span,
+          near: span ? solidsBy(o, bounds) : [],
+          rounded: solid && o.geometry instanceof RoundedBoxGeometry,
+          pane: solid && glass && !o.userData.flatGlass,
+          foot: bounds.min.y,
+          tall: Math.max(1e-3, piece.size.y),
+          amp: r ? T.MathUtils.smoothstep(rise, 0.4, 1.6) : 0,
+          low,
+          rise,
+        };
+      for (let i = 0; i < used; i += RUN) {
+        shade(shading, piece, normals, out, i, Math.min(used, i + RUN));
+        if (due(Math.min(used - i, RUN))) yield;
       }
-      const disposed = new Set<T.BufferGeometry>();
-      for (const geo of [...geometries, ...normalized])
-        if (!disposed.has(geo)) {
-          geo.dispose();
-          disposed.add(geo);
-        }
+      if (glass) light(piece, opts.windows ?? 'home', opts.place ?? g.name);
+    }
+
+    // The old meshes out, the merged ones in, with their bounds (what three would work out at the first frame).
+    for (const { o } of pieces) o.removeFromParent();
+    if (due(pieces.length)) yield;
+    for (const group of groups.values()) {
+      const { position, normal, bake, uv, wash, lights, index } = group.out!,
+        geometry = new T.BufferGeometry();
+      geometry.setAttribute('position', new T.BufferAttribute(position, 3));
+      geometry.setAttribute('normal', new T.BufferAttribute(normal, 4, true));
+      if (uv) geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
+      geometry.setAttribute('color', colors.get(group)!);
+      geometry.setAttribute('aBake', new T.BufferAttribute(bake, 4, true));
+      if (wash) geometry.setAttribute('aWash', new T.BufferAttribute(wash, 4));
+      if (lights) geometry.setAttribute('aWindow', new T.BufferAttribute(lights, 4, true));
+      geometry.setIndex(new T.BufferAttribute(index, 1));
+      geometry.boundingBox = boundsOf(position, group.vertices);
+      geometry.boundingSphere = sphereOf(position, group.vertices, geometry.boundingBox);
+      const mesh = new T.Mesh(geometry, group.mat);
+      mesh.castShadow = group.cast;
+      mesh.receiveShadow = true;
+      g.add(mesh);
+      if (due(group.vertices / 2)) yield;
     }
   }
-  return { paneUV, batch, windows };
+  /** Merges g's meshes by surface family, their contact, eave, corner and top-lit shading baked in (see the notes at the top). */
+  function batch(g: T.Object3D, opts: BatchOptions = {}) {
+    const steps = batchSteps(g, opts);
+    while (!steps.next().done);
+  }
+  return { batch, batchSteps, windows };
 }
