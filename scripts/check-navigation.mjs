@@ -535,6 +535,7 @@ Object.assign(turn, {
   performance: { now: () => 0 },
   inspectionAutoFit: false,
   fitOverview() {},
+  fitFocused() {},
   lastInteraction: 0,
 });
 const rotateNow = runInNewContext(
@@ -1008,14 +1009,14 @@ const laneD3 = {};
 {
   const pieces = [];
   const collect = (node) => {
-    if (ts.isFunctionDeclaration(node) && ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim'].includes(node.name?.text))
+    if (ts.isFunctionDeclaration(node) && ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'seaNeighbour'].includes(node.name?.text))
       pieces.push(node.getText(syntax).replace(/^export\s+/, ''));
-    if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => ['PAN', 'panSubject', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'PANEL_CLEAR', 'CONTROLS_CLEAR', 'SIDE_HUD', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'TROPIC_MIDDLE'].includes(d.name.getText(syntax))))
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => ['PAN', 'panSubject', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'PANEL_CLEAR', 'CONTROLS_CLEAR', 'SIDE_HUD', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'SEA_NEIGHBOURS'].includes(d.name.getText(syntax))))
       pieces.push(node.getText(syntax).replace(/^export\s+/, ''));
     ts.forEachChild(node, collect);
   };
   collect(syntax);
-  assert.equal(pieces.length, 30, 'The pan and fit check must find every piece it runs.');
+  assert.equal(pieces.length, 31, 'The pan and fit check must find every piece it runs.');
   // Down from 0.45 on wide frames for City mode's overview, which takes in the tropic island as well
   // (resize(): WIDEST, by the frame's shape).
   assert(/controls\.minZoom = width >= height \? WIDEST\.wide : WIDEST\.tall;/.test(source), 'The town\'s widest zoom no longer follows the frame\'s shape.');
@@ -1050,7 +1051,7 @@ const laneD3 = {};
     // The camera's pitch as it stands (0, the town's: viewOffset), unless a check brings it down.
     pitch: 0,
   };
-  const panScript = `${ts.transpileModule(pieces.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ panRegion, holdPan, fitOverview, fitGroup, fitFocused, focusSky, skyFitZoom, viewOffset, skyReach, aim, islandMarks, AIRPORT_FIT, SKY_MARKS, SKY_FIT, PAN, SKY_PITCH, TOWN_PITCH, TROPIC_MIDDLE, SIDE_HUD, panLast });`,
+  const panScript = `${ts.transpileModule(pieces.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ panRegion, holdPan, fitOverview, fitGroup, fitFocused, focusSky, skyFitZoom, viewOffset, skyReach, aim, islandMarks, AIRPORT_FIT, SKY_MARKS, SKY_FIT, PAN, SKY_PITCH, TOWN_PITCH, SEA_NEIGHBOURS, SIDE_HUD, panLast });`,
     scene = runInNewContext(panScript, view);
   const region = (x, z) => {
       const r = scene.panRegion(new T.Vector3(x, 0, z));
@@ -1144,8 +1145,8 @@ const laneD3 = {};
   // a visitor can pan back.
   {
     const [cx, cz] = tropicAt;
-    assert(scene.TROPIC_MIDDLE.distanceTo(new T.Vector3(cx, 0, cz)) < 1e-9 && Math.abs(cx - 19.5) < 0.01 && Math.abs(cz - 51) < 0.01, `The tropic island's pocket stands round ${scene.TROPIC_MIDDLE.x.toFixed(2)}, ${scene.TROPIC_MIDDLE.z.toFixed(2)}, not its middle (19.5, 51).`);
-    assert(scene.PAN.tropic.reach === 16 && scene.PAN.tropic.link === 8 && scene.PAN.tropic.from.distanceTo(new T.Vector3(tropicLink[0], 0, tropicLink[1])) < 1e-9, 'The tropic island\'s pocket is no longer a disc of 16 with a strip of 8 from 30 out toward it.');
+    assert(scene.SEA_NEIGHBOURS[0].middle.distanceTo(new T.Vector3(cx, 0, cz)) < 1e-9 && Math.abs(cx - 19.5) < 0.01 && Math.abs(cz - 51) < 0.01, `The tropic island's pocket stands round ${scene.SEA_NEIGHBOURS[0].middle.x.toFixed(2)}, ${scene.SEA_NEIGHBOURS[0].middle.z.toFixed(2)}, not its middle (19.5, 51).`);
+    assert(scene.PAN.sea[0].reach === 16 && scene.PAN.sea[0].link === 8 && scene.PAN.sea[0].from.distanceTo(new T.Vector3(tropicLink[0], 0, tropicLink[1])) < 1e-9, 'The tropic island\'s pocket is no longer a disc of 16 with a strip of 8 from 30 out toward it.');
     for (let b = 0; b < 2 * Math.PI; b += Math.PI / 12) {
       const x = cx - Math.sin(b) * 12,
         z = cz - Math.cos(b) * 12;
@@ -1174,7 +1175,7 @@ const laneD3 = {};
       vertical = Math.max(53, 76 / aspect),
       camera = new T.OrthographicCamera((-vertical * aspect) / 2, (vertical * aspect) / 2, vertical / 2, -vertical / 2, -200, 180),
       controls = new OrbitControls(camera, null),
-      held = { T, Math, plan, TROPIC_EXTENT, camera, controls, shiftApplied: new T.Vector3(), tween: false, panSlack: Infinity, pitch: 0, panPitch: 0 },
+      held = { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN, camera, controls, shiftApplied: new T.Vector3(), tween: false, panSlack: Infinity, pitch: 0, panPitch: 0 },
       pan = runInNewContext(panScript, held);
     controls.domElement = { clientWidth: w, clientHeight: h };
     Object.assign(controls, { enableRotate: false, enableDamping: true, dampingFactor: 0.09, screenSpacePanning: true });
@@ -1300,7 +1301,7 @@ const laneD3 = {};
       tropicPan.drags++;
       assert(drive.worst.beyond <= 0.5 && drive.worst.move <= 16 && drive.worst.lift <= scene.PAN.lift + 1, `A drag from the tropic island toward ${x}, ${z} at bearing ${yaw.toFixed(2)} ends ${drive.worst.beyond.toFixed(2)} out of the pan regions, or jumps ${drive.worst.move.toFixed(0)} px.`);
       if (!x && !z) assert(Math.hypot(end.x, end.z) < 2, `A drag from the tropic island back to the plaza at bearing ${yaw.toFixed(2)} stops at ${end.x.toFixed(1)}, ${end.z.toFixed(1)}.`);
-      else assert(Math.hypot(end.x - tropicAt[0], end.z - tropicAt[1]) > 15.4 && region(end.x, end.z).radius === scene.PAN.tropic.reach, `A drag from the tropic island toward ${x}, ${z} at bearing ${yaw.toFixed(2)} stops at ${end.x.toFixed(1)}, ${end.z.toFixed(1)}, short of its pocket's edge or outside it.`);
+      else assert(Math.hypot(end.x - tropicAt[0], end.z - tropicAt[1]) > 15.4 && region(end.x, end.z).radius === scene.PAN.sea[0].reach, `A drag from the tropic island toward ${x}, ${z} at bearing ${yaw.toFixed(2)} stops at ${end.x.toFixed(1)}, ${end.z.toFixed(1)}, short of its pocket's edge or outside it.`);
     }
   for (const yaw of [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4, plan.chapterBearings['tropic-island']]) {
     const drive = drivePan(yaw);
@@ -1545,7 +1546,7 @@ const laneD3 = {};
           subject = centre.clone().sub(view.shiftApplied),
           at = `The tropic island's file at ${String(w)} x ${String(h)} at bearing ${bearing.toFixed(2)}`;
         assert(zoom >= 0.95 - 1e-9 && zoom <= 2.6 + 1e-9, `${at} fits at ${zoom.toFixed(3)}.`);
-        assert(region(subject.x, subject.z).radius === scene.PAN.tropic.reach && clamp(subject.x, subject.z).every((c, i) => Math.abs(c - [subject.x, subject.z][i]) < 1e-9) && Math.hypot(subject.x - tropicAt[0], subject.z - tropicAt[1]) < 3.5, `${at} frames ${subject.x.toFixed(1)}, ${subject.z.toFixed(1)}, outside its pocket or off its middle.`);
+        assert(region(subject.x, subject.z).radius === scene.PAN.sea[0].reach && clamp(subject.x, subject.z).every((c, i) => Math.abs(c - [subject.x, subject.z][i]) < 1e-9) && Math.hypot(subject.x - tropicAt[0], subject.z - tropicAt[1]) < 3.5, `${at} frames ${subject.x.toFixed(1)}, ${subject.z.toFixed(1)}, outside its pocket or off its middle.`);
         for (const d of [-0.16, -0.08, 0, 0.08, 0.16]) {
           const [x0, y0, x1, y1] = boxOf(TROPIC_EXTENT.map((p) => project(w, h, zoom, bearing + d, centre, p))),
             margin = Math.min(x0 - free[0], y0 - free[1], free[2] - x1, free[3] - y1);
@@ -1911,12 +1912,12 @@ const laneD3 = {};
     // sky island alone differs beside the file, where its sideways move kept no room through the drift:
     // 0.580 at 1440 x 900, 0.518 at 1280 x 800.)
     const skyAlone = (fit) => {
-      const kept = view.TROPIC_EXTENT;
-      view.TROPIC_EXTENT = [];
+      const kept = scene.SEA_NEIGHBOURS[0].extent;
+      scene.SEA_NEIGHBOURS[0].extent = [];
       try {
         return fit();
       } finally {
-        view.TROPIC_EXTENT = kept;
+        scene.SEA_NEIGHBOURS[0].extent = kept;
       }
     };
     for (const [w, h, want] of [[1440, 900, 0.465], [1280, 720, 0.442], [1280, 800, 0.453], [1366, 768, 0.449], [1536, 864, 0.461], [1680, 1050, 0.479], [1920, 1080, 0.481]])
@@ -2637,7 +2638,7 @@ const laneD3 = {};
     // the phone held sideways, keep it in the island's pocket.
     {
       const want = ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'skyFile', 'skyPivot', 'turnSky', 'align', 'cancel'],
-        vars = ['PAN', 'panSubject', 'PANEL_CLEAR', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'YAW_RATE', 'TROPIC_MIDDLE'],
+        vars = ['PAN', 'panSubject', 'PANEL_CLEAR', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'YAW_RATE', 'SEA_NEIGHBOURS'],
         code = [];
       let pitchSource, wheelSource;
       (function collect(node) {
@@ -2679,6 +2680,7 @@ const laneD3 = {};
             Math,
             plan,
             TROPIC_EXTENT,
+            TROPIC_SEEN,
             camera,
             controls,
             target: new T.Vector3(),
@@ -3021,7 +3023,7 @@ const laneD3 = {};
     //   ground point well inside the island's pocket.
     {
       const want = ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'skyFile', 'skyPivot', 'turnSky', 'align', 'cancel'],
-        vars = ['PAN', 'panSubject', 'PANEL_CLEAR', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'YAW_RATE', 'TROPIC_MIDDLE'],
+        vars = ['PAN', 'panSubject', 'PANEL_CLEAR', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'YAW_RATE', 'SEA_NEIGHBOURS'],
         code = [];
       let pitchSource;
       (function collect(node) {
@@ -3054,6 +3056,7 @@ const laneD3 = {};
               Math,
               plan,
               TROPIC_EXTENT,
+              TROPIC_SEEN,
               camera,
               controls,
               target: new T.Vector3(),
@@ -3392,8 +3395,8 @@ const laneD3 = {};
       // close in on it (skyShadowWanted on the camera as it stands).
       {
         // (The shadow's half of the sky island's frame step: followIslands, which hides and shows it, is (d)'s.)
-        const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'skyAhead', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'followSky', 'align', 'select', 'skyShadowWanted', 'skyClose', 'bandShare', 'clipToFrame', 'skySettled', 'skyWide', 'skyHolds', 'skyViews', 'keyAt', 'skyWideBox', 'sunBoxHolds', 'sunReach', 'eachLandSeen', 'lightAxes'],
-          vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'YAW_RATE', 'SKY_SHADOW', 'TOWN_WATERLINE', 'LAND_MARKS', '[rockX, rockZ]', 'ahead', 'UP', 'AIRPORT_FIT', 'SKY_WIDE', 'TOWN_LAND', 'SKY_TIGHT', 'skyStillAt'],
+        const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'skyAhead', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'followSky', 'align', 'select', 'skyShadowWanted', 'skyClose', 'bandShare', 'clipToFrame', 'skySettled', 'skyWide', 'skyHolds', 'skyViews', 'keyAt', 'skyWideBox', 'sunBoxHolds', 'sunReach', 'eachLandSeen', 'lightAxes', 'seaNeighbour'],
+          vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'SEA_NEIGHBOURS', 'YAW_RATE', 'SKY_SHADOW', 'TOWN_WATERLINE', 'LAND_MARKS', '[rockX, rockZ]', 'ahead', 'UP', 'AIRPORT_FIT', 'SKY_WIDE', 'TOWN_LAND', 'SKY_TIGHT', 'skyStillAt'],
           code = [];
         let pitchSource;
         (function collect(node) {
@@ -3433,6 +3436,8 @@ const laneD3 = {};
               T,
               Math,
               plan,
+              TROPIC_EXTENT,
+              TROPIC_SEEN,
               camera: new T.OrthographicCamera((-vertical * aspect) / 2, (vertical * aspect) / 2, vertical / 2, -vertical / 2, -200, 180),
               controls: { target: new T.Vector3(), minZoom: widestOf(w, h) },
               target: new T.Vector3(),
@@ -3789,17 +3794,21 @@ const laneD3 = {};
     //   than a pixel into the frame, or once the camera has come to rest there with no more than half
     //   the box round them in the frame; where more of it stands in the resting frame it is kept.
     {
-      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize'],
-        vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'TROPIC_MIDDLE', 'settling'],
-        methods = ['setYaw', 'setFrameShift', 'zoom', 'focusPark'],
+      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize', 'seaNeighbour'],
+        vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'SEA_NEIGHBOURS', 'settling', 'SIDE_HUD', 'CONTROLS_CLEAR'],
+        methods = ['setYaw', 'setFrameShift', 'zoom', 'focusPark', 'rotate'],
         code = [];
-      let pitchSource, firstShown, tropicFirst;
+      let pitchSource, firstShown, tropicFirst, seaSource;
       (function collect(node) {
         if (ts.isFunctionDeclaration(node) && want.includes(node.name?.text)) code.push(node.getText(syntax).replace(/^export\s+/, ''));
         if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => vars.includes(d.name.getText(syntax)))) code.push(node.getText(syntax).replace(/^export\s+/, ''));
         // (How the scene starts: each island shown or not, before its first frame.)
         if (ts.isVariableDeclaration(node) && node.name.getText(syntax) === 'skyShown') firstShown = node.initializer?.getText(syntax);
-        if (ts.isVariableDeclaration(node) && node.name.getText(syntax) === 'tropicShown') tropicFirst = node.initializer?.getText(syntax);
+        // (Each sea neighbour as createCity starts it: its land, shown or not, drawn or not.)
+        if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => d.name.getText(syntax) === 'sea' && /^SEA_NEIGHBOURS\.map/.test(d.initializer?.getText(syntax) ?? ''))) {
+          seaSource = node.getText(syntax);
+          tropicFirst = /\bshown: (true|false)\b/.exec(seaSource)?.[1];
+        }
         if (ts.isMethodDeclaration(node) && methods.includes(node.name.getText(syntax)))
           code.push(`function ${node.name.getText(syntax) === 'zoom' ? 'zoomBy' : node.name.getText(syntax)}(${node.parameters.map((p) => p.getText(syntax)).join(', ')}) ${node.body.getText(syntax)}`);
         if (ts.isBlock(node) && node.statements[0]?.getText(syntax) === 'const left = aim(camera.zoom) - pitch;') pitchSource = `function pitchStep() ${node.getText(syntax)}`;
@@ -3809,7 +3818,7 @@ const laneD3 = {};
       assert(code.length === want.length + vars.length + methods.length && turning && glideSource && pitchSource && ['true', 'false'].includes(firstShown) && tropicFirst === 'false', 'The hiding check must find every piece it runs.');
       // The tropic island starts hidden, as the sky island does: its land is built shown, so the scene
       // hides it before the first frame (followIslands only calls setShown when the rule changes its mind).
-      assert(holds(source, 'tropic.setShown(false);'), 'The scene no longer hides the tropic island before its first frame.');
+      assert(holds(source, 'for (const n of sea) n.land.setShown(false);'), 'The scene no longer hides the tropic island before its first frame.');
       const { WATER } = await import(pathToFileURL(path.join(output, 'town-shared.mjs')).href),
         { createSeaShadow } = await import(pathToFileURL(path.join(output, 'city-water.mjs')).href),
         UP = new T.Vector3(0, 1, 0),
@@ -3824,14 +3833,28 @@ const laneD3 = {};
           plan,
           TROPIC_EXTENT,
           TROPIC_SEEN,
-          tropic: {
-            setShown(shown) {
-              tropicLand.visible = shown;
-              tropicLand.calls.push(shown);
-            },
+          model: {
+            sea: new Map([
+              [
+                'tropic-island',
+                {
+                  setShown(shown) {
+                    tropicLand.visible = shown;
+                    tropicLand.calls.push(shown);
+                  },
+                },
+              ],
+            ]),
           },
-          tropicShown: false,
-          tropicDrawn: false,
+          get tropicShown() {
+            return run.sea[0].shown;
+          },
+          set tropicShown(shown) {
+            run.sea[0].shown = shown;
+          },
+          set tropicDrawn(drawn) {
+            run.sea[0].drawn = drawn;
+          },
           shadowDirty: false,
           camera: new T.OrthographicCamera(-24, 24, 24, -24, -200, 180),
           controls: { target: new T.Vector3(), minZoom: WIDEST_ZOOM.wide, zoomToCursor: false },
@@ -3912,7 +3935,7 @@ const laneD3 = {};
           },
         },
         run = runInNewContext(
-          `${ts.transpileModule([...code, turning, glideSource, pitchSource].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ followPanel, turnStep, glideStep, pitchStep, align, followIslands, followSky, reset, select, focusBuildings, cancel, resize, overview, setYaw, setFrameShift, zoomBy, focusPark, aim })`,
+          `${ts.transpileModule([...code, seaSource, turning, glideSource, pitchSource].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ sea, followPanel, turnStep, glideStep, pitchStep, align, followIslands, followSky, reset, select, focusBuildings, cancel, resize, overview, setYaw, setFrameShift, zoomBy, focusPark, aim, rotate, fitFocused })`,
           sky,
         ),
         tropicTurns = { count: 0 },
@@ -4335,6 +4358,43 @@ const laneD3 = {};
         assert(flashed === 0 && (after <= 1 || sky.tropicShown), `The + button in the opening view at ${w} x ${h.toFixed(0)} draws the tropic island for ${flashed} frames on its way out of the frame (${before.toFixed(0)} px in before, ${after.toFixed(0)} after), or leaves it hidden in view.`);
         plus.push(`${w} x ${h.toFixed(0)} ${before.toFixed(0)} px in, ${after <= 1 ? 'carried off unseen' : `${after.toFixed(0)} px left, shown`}`);
       }
+      // (d5) Rotate pressed. Everything above sets the camera down at a stop (yaw and the bearing it heads for
+      // the same); the button leaves it at the last one while the new framing is worked out. The view must end
+      // the turn where the fit at that stop stands: City mode's overview measured its room with the panel's
+      // offset at the bearing it was leaving (on phones on their side 13 to 183 px out, the tropic island back
+      // under the tool pills), and a group's file was not fitted again at all (the tropic island 98 px under the
+      // masthead after two presses at 1920 x 1080).
+      {
+        const pressed = { turns: 0, off: 0 };
+        for (const [w, h, shift, drop, foot] of [
+          ...[[1024, 768], [1280, 800], [1440, 900], [1920, 1080]].flatMap(([w, h]) => [[w, h, 492 / (2 * w), 0, 1], [w, h, 0, 0, 1]]),
+          [390, 844, 0, -100.95 / 844, 1 - (2 * 100.95) / 844],
+          ...[[667, 375], [844, 390], [932, 430]].flatMap(([w, h]) => [[w, h, (Math.min(340, 0.42 * w) + 28) / (2 * w), -33 / h, (h - 124) / h], [w, h, 0, -33 / h, (h - 124) / h]]),
+        ])
+          for (const what of ['overview', 'airport', ...(typeof seas === 'undefined' ? ['tropic-island'] : seas.map((n) => n.id))]) {
+            open(w, h);
+            Object.assign(sky, { cityMode: true, frameShift: shift, frameDrop: drop, frameFoot: foot, panelEdge: 1 });
+            if (what === 'overview') run.overview(true);
+            else {
+              run.setYaw(plan.chapterBearings[what]);
+              run.select(what);
+            }
+            settle();
+            for (let k = 1; k <= 4; k++) {
+              run.rotate();
+              settle();
+              const at = sky.controls.target.clone(),
+                zoom = sky.camera.zoom;
+              // The same framing fitted with the camera standing at the stop.
+              run.fitFocused();
+              const off = sky.target.distanceTo(at) * ((h * zoom) / (sky.camera.top - sky.camera.bottom));
+              pressed.turns++;
+              pressed.off = Math.max(pressed.off, off);
+              assert(off < 1 && Math.abs(sky.targetZoom - zoom) < 0.002, `Rotate pressed ${k} times in ${what === 'overview' ? "City mode's overview" : `the file of ${what}`} at ${w} x ${h}${shift ? ' beside the file' : ''} ends ${off.toFixed(0)} px off the framing of that stop (zoom ${zoom.toFixed(3)} for ${sky.targetZoom.toFixed(3)}).`);
+            }
+          }
+        laneD3.pressed = `${pressed.turns} Rotate presses in the overview and the group files each ending on their stop's framing (${pressed.off.toFixed(2)} px off at most)`;
+      }
       assert(tropicWorst.gone > 0 && tropicTurns.count > 0, 'The check never sees the tropic island go.');
       tropicNav.hero = `hidden in the opening view (it would stand in ${tropicIn.length} of 13 opening frames: ${tropicIn.join(', ')}) and the last shot until the visitor pans or zooms them, shown in City mode and Inspect, its land shown and hidden with it and its shadow drawn again in that frame (${tropicTurns.count} times), and never taken away in view: ${worst.glides - glidesBefore} glides from its file, from About panned to it and from the opening view dragged toward it, ${tropicWorst.gone} goings (${tropicWorst.unseen} where none of it was drawn the frame before${tropicWorst.gone > tropicWorst.unseen ? `, ${tropicWorst.gone - tropicWorst.unseen} out of view as the camera moved, ${tropicWorst.went.toFixed(1)} px of it in the frame at most` : ''}), kept at rest through ${tropicWorst.drifts} drift frames where a glide left it in view (${kept.join(', ')}); the + button in the opening view ${plus.join(', ')}`;
     }
@@ -4514,14 +4574,14 @@ assert.equal(shadowPieces.length, 3, 'The shadow check must find every piece it 
 const townShadowPieces = [];
 (function collectTownShadow(node) {
   if (ts.isFunctionDeclaration(node) && node.name?.text === 'enclosingCircle') townShadowPieces.push(node.getText(syntax).replace(/^export\s+/, ''));
-  if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => ['TROPIC_MIDDLE', 'SHADOW_FIT', 'TOWN_SHADOW'].includes(d.name.getText(syntax))))
+  if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => ['SEA_NEIGHBOURS', 'SHADOW_FIT', 'TOWN_SHADOW'].includes(d.name.getText(syntax))))
     townShadowPieces.push(node.getText(syntax).replace(/^export\s+/, ''));
   ts.forEachChild(node, collectTownShadow);
 })(syntax);
 assert.equal(townShadowPieces.length, 4, 'The town shadow box check must find every piece it runs.');
 const { TOWN_SHADOW, SHADOW_FIT, enclosingCircle } = runInNewContext(
   `${ts.transpileModule(townShadowPieces.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ TOWN_SHADOW, SHADOW_FIT, enclosingCircle });`,
-  { T, Math, plan, TROPIC_EXTENT },
+  { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN },
 );
 const shadowSun = new T.DirectionalLight();
 Object.assign(shadowSun.shadow.camera, { left: -46, right: 46, top: 46, bottom: -46 });

@@ -229,26 +229,24 @@ export const AIRPORT_EXTRAS = [
  * would stand 7 high over all of it, and its slack would reach several units out over the sea.
  * So are the hangar and the windsock: their boxes (AIRPORT_EXTRAS) hang there too. Without them
  * the hangar's west end, which a ray reaches past the deck's edge, and the sock answered nothing.
- * The tropic island's ground is part of the tropic island in the same way: a slab of its
- * waterline's own outline (tropicSlab: `sides` points evenly along it), from just under the water to
- * TROPIC_HIT.top over it (its lawn's highest, on the mound, is 0.43), hung on its building's box;
- * pointing at its lawn, its paths or its beach finds it, the open sea beside it does not. See
- * pickTarget.
+ * A sea neighbour's ground (SEA_NEIGHBOURS) is part of its island in the same way: a slab of its
+ * waterline's own outline (seaSlab: `sides` points evenly along it), from just under the water to
+ * its `top` over it, hung on its building's box; pointing at its lawn, its paths or its beach finds
+ * it, the open sea beside it does not. See pickTarget.
  */
-export const TROPIC_HIT = { top: 0.56, below: 0.1, sides: 96 };
+export const SEA_HIT = { below: 0.1, sides: 96 };
 /**
- * The tropic island's pointer slab (TROPIC_HIT), world coordinates: a prism of its waterline's
- * outline (plan.tropicOutline), its top and floor fanned from the island's middle (every ray from
- * there crosses the waterline once), every face turned out (a ray meets front faces only).
+ * A sea neighbour's pointer slab (SEA_HIT), world coordinates: a prism of its waterline's outline
+ * (`outline`), its top (`top`) and floor fanned from the island's middle (every ray from there crosses
+ * the waterline once), every face turned out (a ray meets front faces only).
  */
-function tropicSlab() {
-  const H = TROPIC_HIT,
-    P = plan.TROPIC,
-    ring = plan.tropicOutline(0, H.sides),
+function seaSlab({ middle, outline, top: high }: SeaNeighbour) {
+  const H = SEA_HIT,
+    ring = outline(H.sides),
     n = ring.length,
-    position: number[] = [P.x, H.top, P.z, P.x, -H.below, P.z],
+    position: number[] = [middle.x, high, middle.z, middle.x, -H.below, middle.z],
     index: number[] = [];
-  for (const p of ring) position.push(p.x, H.top, p.z, p.x, -H.below, p.z);
+  for (const p of ring) position.push(p.x, high, p.z, p.x, -H.below, p.z);
   const top = (i: number) => 2 + 2 * (i % n),
     floor = (i: number) => 3 + 2 * (i % n);
   for (let i = 0; i < n; i++) index.push(0, top(i + 1), top(i), 1, floor(i), floor(i + 1), top(i), top(i + 1), floor(i), top(i + 1), floor(i + 1), floor(i));
@@ -281,8 +279,9 @@ export function addHitBoxes(parent: T.Object3D, models: Map<BuildingId, Model>) 
         hit.add(extra);
       }
     }
-    if (id === 'tropic-island') {
-      const ground = new T.Mesh(tropicSlab(), hit.material);
+    const neighbour = seaNeighbour(id);
+    if (neighbour) {
+      const ground = new T.Mesh(seaSlab(neighbour), hit.material);
       ground.position.set(-centre.x, -centre.y, -centre.z);
       ground.userData.buildingId = id;
       hit.add(ground);
@@ -445,7 +444,7 @@ export function pickTarget(
   sky?: { hit: T.Object3D; root: T.Object3D },
 ): HoverTarget {
   const island = sky?.root.visible ? sky : undefined;
-  // A model whose root is hidden (the tropic island, where the scene leaves it out) answers nothing.
+  // A model whose root is hidden (a sea neighbour, where the scene leaves it out) answers nothing.
   const boxes = ray.intersectObjects(
     [...Array.from(models.values()).filter((m) => m.root.visible).map((m) => m.hit ?? m.root), parkHit, ...(island ? [island.hit] : [])],
     true,
@@ -539,12 +538,47 @@ export function skyExtent(marks: T.Vector3[]) {
   return points;
 }
 /**
- * The tropic island, a neighbour's island on the sea off the south shore: its middle on the water
- * (plan.TROPIC, decision 2's (19.5, 51): its natural coast reaches 14.1 from it at the most, its tail
- * on the east-south-east), where its pan pocket stands (PAN.tropic) and from which the town's shadow
- * box pushes TROPIC_EXTENT's points out.
+ * The neighbours on the sea: islands at the water's level, each with a model for its building and a land
+ * builder whose setShown shows and hides it whole. All the camera needs of one is its entry in SEA_NEIGHBOURS,
+ * and one rule for each thing runs over the list: the pointer's slab (addHitBoxes), the town's shadow box
+ * (TOWN_SHADOW), the pan pockets (PAN.sea), City mode's overview and what covers it on a phone on its side
+ * (fitOverview), the files (fitFocused), and when each goes and comes (followIslands). The order counts in one
+ * place only: a phone on its side keeps its controls off the first ones first.
  */
-export const TROPIC_MIDDLE = new T.Vector3(plan.TROPIC.x, 0, plan.TROPIC.z);
+export type SeaNeighbour = {
+  id: BuildingId;
+  /** Its middle on the water. */
+  middle: T.Vector3;
+  /** What its file and City mode's overview frame of it, and everything of it that can show (its shelf and shallows too). */
+  extent: readonly T.Vector3[];
+  seen: readonly T.Vector3[];
+  /** Its waterline, `n` points round, and how high over the water its ground answers the pointer (seaSlab). */
+  outline: (n: number) => readonly { x: number; z: number }[];
+  top: number;
+  /** How far round its middle the view may pan (PAN.sea): about 2 past its farthest waterline. */
+  reach: number;
+  /** The reading chapters' places whose frames would show a slice of it (islandHidden). */
+  hides: ReadonlySet<BuildingId>;
+};
+export const SEA_NEIGHBOURS: readonly SeaNeighbour[] = [
+  // Off the south shore (decision 2's (19.5, 51)): its waterline reaches 14.1 from its middle at the most, on
+  // its tail, and its lawn's highest, on the mound, is 0.43. No chapter's frame shows it (but the Life
+  // chapter's on a 3440 px screen, its trees' tops and a corner of its sand at the reading panel's edge).
+  {
+    id: 'tropic-island',
+    middle: new T.Vector3(plan.TROPIC.x, 0, plan.TROPIC.z),
+    extent: TROPIC_EXTENT,
+    seen: TROPIC_SEEN,
+    outline: (n) => plan.tropicOutline(0, n),
+    top: 0.56,
+    reach: 16,
+    hides: new Set(),
+  },
+];
+/** The sea neighbour a place is, if it is one. */
+export function seaNeighbour(id: BuildingId | undefined) {
+  return SEA_NEIGHBOURS.find((n) => n.id === id);
+}
 /** The smallest circle round points on the ground plan (incremental, as Welzl's): its middle and radius. */
 export function enclosingCircle(points: readonly { x: number; z: number }[]) {
   type Circle = { x: number; z: number; r: number };
@@ -578,7 +612,7 @@ export function enclosingCircle(points: readonly { x: number; z: number }[]) {
  * The town's shadow box (createCity's SHADOW_HOME, the sun's home focus), worked out from the plan as
  * the page loads, so it follows the land it holds: everything the sun's shadow falls from or on
  * (`ground`: the island to its waterline, 3.3 past its outline; the lighthouse's rock; the airport's
- * island to its armour's toe; and the tropic island, TROPIC_EXTENT's outline and a unit past it, `past`,
+ * island to its armour's toe; and each sea neighbour, its extent's outline and a unit past it, `past`,
  * for what leans out over its beach or stands in its water: its palms' crowns, which town-tropic keeps
  * within 0.7 of the waterline, and its stones), the smallest circle round it on the ground plan and
  * `edge` more (a dozen of the map's texels, so the filter's taps never reach the box's rim). The
@@ -598,10 +632,12 @@ export const TOWN_SHADOW = (() => {
       ...plan.islandOutline.map(([x, z]) => ({ x: x * (1 + 3.3 / Math.hypot(x, z)), z: z * (1 + 3.3 / Math.hypot(x, z)) })),
       { x: plan.lighthouseRock[0], z: plan.lighthouseRock[1] },
       ...plan.airportOutline(plan.AIRPORT.armour, 1),
-      ...TROPIC_EXTENT.map((p) => {
-        const out = new T.Vector3(p.x - TROPIC_MIDDLE.x, 0, p.z - TROPIC_MIDDLE.z);
-        return out.setLength(out.length() + F.past).add(TROPIC_MIDDLE);
-      }),
+      ...SEA_NEIGHBOURS.flatMap(({ middle, extent }) =>
+        extent.map((p) => {
+          const out = new T.Vector3(p.x - middle.x, 0, p.z - middle.z);
+          return out.setLength(out.length() + F.past).add(middle);
+        }),
+      ),
     ],
     circle = enclosingCircle(ground),
     radius = circle.r + F.edge,
@@ -1054,13 +1090,14 @@ export async function createCity(
     // A negative near plane: on tall (phone) frames the bottom edge of an orthographic view
     // starts below sea level, and a positive near plane would cut the sea off there.
     camera = new T.OrthographicCamera(-24, 24, 24, -24, -200, 180);
-  const { city, models, walkers, lamps, tram, boat, plane, clocks, animated, parkGroup, parkHit, sky: island, tropic } = model;
-  // The tropic island (its land builder's object, town-tropic's TropicIsland): setShown shows or hides
-  // all of it at once, its land and the groups handed to it (its building's model root, its garden and
-  // Filip), with its shallows and foam.
-  // The island is built shown; the scene starts with it hidden (tropicShown), as with the sky island,
-  // and followIslands only calls setShown when the rule changes its mind, so this call stays.
-  tropic.setShown(false);
+  const { city, models, walkers, lamps, tram, boat, plane, clocks, animated, parkGroup, parkHit, sky: island } = model;
+  // The sea's neighbours: each entry with its land builder's object (town-tropic's TropicIsland), whose
+  // setShown shows or hides all of the island at once (its land, its building's model root, its garden and
+  // its people) with its shallows and foam; whether it is in view (followIslands) and whether any of it was
+  // drawn in the last frame. The islands are built shown; the scene starts with them hidden, as with the
+  // sky island, and followIslands only calls setShown when the rule changes its mind, so the calls stay.
+  const sea = SEA_NEIGHBOURS.map((n) => ({ ...n, land: model.sea.get(n.id)!, shown: false, drawn: false }));
+  for (const n of sea) n.land.setShown(false);
   const driftFollowers = animated.map((entry) => entry.object).filter((o) => o.userData.followsDrift);
   // Everything the frame loop turns: Inspect's copy of a building follows these parts of it.
   const movingParts = new Set<T.Object3D>([
@@ -1261,11 +1298,10 @@ export async function createCity(
    * bearing (11.7 beyond it along the line of sight at the town's pitch, 42.6 degrees; 18.7 at its
    * file's own, 30 degrees), and a capsule of `link` back to the town along the line between them,
    * from `from` (30 out, inside the island's disc), so a visitor in its file can pan back to the town.
-   * So has the tropic island, on the sea off the south shore (`tropic`): a disc of `reach` round its
-   * middle (its long half-axis, 12, and 4 more: the airport's deck keeps the same 4), which holds the
-   * ground point of its file at every bearing, and a capsule of `link` back to the town from 30 out
-   * toward it (on the disc's south shore by the harbour). It stands at sea level, at the town's pitch,
-   * so its pocket keeps its reach.
+   * So has each neighbour on the sea (`sea`, in SEA_NEIGHBOURS' order): a disc of its `reach` round its
+   * middle, which holds the ground point of its file at every bearing, and a capsule of `link` back to the
+   * town from 30 out toward it. They stand at sea level, at the town's pitch, so their pockets keep their
+   * reach.
    */
   const PAN = {
     disc: 36,
@@ -1285,12 +1321,7 @@ export async function createCity(
       from: new T.Vector3(plan.SKY.x, 0, plan.SKY.z).setLength(30),
       link: 8,
     },
-    tropic: {
-      centre: TROPIC_MIDDLE.clone(),
-      reach: 16,
-      from: TROPIC_MIDDLE.clone().setLength(30),
-      link: 8,
-    },
+    sea: SEA_NEIGHBOURS.map(({ middle, reach }) => ({ centre: middle.clone(), reach, from: middle.clone().setLength(30), link: 8 })),
     lift: 8,
   };
   const panSubject = new T.Vector3(),
@@ -1302,8 +1333,7 @@ export async function createCity(
     panLine = new T.Line3(PAN.from, PAN.to),
     panOnLink = new T.Vector3(),
     panLink = new T.Line3(PAN.sky.from, PAN.sky.centre),
-    panOnStrip = new T.Vector3(),
-    panStrip = new T.Line3(PAN.tropic.from, PAN.tropic.centre),
+    panStrips = PAN.sea.map((n) => ({ ...n, line: new T.Line3(n.from, n.centre), on: new T.Vector3() })),
     panHeld = new T.Vector3(),
     panAlong = new T.Vector3(),
     // The target as the last frame's limit left it (the frame loop's, right after OrbitControls' update).
@@ -1321,24 +1351,24 @@ export async function createCity(
   /** The pan region the subject point p is deepest in, or nearest to, at `low` of the way down to the sky island's pitch: the nearest point of its core and its reach. */
   function panRegion(p: T.Vector3, low = pitch) {
     panSubject.set(p.x, 0, p.z);
-    panLine.closestPointToPoint(panSubject, true, panOnLine);
-    panOnDeck.set(T.MathUtils.clamp(p.x, PAN.deck.x0, PAN.deck.x1), 0, T.MathUtils.clamp(p.z, PAN.deck.z0, PAN.deck.z1));
-    panLink.closestPointToPoint(panSubject, true, panOnLink);
-    panStrip.closestPointToPoint(panSubject, true, panOnStrip);
-    const disc = Math.hypot(p.x, p.z) - PAN.disc,
-      causeway = panSubject.distanceTo(panOnLine) - PAN.causeway,
-      deck = panSubject.distanceTo(panOnDeck) - PAN.deck.reach,
-      reach = skyReach(low),
-      pocket = panSubject.distanceTo(PAN.sky.centre) - reach,
-      link = panSubject.distanceTo(panOnLink) - PAN.sky.link,
-      south = panSubject.distanceTo(PAN.tropic.centre) - PAN.tropic.reach,
-      strip = panSubject.distanceTo(panOnStrip) - PAN.tropic.link,
-      airport = Math.min(causeway, deck),
-      tropic = Math.min(south, strip);
-    if (disc <= airport && disc <= pocket && disc <= link && disc <= tropic) return { centre: panOrigin, radius: PAN.disc };
-    if (tropic < airport && tropic < Math.min(pocket, link)) return south <= strip ? { centre: PAN.tropic.centre, radius: PAN.tropic.reach } : { centre: panOnStrip, radius: PAN.tropic.link };
-    if (Math.min(pocket, link) < airport) return pocket <= link ? { centre: PAN.sky.centre, radius: reach } : { centre: panOnLink, radius: PAN.sky.link };
-    return deck <= causeway ? { centre: panOnDeck, radius: PAN.deck.reach } : { centre: panOnLine, radius: PAN.causeway };
+    let region = { centre: panOrigin, radius: PAN.disc },
+      least = Math.hypot(p.x, p.z) - PAN.disc;
+    // (As deep in two, it is the first's: the disc, the airport's, the sky island's, then the sea's.)
+    const nearer = (centre: T.Vector3, radius: number) => {
+      const out = panSubject.distanceTo(centre) - radius;
+      if (out >= least) return;
+      least = out;
+      region = { centre, radius };
+    };
+    nearer(panOnDeck.set(T.MathUtils.clamp(p.x, PAN.deck.x0, PAN.deck.x1), 0, T.MathUtils.clamp(p.z, PAN.deck.z0, PAN.deck.z1)), PAN.deck.reach);
+    nearer(panLine.closestPointToPoint(panSubject, true, panOnLine), PAN.causeway);
+    nearer(PAN.sky.centre, skyReach(low));
+    nearer(panLink.closestPointToPoint(panSubject, true, panOnLink), PAN.sky.link);
+    for (const n of panStrips) {
+      nearer(n.centre, n.reach);
+      nearer(n.line.closestPointToPoint(panSubject, true, n.on), n.link);
+    }
+    return region;
   }
   /**
    * The visitor's pan limit for the frame, which OrbitControls' update then applies (its own updates,
@@ -1488,9 +1518,6 @@ export async function createCity(
     // that hides it never shows it), casting (the sun's shadow frames it) and how much of the sun's
     // shadow shows while its box changes hands (followSky).
     skyShown = false,
-    // The tropic island in view, likewise (followIslands), and whether any of it was drawn in the frame.
-    tropicShown = false,
-    tropicDrawn = false,
     skyCast = false,
     // Which box the sun's shadow has while the island casts: its own (SKY_TIGHT) or its file's wide
     // one round it and the land in view (skyWideBox); none while the town has it. And the last wide box
@@ -1624,26 +1651,23 @@ export async function createCity(
   const LAND_MARKS = [new T.Vector3(rockX, 0, rockZ), ...plan.airportOutline(plan.AIRPORT.armour, 1).map((p) => new T.Vector3(p.x, 0, p.z))];
   /**
    * The reading frames, besides the last shot and the opening view, that would show a cut slice of
-   * each neighbour island (islandHidden): the sky island's are the People chapter's places; the tropic
-   * island has none (every chapter's frame leaves it out of view, but the Life chapter's on a 3440 px
-   * screen, which sees its trees' tops and a corner of its sand at the reading panel's edge: a corner
-   * of a sea-level island beyond the town, as the airport's at the opening view's top right).
+   * the sky island (islandHidden): the People chapter's places. (A sea neighbour's are its entry's `hides`:
+   * none, where every chapter's frame leaves it out of view.)
    */
-  const SKY_HIDES = new Set<BuildingId>(plan.chapterSubjects.people),
-    TROPIC_HIDES = new Set<BuildingId>();
+  const SKY_HIDES = new Set<BuildingId>(plan.chapterSubjects.people);
   /**
    * What of each neighbour island can show on screen: the sky island's (skyExtent) and, of its pool on
    * the sea, the square on the water its disc is drawn in (city-water's createSeaShadow, in the pool's
-   * own frame); the tropic island's with its shelf and shallows (town-tropic's TROPIC_SEEN). And how an
+   * own frame); a sea neighbour's with its shelf and shallows (its `seen`). And how an
    * island may go from a frame that hides it (islandShown): once nothing of it (or of its pool) reaches
    * more than `edge` px into the frame; and the sky island also once the camera has come to rest in that
-   * frame with no more than a cut slice of it left there (`slice` of the screen box round it), where the
-   * tropic island (`slice` null) never goes at rest from where it was drawn the frame before.
+   * frame with no more than a cut slice of it left there (`slice` of the screen box round it), where a
+   * sea neighbour (`slice` null) never goes at rest from where it was drawn the frame before.
    */
   const SKY_EXTENT = skyExtent(SKY_MARKS),
     POOL_SQUARE = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => new T.Vector3(x, 0, z)),
     SKY_LEAVE = { edge: 1, slice: 0.5 },
-    TROPIC_LEAVE = { edge: 1, slice: null };
+    SEA_LEAVE = { edge: 1, slice: null };
   /**
    * The airport's frame: its island to the armour's toe and the causeway's far half, up to the
    * tower's mast. Fitted like a group (fitGroup) between 0.95 and 2.6: the one-building rule's 1.3
@@ -1651,7 +1675,7 @@ export async function createCity(
    */
   /** How far (px) a group fitted beside a panel that starts at its own edge keeps from it, and from the frame's left edge. */
   const PANEL_CLEAR = 24;
-  /** How far (px) the tropic island keeps from the controls of a phone on its side in City mode's overview (fitOverview). */
+  /** How far (px) a sea neighbour keeps from the controls of a phone on its side in City mode's overview (fitOverview). */
   const CONTROLS_CLEAR = 8;
   /**
    * What covers the scene on a phone on its side (fitOverview), px: the masthead's wordmark from the
@@ -1706,10 +1730,10 @@ export async function createCity(
    */
   const screenRight = new T.Vector3(),
     screenUp = new T.Vector3();
-  function panelOffset(out: T.Vector3) {
+  function panelOffset(out: T.Vector3, bearing = yaw) {
     const zoom = Math.max(targetZoom, 0.1);
-    screenRight.set(Math.cos(yaw), 0, -Math.sin(yaw));
-    screenUp.crossVectors(viewOffset(yaw, screenUp, aim()).normalize(), screenRight);
+    screenRight.set(Math.cos(bearing), 0, -Math.sin(bearing));
+    screenUp.crossVectors(viewOffset(bearing, screenUp, aim()).normalize(), screenRight);
     return out
       .copy(screenRight)
       .multiplyScalar((frameShift * (camera.right - camera.left)) / zoom)
@@ -1771,7 +1795,7 @@ export async function createCity(
       // Everything the overview takes in (`all`), and what of it is never cut (`town`): the island and
       // the airport's, and in City mode the sky island; the tropic island too where all of it fits.
       town = span(cityMode ? islandMarks.concat(SKY_MARKS) : islandMarks),
-      all = cityMode ? span(town.points.concat(TROPIC_EXTENT)) : town;
+      all = cityMode ? span(town.points.concat(...SEA_NEIGHBOURS.map((n) => n.extent))) : town;
     // Beside a side panel the group keeps a margin from it: the reading page's panel starts a
     // little left of where the frame shift alone would put the free space's edge.
     const freeWidth = Math.max(1, Math.max(0.3, 1 - 2.5 * Math.abs(frameShift)) * width - 48),
@@ -1787,6 +1811,13 @@ export async function createCity(
     // airport's island and the sky island (the tropic island then takes what is cut: City mode beside
     // the file on a 1024 to 1280 px window at the second and fourth Rotate stops, a phone on its side).
     let keep = { across: all, down: all };
+    // Where the view's centre comes to rest, which everything below measures the screen from: the target with
+    // its panel offset as the bearing it turns to has it. (offsetTarget adds it as the bearing the camera still
+    // stands at has it, and the turn swings it round: measured from the target itself, Rotate left what this
+    // places 13 to 183 px off on a phone on its side, the tropic island back under the tool pills.)
+    const resting = new T.Vector3(),
+      swung = new T.Vector3(),
+      rest = () => resting.copy(target).sub(shiftApplied).add(panelOffset(swung, targetYaw));
     // Centre the outline (not the plaza) in the part of the frame left free, as far as what stays whole
     // keeps inside it (where even that is too big, centred in it itself), and keep the target on the
     // ground. That part is the fit's own (freeWidth by freeHeight round the subject) or, in City mode
@@ -1819,6 +1850,7 @@ export async function createCity(
             .addScaledVector(up, along(all.minY, all.maxY, keep.down.minY, keep.down.maxY, down));
           target.addScaledVector(back, -target.y / back.y);
           offsetTarget();
+          rest();
         };
       if (!wide) {
         lay([-freeWidth / 2, freeWidth / 2]);
@@ -1834,18 +1866,18 @@ export async function createCity(
           let least = Infinity,
             most = -Infinity;
           for (const point of keep.across.points) {
-            const x = offset.subVectors(point, target).dot(toward);
+            const x = offset.subVectors(point, resting).dot(toward);
             least = Math.min(least, x);
             most = Math.max(most, x);
           }
           return [least, most];
         },
-        rest = edges(right),
+        still = edges(right),
         swing = [0, 0];
       for (const turn of [-0.16, -0.08, 0.08, 0.16]) {
         const [least, most] = edges(new T.Vector3(Math.cos(targetYaw + turn), 0, -Math.sin(targetYaw + turn)));
-        swing[0] = Math.max(swing[0], (rest[0] - least) * perUnit);
-        swing[1] = Math.max(swing[1], (most - rest[1]) * perUnit);
+        swing[0] = Math.max(swing[0], (still[0] - least) * perUnit);
+        swing[1] = Math.max(swing[1], (most - still[1]) * perUnit);
       }
       lay([PANEL_CLEAR + swing[0] - at.x, file - PANEL_CLEAR - swing[1] - at.x]);
     };
@@ -1887,8 +1919,8 @@ export async function createCity(
             y0 = Infinity,
             y1 = -Infinity;
           for (const point of points) {
-            const x = width / 2 + (point.dot(toward) - target.dot(toward)) * perUnit,
-              y = height / 2 - (point.dot(upward) - target.dot(upward)) * perUnit;
+            const x = width / 2 + (point.dot(toward) - resting.dot(toward)) * perUnit,
+              y = height / 2 - (point.dot(upward) - resting.dot(upward)) * perUnit;
             x0 = Math.min(x0, x);
             x1 = Math.max(x1, x);
             y0 = Math.min(y0, y);
@@ -1896,11 +1928,12 @@ export async function createCity(
           }
           return [x0, y0, x1, y1];
         },
-        // The least move (px across and down the screen) of the view's content that leaves the island
-        // clear of what covers the scene or out of the frame, at rest and through the drift, what stays
-        // whole kept where it may be; or null. Moves are boxes [across from, down from, across to, down
-        // to]: the island in the frame and to one side of each cover (every choice of sides), or past
-        // one of the frame's edges, at every turn of the drift, met with the moves what stays whole allows.
+        // The least move (px across and down the screen) of the view's content that leaves the neighbours on
+        // the sea (the first of the list first, as many as can be: `count`) each clear of what covers the
+        // scene or out of the frame, at rest and through the drift, what stays whole kept where it may be.
+        // Moves are boxes [across from, down from, across to, down to]: an island in the frame and to one
+        // side of each cover (every choice of sides), or past one of the frame's edges, at every turn of the
+        // drift, met with the moves what stays whole and the islands before it allow.
         settle = (perUnit: number) => {
           const meet = (a: number[], b: number[]) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])],
             open = (m: number[]) => m[0] <= m[2] && m[1] <= m[3],
@@ -1914,53 +1947,62 @@ export async function createCity(
                 ]),
               [-Infinity, -Infinity, Infinity, Infinity],
             ),
-            boxes = [0, -0.16, -0.08, 0.08, 0.16].map((turn) => ({ box: boxAt(TROPIC_SEEN, turn, perUnit), m: turn ? 2 : CONTROLS_CLEAR })),
-            all = (moves: (b: number[], m: number) => number[]) => boxes.reduce((sum, { box, m }) => meet(sum, moves(box, m)), kept),
-            ways = [
-              all(([, , x1]) => [-Infinity, -Infinity, -x1, Infinity]),
-              all(([x0]) => [width - x0, -Infinity, Infinity, Infinity]),
-              all(([, , , y1]) => [-Infinity, -Infinity, Infinity, -y1]),
-              all(([, y0]) => [-Infinity, height - y0, Infinity, Infinity]),
-            ];
-          // In the frame, and beside, over or under each cover in turn.
-          const sides = (i: number, moves: number[]) => {
-            if (!open(moves)) return;
-            if (i === covers.length) {
-              ways.push(moves);
-              return;
-            }
-            const [cx0, cy0, cx1, cy1] = covers[i];
-            for (const side of [
-              ([, , x1]: number[], m: number) => [-Infinity, -Infinity, cx0 - m - x1, Infinity],
-              ([x0]: number[], m: number) => [cx1 + m - x0, -Infinity, Infinity, Infinity],
-              ([, , , y1]: number[], m: number) => [-Infinity, -Infinity, Infinity, cy0 - m - y1],
-              ([, y0]: number[], m: number) => [-Infinity, cy1 + m - y0, Infinity, Infinity],
-            ])
-              sides(i + 1, boxes.reduce((sum, { box, m }) => meet(sum, side(box, m)), moves));
-          };
-          sides(0, all(([x0, y0, x1, y1], m) => [m - x0, m - y0, edge - m - x1, height - m - y1]));
-          let best: number[] | null = null;
-          for (const way of ways)
-            if (open(way)) {
-              const move = [T.MathUtils.clamp(0, way[0], way[2]), T.MathUtils.clamp(0, way[1], way[3])];
-              if (!best || Math.hypot(move[0], move[1]) < Math.hypot(best[0], best[1])) best = move;
-            }
+            clear = (seen: readonly T.Vector3[]) => {
+              const boxes = [0, -0.16, -0.08, 0.08, 0.16].map((turn) => ({ box: boxAt(seen, turn, perUnit), m: turn ? 2 : CONTROLS_CLEAR })),
+                all = (moves: (b: number[], m: number) => number[]) => boxes.reduce((sum, { box, m }) => meet(sum, moves(box, m)), kept),
+                ways = [
+                  all(([, , x1]) => [-Infinity, -Infinity, -x1, Infinity]),
+                  all(([x0]) => [width - x0, -Infinity, Infinity, Infinity]),
+                  all(([, , , y1]) => [-Infinity, -Infinity, Infinity, -y1]),
+                  all(([, y0]) => [-Infinity, height - y0, Infinity, Infinity]),
+                ];
+              // In the frame, and beside, over or under each cover in turn.
+              const sides = (i: number, moves: number[]) => {
+                if (!open(moves)) return;
+                if (i === covers.length) {
+                  ways.push(moves);
+                  return;
+                }
+                const [cx0, cy0, cx1, cy1] = covers[i];
+                for (const side of [
+                  ([, , x1]: number[], m: number) => [-Infinity, -Infinity, cx0 - m - x1, Infinity],
+                  ([x0]: number[], m: number) => [cx1 + m - x0, -Infinity, Infinity, Infinity],
+                  ([, , , y1]: number[], m: number) => [-Infinity, -Infinity, Infinity, cy0 - m - y1],
+                  ([, y0]: number[], m: number) => [-Infinity, cy1 + m - y0, Infinity, Infinity],
+                ])
+                  sides(i + 1, boxes.reduce((sum, { box, m }) => meet(sum, side(box, m)), moves));
+              };
+              sides(0, all(([x0, y0, x1, y1], m) => [m - x0, m - y0, edge - m - x1, height - m - y1]));
+              return ways.filter(open);
+            };
+          let best = { count: 0, move: [0, 0] },
+            moves = [kept];
+          for (const [i, { seen }] of SEA_NEIGHBOURS.entries()) {
+            moves = clear(seen).flatMap((way) => moves.map((m) => meet(m, way)).filter(open));
+            if (!moves.length) break;
+            best = { count: i + 1, move: moves.map((m) => [T.MathUtils.clamp(0, m[0], m[2]), T.MathUtils.clamp(0, m[1], m[3])]).reduce((a, b) => (Math.hypot(b[0], b[1]) < Math.hypot(a[0], a[1]) ? b : a)) };
+          }
           return best;
         },
         perUnitAt = () => (width * targetZoom) / (camera.right - camera.left),
         from = targetZoom;
-      let move = settle(perUnitAt());
-      for (let step = 1; !move && from * 0.98 ** (step - 1) > SIDE_HUD.floor; step++) {
-        targetZoom = Math.max(SIDE_HUD.floor, from * 0.98 ** step);
-        place();
-        move = settle(perUnitAt());
+      let found = { count: 0, move: [0, 0], zoom: from };
+      for (let step = 0; found.count < SEA_NEIGHBOURS.length && (!step || from * 0.98 ** (step - 1) > SIDE_HUD.floor); step++) {
+        if (step) {
+          targetZoom = Math.max(SIDE_HUD.floor, from * 0.98 ** step);
+          place();
+        }
+        const here = settle(perUnitAt());
+        if (here.count > found.count) found = { ...here, zoom: targetZoom };
       }
-      if (!move) {
-        targetZoom = from;
+      if (targetZoom !== found.zoom) {
+        targetZoom = found.zoom;
         place();
-      } else {
-        const [across, down] = move.map((px) => px / perUnitAt());
+      }
+      if (found.count) {
+        const [across, down] = found.move.map((px) => px / perUnitAt());
         target.addScaledVector(right, -across).addScaledVector(up, down).addScaledVector(back, -(up.y * down) / back.y);
+        rest();
         controls.minZoom = Math.min(controls.minZoom, targetZoom);
       }
     }
@@ -1999,7 +2041,7 @@ export async function createCity(
               left = Math.min(left, point.dot(towardRight) - reach * float.size);
               top = Math.max(top, point.dot(towardUp) + reach * float.size * Math.hypot(towardUp.x, towardUp.z));
             }
-          return { left: width / 2 + (left - target.dot(towardRight)) * perUnit, top: height / 2 - (top - target.dot(towardUp)) * perUnit };
+          return { left: width / 2 + (left - resting.dot(towardRight)) * perUnit, top: height / 2 - (top - resting.dot(towardUp)) * perUnit };
         },
         // Where the island and the box stand at the zoom as it is: at rest it keeps PANEL_CLEAR from the
         // column, through the drift a pixel; how far the view must move aside or down for that, the room
@@ -2009,7 +2051,7 @@ export async function createCity(
           const towardRight = new T.Vector3(Math.cos(targetYaw + turn), 0, -Math.sin(targetYaw + turn));
           let most = -Infinity;
           for (const mark of keep.across.points) most = Math.max(most, mark.dot(towardRight));
-          return width / 2 + (most - target.dot(towardRight)) * perUnit;
+          return width / 2 + (most - resting.dot(towardRight)) * perUnit;
         },
         // Where the island and the box stand at the zoom as it is: at rest it keeps PANEL_CLEAR from the
         // column, through the drift two pixels (the discs round its clouds and rocks stand in for them to
@@ -2020,7 +2062,7 @@ export async function createCity(
           const perUnit = (width * targetZoom) / (camera.right - camera.left),
             states = [{ ...edgesAt(0, perUnit), margin: PANEL_CLEAR }, ...[-0.16, -0.08, 0.08, 0.16].map((turn) => ({ ...edgesAt(turn, perUnit), margin: 2 }))],
             touching = states.filter((e) => e.top < 102 + e.margin && e.left < 182 + e.margin),
-            foot = height / 2 + (target.dot(up) - keep.down.minY) * perUnit,
+            foot = height / 2 + (resting.dot(up) - keep.down.minY) * perUnit,
             file = frameShift > 0 ? width * (1 - 2 * frameShift) + 16 : width;
           return {
             perUnit,
@@ -2070,12 +2112,13 @@ export async function createCity(
       focusSky();
       return;
     }
-    // The tropic island's file: the whole island (TROPIC_EXTENT, its outline at the water and the tops
-    // of its roof and trees), fitted like the airport's between 0.95 and 2.6 (City mode only, whose
+    // A sea neighbour's file: the whole island (its extent: its outline at the water and the tops of its
+    // roof and trees), fitted like the airport's between 0.95 and 2.6 (City mode only, whose
     // file passes no panel edge), and kept in that frame through the idle drift (driftHold).
-    if (focusedIds.length === 1 && focusedIds[0] === 'tropic-island') {
-      fitGroup(TROPIC_EXTENT, 0.95, 2.6);
-      driftHold(TROPIC_EXTENT, 0.95);
+    const neighbour = focusedIds.length === 1 ? seaNeighbour(focusedIds[0]) : undefined;
+    if (neighbour) {
+      fitGroup(neighbour.extent, 0.95, 2.6);
+      driftHold(neighbour.extent, 0.95);
       return;
     }
     const roots = focusedIds
@@ -2421,23 +2464,25 @@ export async function createCity(
     return !gone && !(box.share <= leave.slice && autoFocus && still);
   }
   /**
-   * Both neighbour islands through the frame (islandShown): the sky island's root, with its pool on the
-   * sea (the frame loop lays the pool with skyShown); and the tropic island through its land builder's
+   * The neighbour islands through the frame (islandShown): the sky island's root, with its pool on the
+   * sea (the frame loop lays the pool with skyShown); and each sea neighbour through its land builder's
    * setShown, which shows or hides it whole with its shelf, shallows and foam, its shadow (it casts in
    * the town's box) drawn again in the very frame it goes or comes; and whether any of it is drawn in
-   * this frame (tropicDrawn), which the next frame's rule asks.
+   * this frame (`drawn`), which the next frame's rule asks.
    */
   function followIslands() {
     skyShown = islandShown(skyShown, SKY_HIDES, SKY_EXTENT, SKY_LEAVE, { points: POOL_SQUARE, on: seaShadow.mesh });
     island.root.visible = skyShown;
-    const shown = islandShown(tropicShown, TROPIC_HIDES, TROPIC_SEEN, TROPIC_LEAVE, undefined, tropicDrawn);
-    if (shown !== tropicShown) {
-      tropicShown = shown;
-      tropic.setShown(shown);
-      shadowDirty = true;
+    for (const n of sea) {
+      const shown = islandShown(n.shown, n.hides, n.seen, SEA_LEAVE, undefined, n.drawn);
+      if (shown !== n.shown) {
+        n.shown = shown;
+        n.land.setShown(shown);
+        shadowDirty = true;
+      }
+      camera.updateMatrixWorld();
+      n.drawn = n.shown && islandOnScreen(n.seen).reach > SEA_LEAVE.edge;
     }
-    camera.updateMatrixWorld();
-    tropicDrawn = tropicShown && islandOnScreen(TROPIC_SEEN).reach > TROPIC_LEAVE.edge;
   }
   /**
    * The sun's shadow box changes hands with the sky island: while the view is close in on the island
@@ -2747,7 +2792,7 @@ export async function createCity(
     // can sit behind that plane (low on tall frames), so start the ray at the near plane.
     ray.ray.origin.addScaledVector(ray.ray.direction, camera.near);
     ray.far = camera.far - camera.near;
-    // (A hidden tropic island answers nothing: setShown hides its building's root, which pickTarget leaves out.)
+    // (A hidden sea neighbour answers nothing: setShown hides its building's root, which pickTarget leaves out.)
     return pickTarget(ray, models, parkHit, skyPick);
   }
   function down(e: PointerEvent) {
@@ -3338,6 +3383,11 @@ export async function createCity(
       // ground point swung on a circle out of the island's pocket, and the pan limit slid the view
       // back all through the turn: 677-717 px at 1440 x 900, up to 16.7 px a frame.)
       else if (skyFile()) focusSky(autoFocus ? undefined : tween ? targetZoom : camera.zoom);
+      // Any other framing the camera chose itself is fitted again for the new bearing (a group stands on the
+      // ground point its first bearing framed, off its own middle by its roofs' height: turned about that, the
+      // tropic island slid 98 px under the masthead by the second press at 1920 x 1080). Panned or zoomed
+      // since, the view is the visitor's and only turns.
+      else if (autoFocus && !inspect) fitFocused();
       lastInteraction = performance.now();
     },
     zoom(f) {
@@ -3531,7 +3581,7 @@ export async function createCity(
       model,
       api,
       frameCost: () => frameCost,
-      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
+      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, skyShown, sea: Object.fromEntries(sea.map((n) => [n.id, { shown: n.shown, drawn: n.drawn }])), skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
       /** Advance n frames of ~16.7 ms, updating and rendering regardless of visibility. */
       tick(frames = 1) {
         let t = last || performance.now();

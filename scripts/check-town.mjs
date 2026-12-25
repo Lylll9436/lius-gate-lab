@@ -11236,7 +11236,8 @@ let tropicReport = '';
   const { WATER, MASK_EXTENT, MASK_SIZE, palette } = await load('town-shared'),
     { SHORE_PROFILE, TROPIC_SHALLOWS, TROPIC_TIDE } = await load('town-ground'),
     { TROPIC_LOOK, TROPIC_EXTENT, TROPIC_SEEN, TROPIC_REACH, TROPIC_ROCKS } = await load('town-tropic'),
-    { TROPIC_HIT } = await load('city-scene'),
+    { SEA_NEIGHBOURS } = await load('city-scene'),
+    HIT = SEA_NEIGHBOURS.find((n) => n.id === 'tropic-island'),
     P = plan.TROPIC,
     B = plan.TROPIC_BUILDING,
     Q = plan.TROPIC_PLAZA,
@@ -11477,7 +11478,7 @@ let tropicReport = '';
         crest = Math.max(crest, plan.tropicTop(x, z));
       }
     assert(mound <= 0.2 && steepest <= 0.32, `The tropic island's lawn is too steep (${steepest.toFixed(2)}; on its mound ${mound.toFixed(2)}).`);
-    assert(crest <= P.dome + M.h + 1e-9 && crest < TROPIC_HIT.top - 0.03, `The lawn stands ${crest.toFixed(2)} high, over its dome and mound or its pointer slab.`);
+    assert(crest <= P.dome + M.h + 1e-9 && crest < HIT.top - 0.03, `The lawn stands ${crest.toFixed(2)} high, over its dome and mound or its pointer slab.`);
     // The walks (work/ual-design/walks/design.md: two destinations, one forecourt), solved from the
     // plaza, the podium, the ramp and the lip: the plaza the hinge of a cross, each arm meeting its rim
     // on a diameter (the forecourt east, the café terrace west, the bay walk south), the forecourt's

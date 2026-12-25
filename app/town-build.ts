@@ -25,7 +25,7 @@ import { createAirport } from './town-airport';
 import { createSkyIsland } from './town-sky';
 import { createSkyGarden } from './town-sky-garden';
 import { createSkyVilla } from './town-sky-villa';
-import { createTropicIsland, tropicGroundAt } from './town-tropic';
+import { createTropicIsland, tropicGroundAt, type TropicIsland } from './town-tropic';
 import { createSde4, type Sde4Build } from './town-sde4';
 import { createTropicGarden, tropicGardenSite } from './town-tropic-garden';
 import { placeFilip } from './tropic-figure';
@@ -555,6 +555,8 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     sky,
     tropicLand,
     tropic,
+    // The neighbours on the sea by their places (each one's land: setShown), as the scene shows and hides them.
+    sea: new Map<BuildingId, TropicIsland>([['tropic-island', tropic]]),
     // SDE4's plan and height as built (town-sde4's Sde4Build), and the garden's and Filip's groups.
     tropicSde4: sde4!,
     tropicGarden: tropicGardenGroup,
