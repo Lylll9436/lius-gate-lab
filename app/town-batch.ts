@@ -29,9 +29,11 @@ import type { TownContext } from './town-shared';
  *   roofs, wood, glass, streets, sand and textured ground. Leaves, metal, paint, cloth and bark have none.
  * - aWash (4 floats) and aWindow (4 normalised bytes): only on washed meshes and on glass.
  * Read them through the attributes' getX to getW (three's fromBufferAttribute does), which give the
- * plain values back whatever the form; never through `.array`. Normals and colours take 4 components
- * where 3 are read because a vertex attribute has to start on 4 bytes: 3 x 16 bits is a form Direct3D has
- * none for and Metal reads slowly, so the browser would repack it itself, at the first frame.
+ * plain values back whatever the form; never through `.array`. A mean over a mesh's points goes by its
+ * triangles' corners (through the index): a vertex is held once, however many triangles meet in it.
+ * Normals and colours take 4 components where 3 are read because a vertex attribute has to start on
+ * 4 bytes: 3 x 16 bits is a form Direct3D has none for and Metal reads slowly, so the browser would
+ * repack it itself, at the first frame.
  */
 /** batch() bakes contact and eave distances up to this many units (the shader's `aBake * 4.`). */
 const BAKE_RANGE = 4;
@@ -354,7 +356,7 @@ const STEP = 6000;
 /** Its loops take this many vertices at a time, so no mesh is too big to pause in. */
 const RUN = 4096;
 /** Reads a mesh's geometry (Source), pausing whenever `due` says the step is full. `scratch` keeps the weld's table from one geometry to the next (only the part it needs is cleared). */
-function* read(o: T.Mesh, scratch: { table: Int32Array }, due: (work: number) => boolean): Generator<undefined, Source, undefined> {
+function* read(o: T.Mesh, scratch: { table: Int32Array }, due: (work: number) => boolean): Generator<void, Source, void> {
   let geometry = o.geometry;
   if (!geometry.getAttribute('normal')) (geometry = geometry.clone()).computeVertexNormals();
   const { position: p, normal: n, color: c, uv: t, aWash: w } = geometry.attributes as Record<string, Attribute | undefined>,
@@ -780,7 +782,7 @@ export function createBatch(ctx: TownContext) {
    * which take the old meshes out and put the merged ones in. Run one batch to its end before the
    * next: the panes' night lights are handed out in order.
    */
-  function* batchSteps(g: T.Object3D, opts: BatchOptions = {}): Generator<undefined, void, undefined> {
+  function* batchSteps(g: T.Object3D, opts: BatchOptions = {}): Generator<void, void, void> {
     let load = 0;
     /** Whether this much more work fills a step. */
     const due = (work: number) => {

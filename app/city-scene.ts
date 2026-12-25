@@ -1568,16 +1568,18 @@ export async function createCity(
         const top = new T.Box3().setFromObject(root).max.y;
         root.getWorldPosition(anchor);
         anchor.y = top + 0.3;
-        // The middle of the highest vertices: the tops of the chimney pots.
-        const vertex = new T.Vector3();
+        // The middle of the highest corners of its triangles: the tops of the chimney pots. (Its
+        // corners, not its vertices: a merged mesh holds a vertex once, however many triangles meet in it.)
+        const corner = new T.Vector3();
         let count = 0;
         root.traverse((object) => {
           if (!(object instanceof T.Mesh)) return;
-          const position = object.geometry.getAttribute('position');
-          for (let i = 0; i < position.count; i++) {
-            vertex.fromBufferAttribute(position, i).applyMatrix4(object.matrixWorld);
-            if (vertex.y > top - 0.01) {
-              pots.add(vertex);
+          const { index } = object.geometry,
+            position = object.geometry.getAttribute('position');
+          for (let i = 0; i < (index ?? position).count; i++) {
+            corner.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(object.matrixWorld);
+            if (corner.y > top - 0.01) {
+              pots.add(corner);
               count++;
             }
           }
