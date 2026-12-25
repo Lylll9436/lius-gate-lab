@@ -554,7 +554,10 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   yield 'batch tropic building';
   // The zoo and its house after it, for the same reason: the cuys' houses have panes too.
   batch(cuyGarden, { floor: worldGround });
-  for (const still of keeper) batch(still, { contact: 'none' });
+  // (A keeper who goes about his day, as Alison and Filip do, part by part; a still figure whole.)
+  for (const figure of keeper)
+    if (figure.userData.prebatched) batchFigure(figure);
+    else batch(figure, { contact: 'none' });
   yield 'batch cuy garden';
   batch(models.get('cuy-island')!.shell, { windows: 'villa', place: 'cuy-island', floor: worldGround });
   yield 'batch cuy building';

@@ -884,7 +884,7 @@ export function createCuyLand(ctx: TownContext) {
               h = (u: number, v: number) => shoreHeight(max(0, C.shoreWidth(u, v)));
             n = [((y - h(x + e, z)) / e) * tilt, 1, ((y - h(x, z + e)) / e) * tilt];
           }
-          return sand.at(x, y, z, ...n, c, 0.97 + 0.03 * sin(j * 0.47 + w * 2.1), max(0, width));
+          return sand.at(x, y, z, ...n, c, 0.97 + 0.03 * sin(j * 0.47 + w * 2.1), min(7.2, max(0, width)));
         }),
       );
       if (j % 24 === 23) yield;
@@ -1370,11 +1370,16 @@ export function groundAt(x: number, z: number, off = 0): number {
 /** The same at a world point (batch()'s contact shade). */
 export const worldGround = (x: number, z: number) => groundAt(x - C.CUY.x, z - C.CUY.z);
 
-/** The island as the camera frames it, the jetty's head with it, and as it can show on screen (as TROPIC_EXTENT and TROPIC_SEEN). */
+/** The island as the camera frames it, the jetty's head and the forest's one tall crown with it, and as it can show on screen (as TROPIC_EXTENT and TROPIC_SEEN). */
 const ring = (o: number, y: number) => hullRing(C.cuy, o).map((p) => new T.Vector3(p.x, y, p.z)),
+  // (The ceiba by the forest's east shore: all else stays under the crowns' ring at 4.6.)
+  giant = [
+    [2.9, 5.1],
+    [1.7, 6.35],
+  ].flatMap(([r, y]) => Array.from({ length: 8 }, (_, k) => new T.Vector3(C.CUY.x + 10.55 + (r / cos(PI / 8)) * sin((k * PI) / 4), y, C.CUY.z - 0.9 + (r / cos(PI / 8)) * cos((k * PI) / 4)))),
   head = [-1, 1].flatMap((side) => {
     const [x, z] = C.onAxis(C.ARRIVAL.deck1 + 0.1, side * (C.ARRIVAL.half + 0.1));
     return [WATER, 0.9].map((y) => new T.Vector3(C.CUY.x + x, y, C.CUY.z + z));
   });
-export const CUY_EXTENT = [...ring(0, WATER), ...ring(0, 4.6), ...head];
+export const CUY_EXTENT = [...ring(0, WATER), ...ring(0, 4.6), ...giant, ...head];
 export const CUY_SEEN = [...CUY_EXTENT.map((p) => p.clone()), ...ring(4.6, WATER), ...ring(4.6, -0.48), ...ring(0.7, 4.6)];
