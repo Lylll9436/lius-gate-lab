@@ -210,8 +210,11 @@ export function createCuyHouse(ctx: TownContext, kit: Kit) {
     cap((tx + tw + hw) / 2, floor + sill, hd - 0.13, hw - tx - tw - 0.5, 0);
     para(hw - 0.13, 0, H.d - 0.08, Math.PI / 2);
     cap(hw - 0.13, floor + sill, 0, H.d - 1.0, Math.PI / 2);
-    para(0.35, -hd + 0.13, H.w - 0.78, 0);
-    cap(0.35, floor + sill, -hd + 0.13, H.w - 1.6, 0);
+    // (The north one opens where the outside stair arrives.)
+    for (const [x0, x1] of [[-hw + 0.38, -1.12], [-0.4, hw - 0.38]]) {
+      para((x0 + x1) / 2, -hd + 0.13, x1 - x0, 0);
+      cap((x0 + x1) / 2, floor + sill, -hd + 0.13, x1 - x0 - 0.06, 0);
+    }
     para(-hw + 0.13, (-hd + tz - td) / 2, tz - td + hd - 0.06, Math.PI / 2);
     cap(-hw + 0.13, floor + sill, (-hd + tz - td) / 2, tz - td + hd - 0.5, Math.PI / 2);
     for (const [x, z] of [[hw - 0.2, hd - 0.2], [hw - 0.2, -hd + 0.2], [-hw + 0.2, -hd + 0.2]]) {
