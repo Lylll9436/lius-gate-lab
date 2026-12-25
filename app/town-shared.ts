@@ -105,16 +105,17 @@ export const WATER = -0.028;
 /**
  * The ground masks' grid (town-ground's buildGroundMasks): one RGBA8 texture over +-MASK_EXTENT,
  * MASK_SIZE texels a side. It reaches past the airport's island (its armour's toe is at z -56, its
- * shallows fade out by -58) and the tropic island's (its south shore is at z 61.5, its shallows
- * fade out by 64.5), so the sea's shallows ring both. It is the 256 texels over +-44 it was, 72 more
- * each way (it was 48 more, +-60.5 over 352, until the tropic island's shallows ran past that edge):
+ * shallows fade out by -58), the tropic island's (its south shore is at z 61.5, its shallows fade out
+ * by 64.5) and the cuy island's (its east shore is at x 69.3, its shallows fade out by 72.3), so the
+ * sea's shallows ring them all. It is the 256 texels over +-44 it was, 92 more each way (it was 72
+ * more, +-68.75 over 400, until the cuy island's shallows ran past that edge):
  * the same 0.34375 units a texel on the same texel centres, so on the main island every mask reads
  * exactly as before (+-62 over 368, 2% finer, moved the lamp feet's and the pavement lip's
  * texel-wide stamps by up to 76/255). The ground shaders (city-materials) and the sea (city-water)
  * read it by world x, z through their `maskExtent`, which is this.
  */
-export const MASK_EXTENT = 44 + 72 * (88 / 256),
-  MASK_SIZE = 256 + 2 * 72;
+export const MASK_EXTENT = 44 + 92 * (88 / 256),
+  MASK_SIZE = 256 + 2 * 92;
 
 /**
  * The frame the town's loop is drawing, for the moving parts that settle in real time: `held`, the

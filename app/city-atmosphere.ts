@@ -58,11 +58,11 @@ export function sunOffsetFor(elevation: number, azimuth: number, distance = 41) 
 }
 
 /**
- * West-coast rain: short falling streaks over the whole island, the airport's and the tropic island
- * with its shallows (a square of ±radius: the tropic island's south shore is at z 61.2, its shallows
- * fade out by 64.1).
+ * West-coast rain: short falling streaks over the whole island, the airport's and the neighbours' on
+ * the sea with their shallows (a square of ±radius: the cuy island's east shore is at x 69.3, its
+ * shallows fade out by 72.3; the tropic island's south shore is at z 61.2, its shallows by 64.1).
  */
-export function createRain(count = 2962, radius = 66, ceiling = 30) {
+export function createRain(count = 3724, radius = 74, ceiling = 30) {
   const positions = new Float32Array(count * 6),
     speeds = new Float32Array(count),
     seed = (i: number) => {

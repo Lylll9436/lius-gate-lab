@@ -84,7 +84,7 @@ function boxBlur(src: Float32Array, dst: Float32Array, alongX: boolean, radius =
  * Baked ground masks, all from plan data so later layout changes stay in sync.
  * R: ground darkening (footprint pads, canopy and trunk discs, lamp feet, the grass lip by the pavements).
  * G: the shallow-water ring round the coast and the lighthouse rock (and, added in phases of their
- *    own, the airport's and the tropic island's: addAirportShallows, addTropicShallows).
+ *    own, the airport's and the neighbours' on the sea: addAirportShallows, addShallows).
  * B: the mown town lawn (plan.lawnCore). A: terrain height over GROUND_HEIGHT_RANGE.
  */
 export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpec[]) {
@@ -166,13 +166,21 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
 
   const data = new Uint8Array(N * N * 4),
     [rockX, rockZ] = plan.lighthouseRock,
+    // The farthest the town's own shallows reach (they fade out 7.5 off its coast).
+    far = Math.max(...Array.from({ length: 720 }, (_, k) => plan.islandRadius((k * Math.PI) / 360))) + 7.55,
     byte = (v: number) => Math.round(T.MathUtils.clamp(v, 0, 1) * 255);
   for (let j = 0; j < N; j++)
     for (let i = 0; i < N; i++) {
       const x = centre(i),
         z = centre(j),
-        k = (j * N + i) * 4,
-        offshore = Math.hypot(x, z) - plan.islandRadius(Math.atan2(z, x));
+        k = (j * N + i) * 4;
+      // (Past every shore the town's masks know nothing: nought but the blurred shade, which ends long
+      // before. Passing over it there halves the bake's time.)
+      if (x * x + z * z > far * far && Math.hypot(x - rockX, z - rockZ) > 4) {
+        data[k] = byte(ao[j * N + i]);
+        continue;
+      }
+      const offshore = Math.hypot(x, z) - plan.islandRadius(Math.atan2(z, x));
       const shallow = Math.max(
         1 - T.MathUtils.smoothstep(offshore, 2.6, 7.5),
         1 - T.MathUtils.smoothstep(Math.hypot(x - rockX, z - rockZ), 1.5, 4),
@@ -229,6 +237,8 @@ export function addAirportShallows(texture: T.DataTexture) {
     }
   texture.needsUpdate = true;
 }
+/** A sea island's shallows (addShallows): how strong at the waterline and how far past it they fade out, on its sand and by its rocks. */
+export type SeaShallows = { strength: number; width: number; rocky: { strength: number; width: number } };
 /**
  * The tropic island's shallows (plan.TROPIC): the town's own turquoise ring round a sandy beach,
  * `strength` at the waterline (the sea tints by G squared: 1 is the main island's full tint) easing
@@ -237,7 +247,6 @@ export function addAirportShallows(texture: T.DataTexture) {
  * shore is laid (plan.tropicAt's `shore`), so the ring follows the coast, its bay, its tail, its
  * knoll and its rocky point, and the beach's own tide line, and lies on its shelf.
  */
-export type SeaShallows = { strength: number; width: number; rocky: { strength: number; width: number } };
 export const TROPIC_SHALLOWS: SeaShallows = { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } };
 /**
  * The tropic island's tide line wobbles as the town's does along its shore, two waves out and in:
@@ -250,11 +259,12 @@ export const TROPIC_SHALLOWS: SeaShallows = { strength: 1, width: 3, rocky: { st
  */
 export const TROPIC_TIDE = { waves: [[0.12, 22], [-0.08, 26]] as [number, number][] };
 /**
- * Bake the tropic island's shallows into the masks' G, max-combined with what is there (the main
- * island's own ring reaches 7.5 off its coast, short of the island's), only inside the grid (never
- * its border rows or columns). It returns how to take them away and bring them back: show(false)
- * writes the region's G as it was before them and show(true) as it is with them, so the island's
- * shallows go and come with it (town-tropic's setShown) and leave no ring on the sea.
+ * Bake a sea island's shallows into the masks' G, max-combined with what is there (the main island's
+ * own ring reaches 7.5 off its coast, short of every neighbour's), only inside the grid (never its
+ * border rows or columns); `tint` weakens them where water on the island should read deeper. It
+ * returns how to take them away and bring them back: show(false) writes the region's G as it was
+ * before them and show(true) as it is with them, so an island's shallows go and come with it (its
+ * land's setShown) and leave no ring on the sea.
  */
 export function addShallows(texture: T.DataTexture, isle: plan.SeaIsland, S: SeaShallows, tint?: (x: number, z: number) => number) {
   const N = MASK_SIZE,

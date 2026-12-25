@@ -1345,10 +1345,11 @@ for (const [x, z] of [
   ray.set(new T.Vector3(x, 1, z), new T.Vector3(0, -1, 0));
   assert.equal(ray.intersectObject(city, true)[0]?.object, water.mesh, 'Open sea expected at ' + x + ',' + z);
 }
-// The ground masks reach past the airport's island and the tropic island (town-shared's MASK_EXTENT)
+// The ground masks reach past the airport's island and the neighbours on the sea (town-shared's MASK_EXTENT)
 // on the grid they always had: the same 0.34375-unit texels on the same centres (the 256 over +-44,
-// 72 more each way: 48 for the airport's, 24 more for the tropic island's), so the main island's
-// masks read exactly as before, and the ground and the sea both read them over that extent. In a phase of its own, a faint narrow ring of shallows round the airport's armour
+// 92 more each way: 48 for the airport's, 24 more for the tropic island's, 20 more for the cuy island's),
+// so the main island's masks read exactly as before, and the ground and the sea both read them over that
+// extent. In a phase of its own, a faint narrow ring of shallows round the airport's armour
 // and down the causeway's flanks: a third or so of the island's full tint at the stones' toe (the sea
 // tints by G squared), all but gone 1.5 out and gone by 2.2; never on the grid's border (its clamped
 // edge would carry it out over the whole sea); and no mask shade on the airport's deck, forecourt or
@@ -1380,6 +1381,16 @@ for (const [x, z] of [
       return (tx(i0, j0) * (1 - fu) + tx(i1, j0) * fu) * (1 - fv) + (tx(i0, j1) * (1 - fu) + tx(i1, j1) * fu) * fv;
     };
   for (let k = 0; k < N; k++) for (const [i, j] of [[k, 0], [k, N - 1], [0, k], [N - 1, k]]) assert.equal(data[(j * N + i) * 4 + 1], 0, 'Shallows on the ground masks\' border.');
+  // The bake passes over the texels past the town's farthest shallows (7.5 off its coast): the town's lawn,
+  // its hill and its shallows really are nought out there.
+  {
+    const far = Math.max(...Array.from({ length: 720 }, (_, k) => plan.islandRadius((k * Math.PI) / 360))) + 7.55;
+    for (let r = far; r < MASK_EXTENT * Math.SQRT2; r += 1.3)
+      for (let a = 0; a < Math.PI * 2; a += 0.05) {
+        const [x, z] = [Math.cos(a) * r, Math.sin(a) * r];
+        assert(plan.lawnCore(x, z) === 0 && plan.terrainHeight(x, z) === 0 && r - plan.islandRadius(a) > 7.5, `The town's ground masks know something at ${x.toFixed(1)}, ${z.toFixed(1)}, where the bake passes over them.`);
+      }
+  }
   // Round the island, clear of where the causeway lands, the ring's mean strength out from the toe.
   const ring = (out) => {
       const g = plan.airportOutline(A.armour + out, 0.5).filter((p) => Math.abs(p.x - AR.x) > AR.top + 1.5 || p.z < A.z).map((p) => at(p.x, p.z, 1));
@@ -3974,9 +3985,9 @@ assert.equal(lowSun(rad(-10)), 0);
   birds.dispose();
 }
 // The rain falls over the airport's island too (out past the deck's far edge at -55.2) and over the
-// tropic island and its shallows (its south shore at 61.2, its shallows to about 64.1): a square of
-// ±66 round the town's centre, as dense as it was over ±50: the scene asks for (132 / 100)² times the
-// streaks.
+// neighbours on the sea with their shallows (the tropic island's south shore at z 61.2, its shallows to
+// about 64.1; the cuy island's east shore at x 69.3, its shallows to about 72.3): a square of ±74 round
+// the town's centre, as dense as it was over ±50: the scene asks for (148 / 100)² times the streaks.
 {
   const { createRain } = await load('city-atmosphere'),
     rain = createRain(),
@@ -3984,11 +3995,12 @@ assert.equal(lowSun(rad(-10)), 0);
     streaks = p.count / 2;
   let reach = 0;
   for (let i = 0; i < p.count; i++) reach = Math.max(reach, Math.abs(p.getX(i)), Math.abs(p.getZ(i)));
-  assert(reach > 65 && reach <= 66 && reach > -(plan.AIRPORT.z - plan.AIRPORT.hd - plan.AIRPORT.armour) && reach > plan.TROPIC_SPAN.z1 + 3, `The rain reaches ${reach.toFixed(1)}, not over the airport and the tropic island.`);
-  assert(Math.abs(streaks / (2 * 66) ** 2 - 1700 / (2 * 50) ** 2) < 0.002, `The rain is thinner over ±66 (${streaks} streaks).`);
+  const zoo = plan.sites['cuy-island'];
+  assert(reach > 73 && reach <= 74 && reach > -(plan.AIRPORT.z - plan.AIRPORT.hd - plan.AIRPORT.armour) && reach > plan.TROPIC_SPAN.z1 + 3 && reach > zoo.x + zoo.w / 2 + 3, `The rain reaches ${reach.toFixed(1)}, not over the airport and the neighbours on the sea.`);
+  assert(Math.abs(streaks / (2 * 74) ** 2 - 1700 / (2 * 50) ** 2) < 0.002, `The rain is thinner over ±74 (${streaks} streaks).`);
   rain.dispose();
   const scene = await fs.readFile(path.join(root, 'app/city-scene.ts'), 'utf8');
-  assert(scene.includes('createRain(Math.round((tier === \'low\' ? 900 : 1700) * 1.7424))'), 'The scene\'s rain is no longer (132 / 100)² times as many streaks.');
+  assert(scene.includes('createRain(Math.round((tier === \'low\' ? 900 : 1700) * 2.1904))'), 'The scene\'s rain is no longer (148 / 100)² times as many streaks.');
 }
 // Manual Day is plain daylight at every hour: never the real sun's golden hour or its warm low
 // light, the key light high. Auto and Night keep the real sun.

@@ -1530,9 +1530,9 @@ export async function createCity(
     fogGolden: new T.Color('#ecc9a4'),
   };
   const shiftApplied = new T.Vector3();
-  // Over the island, the airport and the tropic island (a square of ±66, city-atmosphere's): as dense
-  // as it was over ±50, (132 / 100)² as many streaks.
-  const weather = createRain(Math.round((tier === 'low' ? 900 : 1700) * 1.7424)),
+  // Over the island, the airport and the neighbours on the sea (a square of ±74, city-atmosphere's): as
+  // dense as it was over ±50, (148 / 100)² as many streaks.
+  const weather = createRain(Math.round((tier === 'low' ? 900 : 1700) * 2.1904)),
     gulls = createGulls();
   scene.add(weather.object, gulls.object);
   const target = new T.Vector3(),
