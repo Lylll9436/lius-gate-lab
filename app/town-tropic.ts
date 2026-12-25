@@ -295,11 +295,10 @@ const ROOF_CORNERS = (() => {
  * hollow it bridges the shore). At `out` nought (WATERLINE_HULL) its box is exactly the waterline's
  * (plan.TROPIC_SPAN) and its corners stand a little out.
  */
-function hullRing(out: number) {
-  const n = TROPIC_REACH.points,
-    P = plan.TROPIC,
+export function hullRing(isle: plan.SeaIsland, out: number, n = TROPIC_REACH.points) {
+  const P = isle.datum,
     step = (Math.PI * 2) / n,
-    h = Array.from({ length: n }, (_, k) => plan.tropicSupport(Math.cos(k * step), Math.sin(k * step)) + out);
+    h = Array.from({ length: n }, (_, k) => isle.support(Math.cos(k * step), Math.sin(k * step)) + out);
   return Array.from({ length: n }, (_, k) => {
     const a = k * step,
       b = (k + 1) * step,
@@ -309,7 +308,7 @@ function hullRing(out: number) {
     return { x: P.x + (ha * Math.sin(b) - hb * Math.sin(a)) / det, z: P.z + (Math.cos(a) * hb - Math.cos(b) * ha) / det };
   });
 }
-const WATERLINE_HULL = hullRing(0);
+const WATERLINE_HULL = hullRing(plan.tropicIsle, 0);
 /**
  * The tropic island as the camera frames it (decision 16's TROPIC_EXTENT), world points: its outline
  * at the water (WATERLINE_HULL, round its waterline: its box is the waterline's, plan.TROPIC_SPAN), the
@@ -336,12 +335,12 @@ export const TROPIC_EXTENT: T.Vector3[] = [
  */
 export const TROPIC_SEEN: T.Vector3[] = (() => {
   const R = TROPIC_REACH,
-    sea = hullRing(R.sea);
+    sea = hullRing(plan.tropicIsle, R.sea);
   return [
     ...TROPIC_EXTENT.map((p) => p.clone()),
     ...sea.map((p) => new T.Vector3(p.x, WATER, p.z)),
     ...sea.map((p) => new T.Vector3(p.x, R.floor, p.z)),
-    ...hullRing(R.crowns).map((p) => new T.Vector3(p.x, R.crown, p.z)),
+    ...hullRing(plan.tropicIsle, R.crowns).map((p) => new T.Vector3(p.x, R.crown, p.z)),
   ];
 })();
 /**

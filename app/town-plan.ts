@@ -343,16 +343,6 @@ export const TROPIC_COAST = {
   loose: 0.45,
   turf: [0.12, 4, 1.3] as [number, number, number],
 };
-/** The tropic island's coast's wobble on a bearing (TROPIC_COAST.waves). */
-export function tropicWobble(bearing: number) {
-  let sum = 0;
-  for (const [amount, harmonic, phase] of TROPIC_COAST.waves) sum += amount * Math.sin(harmonic * bearing + phase);
-  return sum;
-}
-/** How far feature `f` of the tropic island's coast swells its shore out on a bearing (a hollow's negative). */
-export function tropicSwell(f: (typeof TROPIC_COAST.features)[number], bearing: number) {
-  return f.swell * Math.exp(-((angleDiff(bearing, f.bearing) / f.width) ** 2));
-}
 /**
  * A smooth function of the bearing, tabulated at `steps` even bearings round from 0 with its slope
  * there, read back by cubic Hermite interpolation (C1: its value and slope run on smoothly; within a
@@ -379,47 +369,223 @@ function rays(f: (bearing: number) => number, steps = 2048) {
     return (2 * t3 - 3 * t2 + 1) * values[k] + (t3 - 2 * t2 + t) * step * slopes[k] + (3 * t2 - 2 * t3) * values[k1] + (t3 - t2) * step * slopes[k1];
   };
 }
-/**
- * How far out from the tropic island's middle its waterline lies on a bearing: its ellipse's radius
- * there, its wobble and its features' swells (TROPIC_COAST; tabulated by `rays`). One value on every
- * ray: seen from its middle no stretch of its shore lies behind another, so every ray from there
- * crosses its waterline once.
- */
-export const tropicReach = rays((bearing) => {
-  let r = 1 / Math.hypot(Math.sin(bearing) / TROPIC.a, Math.cos(bearing) / TROPIC.b) + tropicWobble(bearing);
-  for (const f of TROPIC_COAST.features) r += tropicSwell(f, bearing);
-  return r;
-});
-/**
- * How far the tropic island's waterline reaches from its middle along the direction (dx, dz) (a unit
- * vector, world x, z): the most of x dx + z dz over it, in the island's own frame. Found on 720 rays,
- * then on the waterline itself between the best one's neighbours (golden sections: exact to far
- * under a millimetre).
- */
-export function tropicSupport(dx: number, dz: number) {
-  const along = (b: number) => tropicReach(b) * (Math.sin(b) * dx + Math.cos(b) * dz),
-    n = 720,
-    step = TAU / n;
-  let best = 0;
-  for (let k = 1; k < n; k++) if (along(k * step) > along(best * step)) best = k;
-  let lo = (best - 1) * step,
-    hi = (best + 1) * step;
-  const g = (Math.sqrt(5) - 1) / 2;
-  for (let i = 0; i < 60; i++) {
-    const a = hi - g * (hi - lo),
-      b = lo + g * (hi - lo);
-    if (along(a) > along(b)) hi = b;
-    else lo = a;
-  }
-  return Math.max(along(best * step), along((lo + hi) / 2));
-}
-/** The tropic island's waterline's box in the world (tropicSupport along the four axes). */
-export const TROPIC_SPAN = {
-  x0: TROPIC.x - tropicSupport(-1, 0),
-  x1: TROPIC.x + tropicSupport(1, 0),
-  z0: TROPIC.z - tropicSupport(0, -1),
-  z1: TROPIC.z + tropicSupport(0, 1),
+/** A sea island's datum: its middle, the ellipse its coast is drawn on (half-axes a east-west, b north-south), its beach on plain sand and by its rocks. */
+export type SeaDatum = { x: number; z: number; a: number; b: number; beach: number; rocky: number };
+/** A sea island's coast on its datum's ellipse (as TROPIC_COAST has it); `sandy`: its plain sand's own width, where that is not the datum's `beach`. */
+export type SeaCoast = {
+  waves: [number, number, number][];
+  features: { name: string; bearing: number; swell: number; width: number; sand: number }[];
+  loose: number;
+  turf: [number, number, number];
+  sandy?: number;
 };
+/** A rocky stretch of a sea island's shore: its middle's bearing, `half` either side of it, easing back to the sand over `ease`. */
+export type SeaRocks = { bearing: number; half: number; ease: number };
+/**
+ * A small island on the sea, worked out from its datum, its coast and its rocky stretches: every
+ * function of its shore the scene and the checks ask for (the tropic island's, under their own names,
+ * are this one's: tropicIsle). Points are the world's x, z unless said; bearings are from its middle
+ * (a bearing b points along (sin b, cos b)). Its waterline is one smooth closed line, one point on
+ * every ray from its middle (`reach`); the rest is laid out along those rays.
+ */
+export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples = 112) {
+  /** The coast's wobble on a bearing (`waves`). */
+  function wobble(bearing: number) {
+    let sum = 0;
+    for (const [amount, harmonic, phase] of C.waves) sum += amount * Math.sin(harmonic * bearing + phase);
+    return sum;
+  }
+  /** How far feature `f` of the coast swells its shore out on a bearing (a hollow's negative). */
+  function swell(f: SeaCoast['features'][number], bearing: number) {
+    return f.swell * Math.exp(-((angleDiff(bearing, f.bearing) / f.width) ** 2));
+  }
+  /** How far out from the middle the waterline lies on a bearing: the ellipse's radius there, the wobble and the features' swells (tabulated by `rays`). */
+  const reach = rays((bearing) => {
+    let r = 1 / Math.hypot(Math.sin(bearing) / P.a, Math.cos(bearing) / P.b) + wobble(bearing);
+    for (const f of C.features) r += swell(f, bearing);
+    return r;
+  });
+  /**
+   * How far the waterline reaches from the middle along the direction (dx, dz) (a unit vector, world
+   * x, z), in the island's own frame. Found on 720 rays, then on the waterline itself between the best
+   * one's neighbours (golden sections: exact to far under a millimetre).
+   */
+  function support(dx: number, dz: number) {
+    const along = (b: number) => reach(b) * (Math.sin(b) * dx + Math.cos(b) * dz),
+      n = 720,
+      step = TAU / n;
+    let best = 0;
+    for (let k = 1; k < n; k++) if (along(k * step) > along(best * step)) best = k;
+    let lo = (best - 1) * step,
+      hi = (best + 1) * step;
+    const g = (Math.sqrt(5) - 1) / 2;
+    for (let i = 0; i < 60; i++) {
+      const a = hi - g * (hi - lo),
+        b = lo + g * (hi - lo);
+      if (along(a) > along(b)) hi = b;
+      else lo = a;
+    }
+    return Math.max(along(best * step), along((lo + hi) / 2));
+  }
+  /** The waterline's box in the world. */
+  const span = { x0: P.x - support(-1, 0), x1: P.x + support(1, 0), z0: P.z - support(0, -1), z1: P.z + support(0, 1) };
+  /** A world point in the island's own frame (x east, z south, from its middle). */
+  const local = (x: number, z: number): XZ => [x - P.x, z - P.z];
+  /** How rocky the shore is on a bearing: 1 on the rocky stretches, 0 on the sand. */
+  function rockiness(bearing: number) {
+    let rocky = 0;
+    for (const s of rocks) rocky = Math.max(rocky, 1 - smoothstep((Math.abs(angleDiff(bearing, s.bearing)) - s.half) / s.ease));
+    return rocky;
+  }
+  /** The beach on a bearing were it all sand: the plain sand's width, the features' shares of sand, `loose` of the wobble and the turf's own waver. */
+  function sand(bearing: number) {
+    const [amount, harmonic, phase] = C.turf;
+    let w = (C.sandy ?? P.beach) + C.loose * wobble(bearing) + amount * Math.sin(harmonic * bearing + phase);
+    for (const f of C.features) w += f.sand * Math.abs(swell(f, bearing));
+    return w;
+  }
+  /** The beach on a bearing: how wide it is along the ray, from the turf's edge to the waterline (tabulated by `rays`). */
+  const beach = rays((bearing) => {
+    const w = sand(bearing);
+    return w + (P.rocky - w) * rockiness(bearing);
+  });
+  /** Where a world point lies: its bearing and how far `out` along that ray; the waterline's and the beach's reach on it; `lawn`, the share of the way to the turf's edge; `shore`, its width on the shore profile (0 the turf's edge, P.beach the waterline, one for one beyond it). */
+  function at(x: number, z: number) {
+    const [lx, lz] = local(x, z),
+      bearing = Math.atan2(lx, lz),
+      out = Math.hypot(lx, lz),
+      r = reach(bearing),
+      w = beach(bearing),
+      turf = r - w;
+    return { bearing, out, reach: r, beach: w, lawn: out / turf, shore: out <= r ? ((out - turf) / w) * P.beach : P.beach + out - r };
+  }
+  /** The world point on the ray of `bearing` that is `width` of the shore profile out from the turf's edge (`at`'s `shore`, read back). */
+  function shorePoint(bearing: number, width: number): XZ {
+    const r = reach(bearing),
+      w = beach(bearing),
+      out = width <= P.beach ? r - w + (width / P.beach) * w : r + width - P.beach;
+    return [P.x + Math.sin(bearing) * out, P.z + Math.cos(bearing) * out];
+  }
+  /** The way round the waterline: 8192 rays at even bearings, clockwise seen from above from the east end, each with how far along it is (`round` the whole way). */
+  const arc = (() => {
+    const steps = 8192,
+      bearings: number[] = [],
+      along: number[] = [0];
+    let [px, pz] = [0, 0];
+    for (let k = 0; k <= steps; k++) {
+      const b = Math.PI / 2 - (k / steps) * TAU,
+        r = reach(b),
+        x = Math.sin(b) * r,
+        z = Math.cos(b) * r;
+      bearings.push(b);
+      if (k) along.push(along[k - 1] + Math.hypot(x - px, z - pz));
+      [px, pz] = [x, z];
+    }
+    return { steps, bearings, along, round: along[steps] };
+  })();
+  /** The bearing of the point a share `f` of the way round the waterline from the east end (clockwise), in (-pi, pi]. */
+  function bearingAround(f: number) {
+    const d = (((f % 1) + 1) % 1) * arc.round;
+    let lo = 0,
+      hi = arc.steps;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (arc.along[mid] <= d) lo = mid;
+      else hi = mid;
+    }
+    const b = arc.bearings[lo] + ((arc.bearings[hi] - arc.bearings[lo]) * (d - arc.along[lo])) / (arc.along[hi] - arc.along[lo] || 1);
+    return Math.atan2(Math.sin(b), Math.cos(b));
+  }
+  /** The waterline's outward normal on a bearing (world x, z, unit), square to the line itself. */
+  function normal(bearing: number): XZ {
+    const e = 1e-5,
+      r = reach(bearing),
+      slope = (reach(bearing + e) - reach(bearing - e)) / (2 * e),
+      s = Math.sin(bearing),
+      c = Math.cos(bearing),
+      nx = r * s - slope * c,
+      nz = r * c + slope * s,
+      l = Math.hypot(nx, nz);
+    return [nx / l, nz / l];
+  }
+  /** The shore's stations: `samples` bearings evenly along the waterline, clockwise from the east end. */
+  const bearings = Array.from({ length: samples }, (_, j) => bearingAround(j / samples));
+  /** `count` points evenly along the waterline, each moved `offset` along its own outward normal, clockwise from the east end, with that normal. */
+  function outline(offset = 0, count = 96) {
+    return Array.from({ length: count }, (_, i) => {
+      const b = bearingAround(i / count),
+        r = reach(b),
+        [nx, nz] = normal(b);
+      return { x: P.x + Math.sin(b) * r + nx * offset, z: P.z + Math.cos(b) * r + nz * offset, nx, nz };
+    });
+  }
+  /** The waterline as a fine closed line of 1440 points, in runs of 16 with the circle round each (`distance` looks only at the near ones). */
+  const { line, run, runs } = (() => {
+    const points = 1440,
+      run = 16,
+      line = Array.from({ length: points }, (_, i): XZ => {
+        const b = bearingAround(i / points),
+          r = reach(b);
+        return [P.x + Math.sin(b) * r, P.z + Math.cos(b) * r];
+      }),
+      runs = Array.from({ length: points / run }, (_, k) => {
+        const from = k * run,
+          of = (i: number) => line[(from + i) % points];
+        let x = 0,
+          z = 0;
+        for (let i = 0; i <= run; i++) [x, z] = [x + of(i)[0] / (run + 1), z + of(i)[1] / (run + 1)];
+        let radius = 0;
+        for (let i = 0; i <= run; i++) radius = Math.max(radius, Math.hypot(of(i)[0] - x, of(i)[1] - z));
+        return { from, x, z, radius };
+      });
+    return { line, run, runs };
+  })();
+  /** Signed distance from the waterline (negative on the island): the true distance to its fine line, the sign from the ray. */
+  function distance(x: number, z: number) {
+    const n = line.length,
+      { out, reach: r } = at(x, z);
+    let best = Math.abs(out - r);
+    for (const c of runs) {
+      if (Math.hypot(x - c.x, z - c.z) - c.radius >= best) continue;
+      for (let i = c.from; i < c.from + run; i++) best = Math.min(best, distanceToSegment([x, z], line[i % n], line[(i + 1) % n]));
+    }
+    return out <= r ? -best : best;
+  }
+  /** The turf's edge all round (where the lawn meets the beach), a fine closed line in the island's own frame, for `inland`. */
+  const turfLine = Array.from({ length: 1441 }, (_, k): XZ => {
+    const [x, z] = shorePoint(bearingAround(k / 1440), 0);
+    return [x - P.x, z - P.z];
+  });
+  /** How far a point of the island's own frame is in from its turf's edge (negative off the lawn). */
+  function inland(x: number, z: number) {
+    const d = polylineDistance(turfLine, x, z);
+    return at(x + P.x, z + P.z).lawn < 1 ? d : -d;
+  }
+  /** On the island, inside the `margin` level of `distance`. */
+  const on = (x: number, z: number, margin = 0) => distance(x, z) <= margin;
+  return { datum: P, coast: C, rocks, samples, wobble, swell, reach, support, span, local, rockiness, sand, beach, at, shorePoint, bearingAround, round: arc.round, normal, bearings, outline, distance, inland, on };
+}
+export type SeaIsland = ReturnType<typeof seaIsland>;
+/**
+ * The tropic island's rocky stretches (bearings from its middle), `half` either side of their middles:
+ * the low rocky point behind the building and its flank, round the building's back from its
+ * north-east corner to its north-west one, and the knoll on the south-west, the bay's west end. Over
+ * them the beach narrows to TROPIC.rocky (the lawn comes down to the stones) and granite boulders
+ * stand on it (town-tropic's rocks); each eases back to the sand over `ease` beyond, slowly enough
+ * that the turf's edge turns no tighter than the coast does.
+ */
+export const TROPIC_ROCKY = [
+  { bearing: Math.PI - 0.15, half: 0.86, ease: 0.55 },
+  { bearing: -0.97, half: 0.14, ease: 0.45 },
+];
+/** How many stations the tropic island's shore has, evenly along its waterline (0.69 apart). */
+export const TROPIC_SAMPLES = 112;
+/**
+ * The tropic island as a sea island (seaIsland): its coast, its shore and its distances, under the
+ * names the town knows them by, here and in its own section below.
+ */
+export const tropicIsle = seaIsland(TROPIC, TROPIC_COAST, TROPIC_ROCKY, TROPIC_SAMPLES);
+export const { wobble: tropicWobble, swell: tropicSwell, reach: tropicReach, support: tropicSupport, span: TROPIC_SPAN } = tropicIsle;
 /**
  * The building's ground on the tropic island, in the island's own frame (tropicLocal: x east, z
  * south, from its middle): the SDE4's podium, `hw` by `hd` either side of (x, z) (its roof's 8.6 by
@@ -837,10 +1003,10 @@ export type DayGait = { speed: number; stride: number; ease: number; turn: numbe
 /** The integral of a smoothstep from 0 to u (in units of its span): how far an easing walk has come. */
 export const eased = (u: number) => u * u * u - (u * u * u * u) / 2;
 /** A smoothstep of u from 0 to 1, held at its ends. */
-export const smoothstep = (u: number) => {
+export function smoothstep(u: number) {
   const x = Math.min(1, Math.max(0, u));
   return x * x * (3 - 2 * x);
-};
+}
 /** A walk of `length` at `gait`: its seconds, and its peak pace (under the gait's speed when it is too short to reach it). */
 export function walkTiming(length: number, gait: DayGait) {
   const { speed, ease } = gait;
@@ -1809,210 +1975,12 @@ export function alisonStream(s: { front: number; tail: number }, pour: number, d
  * ground masks' R, B and A are nought over it, as over the airport's deck); only the sea's shallows
  * ring it (town-ground's addTropicShallows).
  */
-/** A world point in the tropic island's own frame (x east, z south, from its middle). */
-export function tropicLocal(x: number, z: number): XZ {
-  return [x - TROPIC.x, z - TROPIC.z];
-}
-/**
- * The tropic island's rocky stretches (bearings from its middle), `half` either side of their middles:
- * the low rocky point behind the building and its flank, round the building's back from its
- * north-east corner to its north-west one, and the knoll on the south-west, the bay's west end. Over
- * them the beach narrows to TROPIC.rocky (the lawn comes down to the stones) and granite boulders
- * stand on it (town-tropic's rocks); each eases back to the sand over `ease` beyond, slowly enough
- * that the turf's edge turns no tighter than the coast does.
- */
-export const TROPIC_ROCKY = [
-  { bearing: Math.PI - 0.15, half: 0.86, ease: 0.55 },
-  { bearing: -0.97, half: 0.14, ease: 0.45 },
-];
-/** How rocky the tropic island's shore is on a bearing: 1 on its rocky stretches, 0 on the sand. */
-export function tropicRockiness(bearing: number) {
-  let rocky = 0;
-  for (const s of TROPIC_ROCKY) rocky = Math.max(rocky, 1 - smoothstep((Math.abs(angleDiff(bearing, s.bearing)) - s.half) / s.ease));
-  return rocky;
-}
-/**
- * The tropic island's beach on a bearing were it all sand: TROPIC.beach, and the share of each
- * feature's swell or hollow that is sand (TROPIC_COAST: the bay's wide crescent, the tail), and of
- * the wobble (`loose`), and the turf's own waver (`turf`).
- */
-export function tropicSand(bearing: number) {
-  const C = TROPIC_COAST,
-    [amount, harmonic, phase] = C.turf;
-  let w = TROPIC.beach + C.loose * tropicWobble(bearing) + amount * Math.sin(harmonic * bearing + phase);
-  for (const f of C.features) w += f.sand * Math.abs(tropicSwell(f, bearing));
-  return w;
-}
-/** The tropic island's beach on a bearing: how wide it is along the ray, from the turf's edge to the waterline (tabulated by `rays`). */
-export const tropicBeach = rays((bearing) => {
-  const sand = tropicSand(bearing);
-  return sand + (TROPIC.rocky - sand) * tropicRockiness(bearing);
-});
-/**
- * Where a world point lies on the tropic island: its bearing from the middle and how far out it is
- * along that ray (`out`); the waterline's and the beach's reach on it; `lawn`, the share of the way
- * from the middle to the turf's edge (1 on the edge); and `shore`, the width the town's own shore
- * profile (town-ground's SHORE_PROFILE) puts there, out from the turf's edge (negative on the lawn,
- * TROPIC.beach on the waterline, every beach, narrow or wide, scaled to it, and one for one beyond it).
- */
-export function tropicAt(x: number, z: number) {
-  const [lx, lz] = tropicLocal(x, z),
-    bearing = Math.atan2(lx, lz),
-    out = Math.hypot(lx, lz),
-    reach = tropicReach(bearing),
-    beach = tropicBeach(bearing),
-    turf = reach - beach;
-  return { bearing, out, reach, beach, lawn: out / turf, shore: out <= reach ? ((out - turf) / beach) * TROPIC.beach : TROPIC.beach + out - reach };
-}
-/** The world point on the ray of `bearing` from the tropic island's middle that is `width` of the shore profile out from the turf's edge (tropicAt's `shore`, read back). */
-export function tropicShorePoint(bearing: number, width: number): XZ {
-  const reach = tropicReach(bearing),
-    beach = tropicBeach(bearing),
-    out = width <= TROPIC.beach ? reach - beach + (width / TROPIC.beach) * beach : reach + width - TROPIC.beach;
-  return [TROPIC.x + Math.sin(bearing) * out, TROPIC.z + Math.cos(bearing) * out];
-}
-/**
- * The way round the tropic island's waterline: TROPIC_ARC.steps rays at even bearings, clockwise
- * seen from above from its east end (from the east toward the south, as the town's own outline runs),
- * each with how far along the waterline it is from the east end (`along`; `round` the whole way).
- */
-const TROPIC_ARC = (() => {
-  const steps = 8192,
-    bearings: number[] = [],
-    along: number[] = [0];
-  let [px, pz] = [0, 0];
-  for (let k = 0; k <= steps; k++) {
-    const b = Math.PI / 2 - (k / steps) * TAU,
-      r = tropicReach(b),
-      x = Math.sin(b) * r,
-      z = Math.cos(b) * r;
-    bearings.push(b);
-    if (k) along.push(along[k - 1] + Math.hypot(x - px, z - pz));
-    [px, pz] = [x, z];
-  }
-  return { steps, bearings, along, round: along[steps] };
-})();
-/** The bearing of the point a share `f` of the way round the tropic island's waterline from its east end (clockwise), in (-pi, pi]. */
-export function tropicBearingAround(f: number) {
-  const A = TROPIC_ARC,
-    d = (((f % 1) + 1) % 1) * A.round;
-  let lo = 0,
-    hi = A.steps;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (A.along[mid] <= d) lo = mid;
-    else hi = mid;
-  }
-  const b = A.bearings[lo] + ((A.bearings[hi] - A.bearings[lo]) * (d - A.along[lo])) / (A.along[hi] - A.along[lo] || 1);
-  return Math.atan2(Math.sin(b), Math.cos(b));
-}
-/** How long the tropic island's waterline is, the whole way round. */
-export const TROPIC_ROUND = TROPIC_ARC.round;
-/**
- * The tropic island's waterline's outward normal on a bearing (world x, z, unit): square to the line
- * itself, not along the ray (its slope by bearing from a central difference a hundred-thousandth
- * either side: exact to far under a millimetre).
- */
-export function tropicNormal(bearing: number): XZ {
-  const e = 1e-5,
-    r = tropicReach(bearing),
-    slope = (tropicReach(bearing + e) - tropicReach(bearing - e)) / (2 * e),
-    s = Math.sin(bearing),
-    c = Math.cos(bearing),
-    nx = r * s - slope * c,
-    nz = r * c + slope * s,
-    l = Math.hypot(nx, nz);
-  return [nx / l, nz / l];
-}
-/**
- * The tropic island's shore stations: TROPIC_SAMPLES bearings evenly along its waterline (by the
- * way round, not by the angle, so they stand as far apart in the bay as on the tail), clockwise seen
- * from above from its east end, as the town's own outline runs. The lawn's rings and the shore's
- * bands are laid along their rays; its tide line runs through them.
- */
-export const TROPIC_SAMPLES = 112;
-export const tropicBearings = Array.from({ length: TROPIC_SAMPLES }, (_, j) => tropicBearingAround(j / TROPIC_SAMPLES));
-/**
- * `count` points evenly along the tropic island's waterline, each moved `offset` along the
- * waterline's own outward normal (negative inside), clockwise seen from above from its east end,
- * with that normal. (The waterline turns inward no tighter than a radius of 3 anywhere, 6.6 as it
- * stands, so up to that far out these points lie on the line `offset` from it.)
- */
-export function tropicOutline(offset = 0, count = 96) {
-  return Array.from({ length: count }, (_, i) => {
-    const b = tropicBearingAround(i / count),
-      r = tropicReach(b),
-      [nx, nz] = tropicNormal(b);
-    return { x: TROPIC.x + Math.sin(b) * r + nx * offset, z: TROPIC.z + Math.cos(b) * r + nz * offset, nx, nz };
-  });
-}
-/**
- * The tropic island's waterline as a fine closed line of `points` evenly along it (world x, z: about
- * 0.05 apart, so the line strays from the waterline by under a millimetre where it turns tightest, at
- * the tail), in runs of `run` points with the circle round each (its middle and radius), so
- * tropicDistance looks only at the runs near enough to hold the nearest point.
- */
-const TROPIC_LINE = (() => {
-  const points = 1440,
-    run = 16,
-    line = Array.from({ length: points }, (_, i): XZ => {
-      const b = tropicBearingAround(i / points),
-        r = tropicReach(b);
-      return [TROPIC.x + Math.sin(b) * r, TROPIC.z + Math.cos(b) * r];
-    }),
-    runs = Array.from({ length: points / run }, (_, k) => {
-      const from = k * run,
-        at = (i: number) => line[(from + i) % points];
-      let x = 0,
-        z = 0;
-      for (let i = 0; i <= run; i++) [x, z] = [x + at(i)[0] / (run + 1), z + at(i)[1] / (run + 1)];
-      let radius = 0;
-      for (let i = 0; i <= run; i++) radius = Math.max(radius, Math.hypot(at(i)[0] - x, at(i)[1] - z));
-      return { from, x, z, radius };
-    });
-  return { line, run, runs };
-})();
-/**
- * Signed distance from the tropic island's waterline: negative on the island, positive out on the
- * sea. The true distance to its fine line (TROPIC_LINE: exact to under a millimetre), the nearest
- * point found among the runs whose circles come nearer than the waterline's own point on the
- * point's ray (that distance bounds it); the sign from the ray (inside where it falls short of the
- * waterline).
- */
-export function tropicDistance(x: number, z: number) {
-  const { line, run, runs } = TROPIC_LINE,
-    n = line.length,
-    { out, reach } = tropicAt(x, z);
-  let best = Math.abs(out - reach);
-  for (const r of runs) {
-    if (Math.hypot(x - r.x, z - r.z) - r.radius >= best) continue;
-    for (let i = r.from; i < r.from + run; i++) best = Math.min(best, distanceToSegment([x, z], line[i % n], line[(i + 1) % n]));
-  }
-  return out <= reach ? -best : best;
-}
-/**
- * The turf's edge all round the tropic island (where its lawn meets its beach: tropicShorePoint at
- * nought), a fine closed line in the island's own frame, for tropicInland.
- */
-const TROPIC_TURF = Array.from({ length: 1441 }, (_, k): XZ => {
-  const [x, z] = tropicShorePoint(tropicBearingAround(k / 1440), 0);
-  return [x - TROPIC.x, z - TROPIC.z];
-});
-/**
- * How far a point of the tropic island's own frame (x east, z south, from its middle) is in from its
- * turf's edge (negative off the lawn): the true distance to the edge's fine line (TROPIC_TURF).
- */
-export function tropicInland(x: number, z: number) {
-  const d = polylineDistance(TROPIC_TURF, x, z);
-  return tropicAt(x + TROPIC.x, z + TROPIC.z).lawn < 1 ? d : -d;
-}
-/**
- * On the tropic island (its lawn and beach), inside the `margin` level of tropicDistance (a signed
- * distance, as onAirport's is): onTropic(x, z, -3) keeps 3 in from the waterline.
- */
-export function onTropic(x: number, z: number, margin = 0) {
-  return tropicDistance(x, z) <= margin;
-}
+/** The rest of its shore's functions (seaIsland's, by their tropic names). */
+export const {
+  local: tropicLocal, rockiness: tropicRockiness, sand: tropicSand, beach: tropicBeach, at: tropicAt, shorePoint: tropicShorePoint,
+  bearingAround: tropicBearingAround, round: TROPIC_ROUND, normal: tropicNormal, bearings: tropicBearings, outline: tropicOutline,
+  distance: tropicDistance, inland: tropicInland, on: onTropic,
+} = tropicIsle;
 /**
  * The level terrace the building stands on, in the island's own frame: its podium
  * (TROPIC_BUILDING), the round plaza before its door (TROPIC_PLAZA, `r` round its middle) and the

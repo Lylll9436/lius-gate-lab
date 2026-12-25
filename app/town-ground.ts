@@ -237,7 +237,8 @@ export function addAirportShallows(texture: T.DataTexture) {
  * shore is laid (plan.tropicAt's `shore`), so the ring follows the coast, its bay, its tail, its
  * knoll and its rocky point, and the beach's own tide line, and lies on its shelf.
  */
-export const TROPIC_SHALLOWS = { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } };
+export type SeaShallows = { strength: number; width: number; rocky: { strength: number; width: number } };
+export const TROPIC_SHALLOWS: SeaShallows = { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } };
 /**
  * The tropic island's tide line wobbles as the town's does along its shore, two waves out and in:
  * the town's (0.12 sin 1.7i + 0.08 sin 4.3i at its stations, i, 0.897 apart) are waves of 3.3 and,
@@ -255,14 +256,13 @@ export const TROPIC_TIDE = { waves: [[0.12, 22], [-0.08, 26]] as [number, number
  * writes the region's G as it was before them and show(true) as it is with them, so the island's
  * shallows go and come with it (town-tropic's setShown) and leave no ring on the sea.
  */
-export function addTropicShallows(texture: T.DataTexture) {
+export function addShallows(texture: T.DataTexture, isle: plan.SeaIsland, S: SeaShallows, tint?: (x: number, z: number) => number) {
   const N = MASK_SIZE,
     E = MASK_EXTENT,
     texel = (2 * E) / N,
     data = texture.image.data as Uint8Array,
-    P = plan.TROPIC,
-    box = plan.TROPIC_SPAN,
-    S = TROPIC_SHALLOWS,
+    P = isle.datum,
+    box = isle.span,
     reach = S.width + 1,
     cell = (v: number) => Math.floor((v + E) / texel),
     [i0, i1] = [Math.max(1, cell(box.x0 - reach)), Math.min(N - 2, cell(box.x1 + reach))],
@@ -275,11 +275,11 @@ export function addTropicShallows(texture: T.DataTexture) {
     for (let i = i0; i <= i1; i++) {
       const x = -E + (i + 0.5) * texel,
         z = -E + (j + 0.5) * texel,
-        { bearing, shore } = plan.tropicAt(x, z),
-        rocky = plan.tropicRockiness(bearing),
+        { bearing, shore } = isle.at(x, z),
+        rocky = isle.rockiness(bearing),
         strength = S.strength + (S.rocky.strength - S.strength) * rocky,
         out = S.width + (S.rocky.width - S.width) * rocky,
-        ring = Math.round(strength * (1 - T.MathUtils.smoothstep(shore, 2.6, P.beach + out)) * 255),
+        ring = Math.round(strength * (1 - T.MathUtils.smoothstep(shore, 2.6, P.beach + out)) * (tint ? tint(x, z) : 1) * 255),
         k = (j - j0) * width + (i - i0);
       hidden[k] = data[at(i, j)];
       shown[k] = Math.max(hidden[k], ring);
@@ -296,6 +296,8 @@ export function addTropicShallows(texture: T.DataTexture) {
     },
   };
 }
+/** The tropic island's, by the same rule. */
+export const addTropicShallows = (texture: T.DataTexture) => addShallows(texture, plan.tropicIsle, TROPIC_SHALLOWS);
 export type TropicShallows = ReturnType<typeof addTropicShallows>;
 type RectStamp = (cx: number, cz: number, w: number, d: number, ry: number, strength: number, margin: number) => void;
 type DiscStamp = (cx: number, cz: number, r: number, strength: number, feather: number) => void;
@@ -318,6 +320,50 @@ function paddockMasks(rect: RectStamp, disc: DiscStamp) {
   rect(plan.hayRack.x, plan.hayRack.z, 0.5, 1.0, 0, 0.6, 0.3);
   rect(plan.hayBale.x, plan.hayBale.z, 0.3, 0.44, plan.hayBale.ry, 0.5, 0.15);
   for (const animal of plan.herd) disc(animal.x, animal.z, 0.45 * animal.scale, 0.5, 0.3);
+}
+
+/** The foam bands of a sandy shore, out from the turf's edge on the shore profile: a bright wobbling one on the tide line and a fainter, straight one just beyond it. */
+const FOAM_BANDS = [
+    { from: 2.8, to: 3.0, wobble: 0.5, alpha: 0.9 },
+    { from: 3.3, to: 3.46, wobble: 0, alpha: 0.45 },
+  ],
+  FOAM_COLOUR = new T.Color('#eaf6f2');
+/**
+ * A sea island's tide line and the faint band beyond it, as rows of the foam mesh (positions, RGBA and
+ * index into `out`): through its shore stations at the shore profile's widths, wobbling by the way round
+ * (`tide`), broken along its rocky stretches; `open` thins it where water runs out through it.
+ */
+export function tideRows(isle: plan.SeaIsland, tide: { waves: [number, number][] }, out: { p: number[]; c: number[]; i: number[] }, open?: (x: number, z: number) => number) {
+  const stations = isle.bearings,
+    m = stations.length,
+    // How far round the waterline each station is (from the first), and the whole way round.
+    along = [0];
+  for (let j = 1; j <= m; j++) {
+    const [ax, az] = isle.shorePoint(stations[j - 1], isle.datum.beach),
+      [bx, bz] = isle.shorePoint(stations[j % m], isle.datum.beach);
+    along.push(along[j - 1] + Math.hypot(bx - ax, bz - az));
+  }
+  const round = along[m];
+  FOAM_BANDS.forEach((band, b) => {
+    const start = out.p.length / 3;
+    stations.forEach((bearing, j) => {
+      const u = (along[j] / round) * Math.PI * 2,
+        wobble = tide.waves.reduce((sum, [amplitude, waves]) => sum + amplitude * Math.sin(u * waves), 0) * band.wobble,
+        rocky = isle.rockiness(bearing),
+        surf = noise2(j * 0.62 + 5.3 + b * 9.1, 2.3),
+        alpha = band.alpha * (1 - rocky + rocky * T.MathUtils.smoothstep(surf, 0.18, 0.42) * (0.55 + 0.45 * surf));
+      for (const w of [band.from + wobble, band.to + wobble]) {
+        const [x, z] = isle.shorePoint(bearing, w);
+        out.p.push(x, WATER + 0.006, z);
+        out.c.push(FOAM_COLOUR.r, FOAM_COLOUR.g, FOAM_COLOUR.b, open ? alpha * open(x, z) : alpha);
+      }
+    });
+    for (let j = 0; j < m; j++) {
+      const a = start + j * 2,
+        c = start + ((j + 1) % m) * 2;
+      out.i.push(a, c, c + 1, a, c + 1, a + 1);
+    }
+  });
 }
 
 export function createGround(ctx: TownContext) {
@@ -414,11 +460,8 @@ export function createGround(ctx: TownContext) {
     const fp: number[] = [],
       fc: number[] = [],
       fi: number[] = [];
-    const foamColour = new T.Color('#eaf6f2');
-    const foamBands = [
-      { from: 2.8, to: 3.0, wobble: 0.5, alpha: 0.9 },
-      { from: 3.3, to: 3.46, wobble: 0, alpha: 0.45 },
-    ];
+    const foamColour = FOAM_COLOUR,
+      foamBands = FOAM_BANDS;
     foamBands.forEach((band, b) => {
       for (let i = 0; i < n; i++) {
         const wobble = (0.12 * Math.sin(i * 1.7) + 0.08 * Math.sin(i * 4.3)) * band.wobble;
@@ -489,39 +532,7 @@ export function createGround(ctx: TownContext) {
     // Its rows come last in the index, from `tropicFoam` on, so the island takes its own foam away
     // with it when it is hidden (town-tropic's setShown draws the foam only up to there).
     const tropicFoam = fi.length;
-    {
-      const stations = plan.tropicBearings,
-        m = stations.length,
-        tide = TROPIC_TIDE,
-        // How far round the waterline each station is (from the first), and the whole way round.
-        along = [0];
-      for (let j = 1; j <= m; j++) {
-        const [ax, az] = plan.tropicShorePoint(stations[j - 1], plan.TROPIC.beach),
-          [bx, bz] = plan.tropicShorePoint(stations[j % m], plan.TROPIC.beach);
-        along.push(along[j - 1] + Math.hypot(bx - ax, bz - az));
-      }
-      const round = along[m];
-      foamBands.forEach((band, b) => {
-        const start = fp.length / 3;
-        stations.forEach((bearing, j) => {
-          const u = (along[j] / round) * Math.PI * 2,
-            wobble = tide.waves.reduce((sum, [amplitude, waves]) => sum + amplitude * Math.sin(u * waves), 0) * band.wobble,
-            rocky = plan.tropicRockiness(bearing),
-            surf = noise2(j * 0.62 + 5.3 + b * 9.1, 2.3),
-            alpha = band.alpha * (1 - rocky + rocky * T.MathUtils.smoothstep(surf, 0.18, 0.42) * (0.55 + 0.45 * surf));
-          for (const w of [band.from + wobble, band.to + wobble]) {
-            const [x, z] = plan.tropicShorePoint(bearing, w);
-            fp.push(x, WATER + 0.006, z);
-            fc.push(foamColour.r, foamColour.g, foamColour.b, alpha);
-          }
-        });
-        for (let j = 0; j < m; j++) {
-          const a = start + j * 2,
-            c = start + ((j + 1) % m) * 2;
-          fi.push(a, c, c + 1, a, c + 1, a + 1);
-        }
-      });
-    }
+    tideRows(plan.tropicIsle, TROPIC_TIDE, { p: fp, c: fc, i: fi });
     const foamGeometry = new T.BufferGeometry();
     foamGeometry.setAttribute('position', new T.Float32BufferAttribute(fp, 3));
     foamGeometry.setAttribute('color', new T.Float32BufferAttribute(fc, 4));
