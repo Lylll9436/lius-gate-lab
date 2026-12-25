@@ -25,10 +25,9 @@ import { createAirport } from './town-airport';
 import { createSkyIsland } from './town-sky';
 import { createSkyGarden } from './town-sky-garden';
 import { createSkyVilla } from './town-sky-villa';
-import { createTropicIsland, tropicGroundAt } from './town-tropic';
-import { createSde4, type Sde4Build } from './town-sde4';
-import { createTropicGarden, tropicGardenSite } from './town-tropic-garden';
-import { placeFilip } from './tropic-figure';
+import { createCuyLand, worldGround } from './cuy-land';
+import { createCuyHouse } from './cuy-house';
+import { createCuyZoo } from './cuy-zoo';
 import { createBuildings } from './town-buildings';
 import { createMovers } from './town-movers';
 import { createCountry } from './town-country';
@@ -170,9 +169,10 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   const skyGarden = createSkyGarden(ctx, kit, props, nature);
   const skyIsland = createSkyIsland(ctx, props, nature, skyGarden);
   const { buildSkyVilla } = createSkyVilla(ctx, kit, props, nature);
-  const tropicIsland = createTropicIsland(ctx);
-  const { buildSde4 } = createSde4(ctx, kit, props, nature);
-  const tropicGarden = createTropicGarden(ctx, kit);
+  // CUY concept B (a design sketch): the zoo stands in the tropic island's place.
+  const cuyLand = createCuyLand(ctx, kit);
+  const { buildCuyHouse } = createCuyHouse(ctx, kit);
+  const { cuyZoo } = createCuyZoo(ctx, kit, cuyLand);
   const { buildGate, buildHall, buildStudio, buildArchive } = createBuildings(ctx, kit, nature, props);
   const { hotAirBalloon, buildTram, buildBoat, buildPlane, bicycle } = createMovers(ctx, kit);
   const { highlandPaddock, blackfaceSheep, standingStoneRing, pondDucks } = createCountry(ctx, kit);
@@ -311,11 +311,10 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   // The tropic island's ground (its lawn, beach, walks and rocks), its shallows baked into the
   // masks' G as it is built (its tide line is in the shore's foam already); its building is a model,
   // built with the town's below and joined to it there.
-  const tropic = tropicIsland.tropicGround(tropicLand, { foam, masks: groundMasks });
+  const tropic = cuyLand.cuyGround(tropicLand, { foam, masks: groundMasks });
   yield 'tropic ground';
 
   const models = new Map<BuildingId, Model>();
-  let sde4: Sde4Build | undefined;
   for (const b of buildings) {
     // The sky island is no model: it is built above, in groups of its own.
     if (b.model === 'sky') continue;
@@ -336,7 +335,7 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     else if (b.model === 'airport') buildAirport(shell, site);
     // The tropic island's building, SDE4, in the island's own frame (its root is at the island's
     // middle), its podium's top 0.12 over the island's level terrace (SDE4_AT).
-    else if (b.model === 'tropic') sde4 = buildSde4(shell);
+    else if (b.model === 'tropic') buildCuyHouse(shell);
     else buildTerrace(shell, site, b.variant ?? 'villa', b.id === 'pengyuan-liu' ? 0 : b.id === 'yunlong-liu' ? 1 : 2);
     models.set(b.id, { root, shell, fade: [], center: new T.Vector3(site.x, 0, site.z) });
   }
@@ -462,14 +461,13 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   // with it; Filip one entry in the animated list, batched part by part with the island's ground.
   const tropicGardenGroup = new T.Group(),
     filipGroup = new T.Group();
-  tropicGardenGroup.name = 'tropic-garden';
-  filipGroup.name = 'tropic-figure';
+  tropicGardenGroup.name = 'cuy-zoo';
+  filipGroup.name = 'cuy-figures';
   for (const g of [tropicGardenGroup, filipGroup]) {
     g.position.set(plan.TROPIC.x, 0, plan.TROPIC.z);
     city.add(g);
   }
-  tropicGarden.tropicGarden(tropicGardenGroup, tropicGardenSite(sde4!, tropicLand));
-  const filip = placeFilip(ctx, filipGroup).root;
+  const stills = cuyZoo(tropicGardenGroup, filipGroup);
   tropic.join(tropicGardenGroup, filipGroup);
   yield 'tropic garden';
 
@@ -491,9 +489,9 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   yield 'batch sky';
   // The tropic island's ground and its garden: contact shade from its own lawn (plan.tropicTop), not
   // the sea; Filip part by part, as Alison.
-  batch(tropicLand, { floor: plan.tropicTop });
-  batch(tropicGardenGroup, { floor: tropicGroundAt });
-  batchFigure(filip);
+  batch(tropicLand, { floor: worldGround });
+  batch(tropicGardenGroup, { floor: worldGround });
+  for (const still of stills) batch(still, { contact: 'none' });
   yield 'batch tropic';
   batch(parkGroup);
   yield 'batch park';
@@ -512,7 +510,7 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   yield 'batch sky villa';
   // The tropic island's building, on the island's terrace, last of the buildings: its panes' night
   // lights claim their times after every other building's, so none of theirs moves.
-  batch(models.get('tropic-island')!.shell, { windows: 'campus', place: 'tropic-island', floor: plan.tropicTop });
+  batch(models.get('tropic-island')!.shell, { windows: 'villa', place: 'tropic-island', floor: worldGround });
   yield 'batch tropic building';
   for (const walker of walkers) batchFigure(walker.root);
   batchFigure(dogWalker);
@@ -541,7 +539,6 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     tropicLand,
     tropic,
     // SDE4's plan and height as built (town-sde4's Sde4Build), and the garden's and Filip's groups.
-    tropicSde4: sde4!,
     tropicGarden: tropicGardenGroup,
     filip: filipGroup,
     models,

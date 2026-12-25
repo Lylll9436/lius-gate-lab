@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { GROUND_HEIGHT_RANGE } from './city-materials';
 import * as plan from './town-plan';
+import { pool as cuyPool, water as cuyWater } from './cuy-plan';
 import {
   MASK_EXTENT,
   MASK_SIZE,
@@ -278,7 +279,7 @@ export function addTropicShallows(texture: T.DataTexture) {
         rocky = plan.tropicRockiness(bearing),
         strength = S.strength + (S.rocky.strength - S.strength) * rocky,
         out = S.width + (S.rocky.width - S.width) * rocky,
-        ring = Math.round(strength * (1 - T.MathUtils.smoothstep(shore, 2.6, P.beach + out)) * 255),
+        ring = Math.round(strength * (1 - T.MathUtils.smoothstep(shore, 2.6, P.beach + out)) * (1 - 0.3 * T.MathUtils.smoothstep(-cuyPool(x - P.x, z - P.z), 0, 0.7)) * 255),
         k = (j - j0) * width + (i - i0);
       hidden[k] = data[at(i, j)];
       shown[k] = Math.max(hidden[k], ring);
@@ -511,7 +512,8 @@ export function createGround(ctx: TownContext) {
           for (const w of [band.from + wobble, band.to + wobble]) {
             const [x, z] = plan.tropicShorePoint(bearing, w);
             fp.push(x, WATER + 0.006, z);
-            fc.push(foamColour.r, foamColour.g, foamColour.b, alpha);
+            // (Open where the moat and the pool run out to sea.)
+            fc.push(foamColour.r, foamColour.g, foamColour.b, alpha * T.MathUtils.smoothstep(cuyWater(x - plan.TROPIC.x, z - plan.TROPIC.z), -0.05, 0.5));
           }
         });
         for (let j = 0; j < m; j++) {

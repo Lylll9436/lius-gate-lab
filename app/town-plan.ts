@@ -306,7 +306,7 @@ export const SKY_VILLA = {
  * is a gentle dome, level with the turf's lip at its edge and `dome` over it in the middle; the
  * building and the round plaza before its door stand on a level terrace `pad` up (tropicTop).
  */
-export const TROPIC = { x: 19.5, z: 51, a: 13, b: 10.5, beach: 2.89, rocky: 1.15, dome: 0.32, pad: 0.26 };
+export const TROPIC = { x: 19.5, z: 51, a: 12.7, b: 10.4, beach: 2.89, rocky: 0.85, dome: 0.32, pad: 0.26 };
 /**
  * The tropic island's coast, on TROPIC's ellipse, in the main island's shape language (islandRadius:
  * a base shape, a few low harmonics, a broad bay and a headland): on the ray of bearing b from its
@@ -328,20 +328,22 @@ export const TROPIC = { x: 19.5, z: 51, a: 13, b: 10.5, beach: 2.89, rocky: 1.15
  * rocky stretches the beach narrows to TROPIC.rocky instead, the lawn coming down to the stones.
  */
 export const TROPIC_COAST = {
-  waves: [[0.16, 2, 2.2], [0.1, 3, 0.4]] as [number, number, number][],
+  // CUY concept B, "Three Perus" (sketch): three soft lobes, one a region (Costa west, Sierra north, Selva
+  // east), and three bays between them: the two channels' mouths and the arrival.
+  waves: [[0.14, 2, 0.7], [0.12, 5, 1.9], [0.07, 7, 0.4]] as [number, number, number][],
   features: [
-    { name: 'point', bearing: Math.PI - 0.32, swell: 1.2, width: 0.3, sand: 0 },
-    { name: 'flank', bearing: Math.PI + 0.12, swell: 0.25, width: 0.4, sand: 0 },
-    { name: 'north-west', bearing: -2.15, swell: 0.3, width: 0.25, sand: 0 },
-    { name: 'knoll', bearing: -0.98, swell: 1.2, width: 0.22, sand: 0 },
-    { name: 'bay', bearing: 0, swell: -0.9, width: 0.3, sand: 0.15 },
-    { name: 'south-east', bearing: 0.66, swell: 0.5, width: 0.36, sand: 0.3 },
-    { name: 'tail', bearing: 1.3, swell: 1.5, width: 0.21, sand: 0.75 },
-    { name: 'tail base', bearing: 1.0, swell: 0.3, width: 0.3, sand: 0.4 },
-    { name: 'hollow', bearing: 2.05, swell: -0.6, width: 0.27, sand: 0.3 },
+    { name: 'costa', bearing: -1.12, swell: 1.05, width: 0.4, sand: 0.5 },
+    { name: 'pool point', bearing: -0.5, swell: 0.55, width: 0.2, sand: 0.2 },
+    { name: 'arrival bay', bearing: 0.36, swell: -1.0, width: 0.34, sand: 0.25 },
+    { name: 'selva', bearing: 1.62, swell: 0.75, width: 0.55, sand: 0.1 },
+    { name: 'selva south', bearing: 0.98, swell: 0.55, width: 0.2, sand: 0.3 },
+    { name: 'east mouth', bearing: 2.56, swell: -1.25, width: 0.27, sand: 0.05 },
+    { name: 'sierra', bearing: -2.92, swell: 1.25, width: 0.44, sand: 0 },
+    { name: 'west mouth', bearing: -1.98, swell: -1.35, width: 0.26, sand: 0.05 },
   ],
-  loose: 0.45,
-  turf: [0.12, 4, 1.3] as [number, number, number],
+  loose: 0.3,
+  turf: [0.14, 4, 1.3] as [number, number, number],
+  sandy: 1.55,
 };
 /** The tropic island's coast's wobble on a bearing (TROPIC_COAST.waves). */
 export function tropicWobble(bearing: number) {
@@ -1812,8 +1814,8 @@ export function tropicLocal(x: number, z: number): XZ {
  * that the turf's edge turns no tighter than the coast does.
  */
 export const TROPIC_ROCKY = [
-  { bearing: Math.PI - 0.15, half: 0.86, ease: 0.55 },
-  { bearing: -0.97, half: 0.14, ease: 0.45 },
+  { bearing: -2.86, half: 0.62, ease: 0.3 },
+  { bearing: -0.72, half: 0.3, ease: 0.3 },
 ];
 /** How rocky the tropic island's shore is on a bearing: 1 on its rocky stretches, 0 on the sand. */
 export function tropicRockiness(bearing: number) {
@@ -1829,7 +1831,7 @@ export function tropicRockiness(bearing: number) {
 export function tropicSand(bearing: number) {
   const C = TROPIC_COAST,
     [amount, harmonic, phase] = C.turf;
-  let w = TROPIC.beach + C.loose * tropicWobble(bearing) + amount * Math.sin(harmonic * bearing + phase);
+  let w = C.sandy + C.loose * tropicWobble(bearing) + amount * Math.sin(harmonic * bearing + phase);
   for (const f of C.features) w += f.sand * Math.abs(tropicSwell(f, bearing));
   return w;
 }
