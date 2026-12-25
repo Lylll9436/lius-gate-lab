@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import * as T from 'three';
 
-// Build the town in Node and check what a visitor relies on: eleven places (eight on the island, the airport on its own, the sky island over the sea, the tropic island on it off the south shore), finite geometry, a sane triangle budget, hover targets, water, the lighthouse beam and night.
+// Build the town in Node and check what a visitor relies on: twelve places (eight on the island, the airport on its own, the sky island over the sea, the tropic island and the cuy island on it off the south and east shores), finite geometry, a sane triangle budget, hover targets, water, the lighthouse beam and night.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   output = path.join(root, 'work', 'town-check');
 await fs.mkdir(output, { recursive: true });
@@ -59,11 +59,11 @@ const { fitStudy } = await load('city-inspection');
 const { createStreetLighting } = await load('city-lighting');
 const { createIslandWater } = await load('city-water');
 
-assert.equal(new Set(buildings.map((b) => b.id)).size, 11);
-// The Directory's (and the tour's) order: the sky island comes after the residence, the tropic
-// island after it and the airport after that (the three share a bearing, so the tour turns no more
-// for them), before the studio.
-assert.deepEqual(buildings.map((b) => b.id), ['lius-gate', 'town-hall', 'pengyuan-liu', 'yunlong-liu', 'qin-li', 'visiting-phd', 'sky-island', 'tropic-island', 'airport', 'research-studio', 'city-archive']);
+assert.equal(new Set(buildings.map((b) => b.id)).size, 12);
+// The Directory's (and the tour's) order: the neighbours' islands come after the residence, the sky
+// island, the tropic island and the cuy island in turn, and the airport after them (the four share a
+// bearing, so the tour turns no more for them), before the studio.
+assert.deepEqual(buildings.map((b) => b.id), ['lius-gate', 'town-hall', 'pengyuan-liu', 'yunlong-liu', 'qin-li', 'visiting-phd', 'sky-island', 'tropic-island', 'cuy-island', 'airport', 'research-studio', 'city-archive']);
 // The People chapter's places: the three homes (the row's own checks below read plan.terraceHomes)
 // and the Visiting PhD Residence at the row's north end.
 assert.deepEqual(plan.chapterSubjects.people, [...plan.terraceHomes, 'visiting-phd']);
@@ -87,11 +87,18 @@ for (const b of buildings) {
 }
 // Sites sit on the island (the airport's on its own island, inside its deck; the sky island's on
 // its own deck, up in the air; the tropic island's at its own island's middle, at sea level, out on
-// the sea off the south shore), off the streets, and never overlap one another.
+// the sea off the south shore; the cuy island's likewise off the east shore, its whole box in open
+// water and clear of the other islands), off the streets, and never overlap one another.
 for (const site of plan.siteList) {
   if (site.id === 'airport') assert(plan.onAirport(site.x, site.z, -2) && !plan.onIsland(site.x, site.z), 'The airport is not on its own island.');
   else if (site.id === 'tropic-island') assert(site.x === plan.TROPIC.x && site.z === plan.TROPIC.z && site.rotation === 0 && !site.y && plan.onTropic(site.x, site.z, -9) && !plan.onIsland(site.x, site.z, -3.3) && !plan.onAirport(site.x, site.z, 30), 'The tropic island\'s site is not at its own island\'s middle.');
-  else if (site.id === 'sky-island') assert(plan.onSky(site.x, site.z, -2) && !plan.onIsland(site.x, site.z, -3.3) && !plan.onAirport(site.x, site.z, 5) && site.y === plan.SKY.top, 'The sky island\'s villa is not on its own deck.');
+  else if (site.id === 'cuy-island') {
+    const round = Array.from({ length: 16 }, (_, k) => [Math.max(-1, Math.min(1, 1.5 * Math.cos((k / 8) * Math.PI))), Math.max(-1, Math.min(1, 1.5 * Math.sin((k / 8) * Math.PI)))]).map(([u, v]) => [site.x + (u * site.w) / 2, site.z + (v * site.d) / 2]);
+    assert(site.rotation === 0 && !site.y && site.x > 0 && Math.abs(site.z) < site.x && [[site.x, site.z], ...round].every(([x, z]) => !plan.onIsland(x, z, -8) && !plan.onTropic(x, z, 8) && !plan.onAirport(x, z, 30)), 'The cuy island\'s site is not out on the sea off the east shore, clear of the other islands.');
+    // What the reading page is told of it (city-data, which does not load the plan) is its site's.
+    const listed = buildings.find((b) => b.id === site.id);
+    for (const key of ['x', 'z', 'w', 'd', 'height']) assert(Math.abs(listed[key] - site[key]) < 0.006, `The cuy island's place has ${key} ${listed[key]}, not its site's ${site[key]}.`);
+  } else if (site.id === 'sky-island') assert(plan.onSky(site.x, site.z, -2) && !plan.onIsland(site.x, site.z, -3.3) && !plan.onAirport(site.x, site.z, 5) && site.y === plan.SKY.top, 'The sky island\'s villa is not on its own deck.');
   else assert(plan.onIsland(site.x, site.z, 2) && !site.y, 'Site in the sea: ' + site.id);
   if (site.id !== 'lius-gate')
     for (const [sx, sz] of [
@@ -686,9 +693,9 @@ console.warn = originalWarn;
 console.error = originalError;
 assert.deepEqual(warnings, []);
 const { city, models, walkers, lamps, clocks } = model;
-// Ten models: the sky island is a place of its own (model.sky), not one of the town's models; the
-// tropic island's building is one (its root at the island's middle).
-assert.equal(models.size, 10);
+// Eleven models: the sky island is a place of its own (model.sky), not one of the town's models; the
+// tropic island's building and the cuy island's zoo are two (their roots at their islands' middles).
+assert.equal(models.size, 11);
 assert(model.sky && !models.has('sky-island'), 'The sky island is built as a model of the town\'s.');
 assert.equal(walkers.length, 7);
 assert.equal(clocks.length, 4, 'The town hall keeps four clock faces.');

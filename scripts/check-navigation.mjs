@@ -112,20 +112,20 @@ assert.deepEqual(nav.tourStops, [
   'corner-park',
 ]);
 assert.equal(new Set(nav.tourStops).size, nav.tourStops.length);
-// Twelve stops: the gate, the hall, the three homes, the residence, then the two neighbour islands,
-// the sky island and the tropic island (their files' bearing is the airport's, so the tour turns no
-// more for them), the airport, the studio, the archive and the park.
-assert.equal(nav.tourStops.length, 12);
+// Thirteen stops: the gate, the hall, the three homes, the residence, then the neighbours' islands,
+// the sky island, the tropic island and the cuy island (their files' bearing is the airport's, so the
+// tour turns no more for them), the airport, the studio, the archive and the park.
+assert.equal(nav.tourStops.length, 13);
 assert.deepEqual(
   nav.tourStops.slice(5),
-  ['visiting-phd', 'sky-island', 'tropic-island', 'airport', 'research-studio', 'city-archive', 'corner-park'],
+  ['visiting-phd', 'sky-island', 'tropic-island', 'cuy-island', 'airport', 'research-studio', 'city-archive', 'corner-park'],
 );
-assert(['sky-island', 'tropic-island', 'airport'].every((id) => plan0.chapterBearings[id] === plan0.chapterBearings['lius-gate']), 'The neighbour islands\' files and the airport\'s no longer share the gate\'s bearing: the tour turns between them.');
-// The neighbour islands (the sky island and the tropic island) each have a City file and a bearing
+assert(['sky-island', 'tropic-island', 'cuy-island', 'airport'].every((id) => plan0.chapterBearings[id] === plan0.chapterBearings['lius-gate']), 'The neighbour islands\' files and the airport\'s no longer share the gate\'s bearing: the tour turns between them.');
+// The neighbour islands (the sky, tropic and cuy islands) each have a City file and a bearing
 // of their own but no reading chapter: an island's address reads its host chapter, About (the Town
 // Hall's), whose chip it lights in the masthead; City mode faces it from its own bearing; and the
 // reading page never makes it its address, so the reading camera keeps to About's own subject.
-const neighbourIslands = ['sky-island', 'tropic-island'];
+const neighbourIslands = ['sky-island', 'tropic-island', 'cuy-island'];
 for (const island of neighbourIslands) {
   assert.equal(nav.chapterFor(island), 'town-hall');
   assert.equal(nav.chapterFor('place:' + island), 'town-hall');
@@ -138,8 +138,8 @@ for (const island of neighbourIslands) {
 }
 // A place picked on the model opens in the mode it was picked in, but a neighbour island, with no
 // chapter of its own, opens its City file from the reading page too (#city/sky-island,
-// #city/tropic-island), where its pick would only have scrolled to About. pickRoute says where a
-// pick goes: that mode, and the address the place opens.
+// #city/tropic-island, #city/cuy-island), where its pick would only have scrolled to About. pickRoute
+// says where a pick goes: that mode, and the address the place opens.
 for (const b of buildings) {
   const hosted = neighbourIslands.includes(b.id);
   for (const id of [nav.contentForBuilding(b.id), 'place:' + b.id]) {
