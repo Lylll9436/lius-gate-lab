@@ -790,6 +790,115 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
   });
   assert(netVertices > 50, 'The drying net is missing from the no-shadow cloth.');
 }
+// The merged meshes' vertex data (town-batch's notes: every vertex once, each value in the bytes it
+// needs). With every corner of every triangle a vertex of its own, all in floats, the town handed the GPU
+// 110.7 MB; it keeps under 45. Each merged mesh is indexed, in 16 bits unless it holds more than 65,535
+// vertices, and draws all it holds; its normals are 4 x Int16, its colours 4 half floats (the last 1), and
+// no attribute is a size the browser would have to repack; it has a uv just where its material reads one
+// (readsUV), and it knows its bounds already.
+{
+  const { SURFACE_UV_KINDS, readsUV, surfacePattern } = await load('city-materials'),
+    coursed = new Set([...SURFACE_UV_KINDS].map(surfacePattern)),
+    seen = new Set();
+  let bytes = 0,
+    merged = 0,
+    solid;
+  city.traverse((o) => {
+    if (!o.isMesh || seen.has(o.geometry)) return;
+    seen.add(o.geometry);
+    const { index, attributes, boundingSphere } = o.geometry,
+      { position, normal, color, uv, aBake } = attributes,
+      kind = o.material.userData.surfaceKind,
+      name = `${o.parent.name || o.parent.parent?.name || 'a part'}'s ${o.material.name}`;
+    for (const a of [...Object.values(attributes), ...(index ? [index] : [])]) bytes += a.array.byteLength;
+    if (!aBake) return;
+    merged++;
+    assert(index && index.array instanceof (position.count <= 65535 ? Uint16Array : Uint32Array), `${name} is not indexed, or in more bytes than its ${position.count} vertices need.`);
+    const used = new Uint8Array(position.count);
+    for (const v of index.array) used[v] = 1;
+    assert(index.array.every((v) => v < position.count) && used.every((u) => u), `${name} names vertices it does not have, or has some it never draws.`);
+    assert(position.array instanceof Float32Array && normal.array instanceof Int16Array && normal.itemSize === 4 && normal.normalized && color.isFloat16BufferAttribute && color.itemSize === 4, `${name}'s vertices are not in the merged meshes' form.`);
+    for (let i = 0; i < color.count; i += 11) assert(color.getW(i) === 1, `${name} has a vertex that is not opaque.`);
+    for (const [key, a] of Object.entries(attributes)) assert(a.count === position.count && (a.itemSize * a.array.BYTES_PER_ELEMENT) % 4 === 0, `${name}'s ${key} is not one value a vertex, or not a multiple of four bytes wide.`);
+    // (Brick and ashlar batch with plain stone, which reads no uv.)
+    const reads = kind === 'stone' ? Array.from({ length: aBake.count }, (_, i) => Math.round(aBake.getW(i) * 255)).some((n) => coursed.has(n)) : readsUV(kind, o.material);
+    assert.equal(!!uv, reads, `${name} ${uv ? 'carries a uv nothing reads' : 'has no uv, and its material reads one'}.`);
+    const own = boundingSphere?.clone();
+    o.geometry.computeBoundingSphere();
+    assert(own && own.equals(o.geometry.boundingSphere), `${name} does not know its bounds, or knows them wrong.`);
+    if (o.material.customProgramCacheKey?.() === 'lius-bake-solid') solid ??= o.material;
+  });
+  assert(merged > 200 && bytes < 45 * 1024 ** 2, `The town's vertex data is ${(bytes / 1024 ** 2).toFixed(1)} MB, in ${merged} merged meshes.`);
+  // The kinds named as reading a uv are the ones whose pattern does: a mesh of any other has none, and
+  // a pattern that began to read it there would find one place for every vertex.
+  const text = patchedShader(solid).fragmentShader,
+    branches = new Map();
+  for (const part of text.slice(text.indexOf('if(look==1)'), text.indexOf('diffuseColor.rgb=col')).split(/(?:else )?if\(look==/).slice(1)) {
+    const [own, rest] = part.split('else{');
+    branches.set(parseInt(own, 10), own);
+    if (rest) branches.set(10, rest);
+  }
+  for (const kind of ['stone', 'brick', 'ashlar', 'slate', 'copper', 'pantile', 'wood', 'bark', 'iron', 'brass', 'enamel', 'foliage', 'fabric', 'paint']) {
+    const n = surfacePattern(kind);
+    assert(!n || branches.has(n), `The bake shader has no pattern ${n} (${kind}).`);
+    assert.equal(!!n && /\bf?q\b/.test(branches.get(n)), SURFACE_UV_KINDS.has(kind), `The ${kind} pattern ${SURFACE_UV_KINDS.has(kind) ? 'reads no uv, though named as one that does' : 'reads a uv, and its meshes have none (SURFACE_UV_KINDS)'}.`);
+  }
+}
+// batchSteps() is batch() in short steps, for a page that is being looked at: taken a step at a time,
+// two builds of the same places in turn (a step of one, a step or two of the other), it merges the archive
+// and a home into the same meshes, to the last bit, with the same night lights in their panes; and what
+// it merges stands as it was till the end.
+{
+  const { createBatch } = await load('town-batch'),
+    { createKit } = await load('town-kit'),
+    { createNature } = await load('town-nature'),
+    { createProps } = await load('town-props'),
+    { createHomes } = await load('town-homes'),
+    { createBuildings } = await load('town-buildings'),
+    { createCityMaterials } = await load('city-materials'),
+    places = ['city-archive', 'yunlong-liu'],
+    raise = () => {
+      const library = createCityMaterials(),
+        ctx = { library, material: library.material, season: 'summer', land: new T.Group(), lamps: [], clocks: [], animated: [] },
+        kit = createKit(ctx),
+        nature = createNature(ctx, kit),
+        shells = places.map(() => new T.Group());
+      createBuildings(ctx, kit, nature, createProps(ctx, kit)).buildArchive(shells[0], plan.sites[places[0]]);
+      createHomes(ctx, kit, nature).buildTerrace(shells[1], plan.sites[places[1]], buildings.find((b) => b.id === places[1]).variant ?? 'villa', 1);
+      // (And a ball of 12,500 loose triangles in each, too much for one step to weld.)
+      for (const g of shells) g.add(new T.Mesh(new T.IcosahedronGeometry(0.4, 24), library.material('#c4a878', 'stone')));
+      return { shells, ...createBatch(ctx) };
+    },
+    [whole, one, two] = [raise(), raise(), raise()],
+    options = (id) => ({ windows: id === 'city-archive' ? 'civic' : 'home', place: id });
+  whole.shells.forEach((g, i) => whole.batch(g, options(places[i])));
+  for (const [i, id] of places.entries()) {
+    const running = [one, two].map((b) => ({ g: b.shells[i], steps: b.batchSteps(b.shells[i], options(id)), before: b.shells[i].children.slice(), pauses: 0, done: false }));
+    for (let turn = 0; running.some((r) => !r.done); turn++) {
+      const r = running[turn % 3 ? 1 : 0];
+      if (r.done) continue;
+      r.done = !!r.steps.next().done;
+      if (r.done) continue;
+      r.pauses++;
+      if (r.pauses < 10) assert.deepEqual(r.g.children, r.before, `Batched in steps, ${id} changes before its new meshes are ready.`);
+    }
+    for (const r of running) assert(r.pauses >= 15, `Batched in steps, ${id} pauses only ${r.pauses} times.`);
+  }
+  const bytesOf = (a) => Buffer.from(a.array.buffer, a.array.byteOffset, a.array.byteLength);
+  for (const [i, id] of places.entries()) {
+    const [a, b, c] = [whole, one, two].map(({ shells }) => shells[i].children.filter((o) => o.isMesh));
+    assert(a.length > 5 && a.length === b.length && a.length === c.length, `Batched in steps, ${id} is ${b.length} meshes, not ${a.length}.`);
+    a.forEach((m, k) => {
+      for (const n of [b[k], c[k]]) {
+        assert(m.material.name === n.material.name && m.castShadow === n.castShadow && bytesOf(m.geometry.index).equals(bytesOf(n.geometry.index)), `Batched in steps, a mesh of ${id} is another.`);
+        assert.deepEqual(Object.keys(m.geometry.attributes), Object.keys(n.geometry.attributes));
+        for (const [key, at] of Object.entries(m.geometry.attributes)) assert(bytesOf(at).equals(bytesOf(n.geometry.attributes[key])), `Batched in steps, ${id}'s ${m.material.name} has another ${key}.`);
+      }
+    });
+  }
+  assert(whole.windows.length > 10, 'The archive and the home have no panes to light.');
+  for (const { windows: panes } of [one, two]) assert.deepEqual(panes.map((p) => p.light), whole.windows.map((p) => p.light), 'Batched in steps, the panes take other lights.');
+}
 // Timed builds. Timed once by the wall clock, a build fails on a busy machine (or a slower one, as a
 // CI runner may be) with no change in its code. So a build timed here runs three times, and each
 // run is timed against a yardstick run just before and just after it (fixed three.js work of the
