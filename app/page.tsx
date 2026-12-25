@@ -23,7 +23,8 @@ import { useGlasgowSky, effectiveNight, sceneSky, type SkyMode } from './use-sky
 import { Masthead, SiteFooter, chapterMeta, onReadingPage } from './site-chrome';
 import { CityStage, type StageController } from './city-stage';
 import { Hero, Chapters } from './chapters';
-import { chapterBearings } from './town-plan';
+import { chapterBearings } from './chapter-bearings';
+import { nextTask } from './next-task';
 import { installLiquidGlass } from './liquid-glass';
 
 /**
@@ -40,10 +41,15 @@ const WIDE = '(min-width: 961px)';
 /**
  * The city's code (three.js and the town) starts downloading as soon as this module runs,
  * alongside React's first render rather than after it. Still a dynamic import, so it stays
- * out of the first download. (No window: a server render has no city to build.)
+ * out of the first download. (No window: a server render has no city to build.) The town's plan
+ * comes first, in a task of its own: it works out its tables as it loads.
  */
 const cityScene =
-  typeof window === 'undefined' ? null : import('./city-scene');
+  typeof window === 'undefined'
+    ? null
+    : import('./town-plan')
+        .then(nextTask)
+        .then(() => import('./city-scene'));
 // A failed download is reported where the city is built; this only keeps it from being
 // logged as unhandled before then.
 cityScene?.catch(() => {});
@@ -157,7 +163,18 @@ function readingEdge(stage: HTMLElement | null) {
   return Math.min(1, Math.max(0.3, (panel.left - frame.left) / frame.width));
 }
 
-export default function Home() {
+/**
+ * How many chapters the page lays out with its first view: all of them, but on a fresh visit to the
+ * bare address, which opens at the top. There they follow one a frame, below the fold, so that no
+ * single layout has the whole page's text to measure.
+ */
+function chaptersAtFirst() {
+  const [visit] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+  return visit?.type === 'navigate' && !window.location.hash && !document.hidden ? 0 : chapterMeta.length;
+}
+
+/** `opening`: this page starts from an empty document (pages-entry), where the server's sends all of its text. */
+export default function Home({ opening = false }: { opening?: boolean }) {
   const mount = useRef<HTMLDivElement>(null),
     api = useRef<CityAPI | null>(null),
     // While the page scrolls itself to a chapter, the camera heads straight there
@@ -165,6 +182,7 @@ export default function Home() {
     scrollLock = useRef<{ chapter: ContentId; until: number } | null>(null),
     viewRef = useRef<View>({ mode: 'reading', content: 'overview' }),
     wideRef = useRef(true),
+    nightRef = useRef(0),
     // On a narrow screen the Directory takes the file's place; closing it brings the file back.
     fileBeforeDirectory = useRef(false),
     // The visitor has pressed Pause or Resume: the town keeps their choice once it is built.
@@ -200,7 +218,9 @@ export default function Home() {
     [sheetFull, setSheetFull] = useState(false),
     [directory, setDirectory] = useState(false),
     [hovered, setHovered] = useState<HoverTarget>(null),
-    [wide, setWide] = useState(true);
+    [wide, setWide] = useState(true),
+    // The chapters laid out so far (chaptersAtFirst): all of them within the first tenth of a second.
+    [laid, setLaid] = useState(() => (opening ? chaptersAtFirst() : chapterMeta.length));
   const sky = useGlasgowSky(),
     night = effectiveNight(sky, skyMode);
   const { mode, content } = view,
@@ -209,12 +229,32 @@ export default function Home() {
     b = buildingForContent(content);
   useEffect(() => installLiquidGlass(REFRACTING_GLASS), []);
   useEffect(() => {
+    if (laid >= chapterMeta.length) return;
+    // (A timer beside the frame, for a tab put away meanwhile, which draws none.)
+    let done = false;
+    const next = (all: boolean) => {
+        if (done) return;
+        done = true;
+        setLaid((count) => (all ? chapterMeta.length : count + 1));
+      },
+      frame = requestAnimationFrame(() => next(false)),
+      timer = window.setTimeout(() => next(true), 500);
+    return () => {
+      done = true;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [laid]);
+  useEffect(() => {
     viewRef.current = view;
     wideRef.current = wide;
-  }, [view, wide]);
+    nightRef.current = night;
+  }, [view, wide, night]);
 
   function applyView(next: View, keepTour = false) {
     setView(next);
+    // (Wherever it goes, the page is whole when it gets there.)
+    if (next.mode === 'city' || next.content !== 'overview') setLaid(chapterMeta.length);
     setInspect(false);
     setPlan(false);
     setDirectory(false);
@@ -466,6 +506,9 @@ export default function Home() {
                 onHover: (id) => setHovered(id),
                 // A GPU context lost for good leaves an empty stage: say so, as for a failed load.
                 onLost: (lost) => setError(lost),
+                // What the town's first frame will show: the sky, and City mode's islands or not.
+                night: () => nightRef.current,
+                neighbours: () => viewRef.current.mode === 'city',
               },
             ),
       )
@@ -895,7 +938,8 @@ export default function Home() {
         <div className="stage-dock">
           <CityStage mount={mount} ctl={ctl} />
         </div>
-        <div className="story">
+        {/* (As tall as it will be, near enough, until the chapters are in: the scrollbar is there from the first.) */}
+        <div className="story" style={laid < chapterMeta.length ? { minHeight: '800vh' } : undefined}>
           <Hero
             locale={locale}
             sky={sky}
@@ -905,6 +949,7 @@ export default function Home() {
             onOpen={goRead}
           />
           <Chapters
+            laid={laid}
             locale={locale}
             onOpen={goRead}
             onVisit={visitHome}
@@ -913,7 +958,7 @@ export default function Home() {
           />
         </div>
       </div>
-      <SiteFooter locale={locale} onNavigate={(m, c) => navigate(m, c)} />
+      {laid >= chapterMeta.length && <SiteFooter locale={locale} onNavigate={(m, c) => navigate(m, c)} />}
     </div>
   );
 }
