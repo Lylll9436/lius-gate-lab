@@ -346,8 +346,8 @@ const places: Building[] = [
     ),
     style: t('Open zoo', '开放式动物园'),
     architecture: t(
-      'An open zoo, where water, low stone walls and planting take the place of cages. A round plaza opens onto three landscapes of Peru: a desert coast with cactus and a pool for penguins, a terraced highland where alpacas graze, and a rainforest under tall trees. The guinea pigs (cuy in Spanish) have a little town of their own on the terraces, its houses roofed in clay tile and thatch, and a narrow timber bridge over the moat that takes them home. The zoo’s house, adobe walls on a stone base with clay-tiled roofs and blue woodwork, stands beside the plaza.',
-      '一座开放式动物园：不设笼子，用水面、矮石墙和植物把动物与游人隔开。圆形广场连着秘鲁的三种风光：有仙人掌和企鹅水池的荒漠海岸、羊驼吃草的梯田高地，以及大树下的雨林。豚鼠（西班牙语叫 cuy）在梯田上有一座自己的小镇，小屋顶上铺着陶瓦或茅草，一座窄窄的木桥跨过水道，送它们回家。动物园的小楼立在广场边：石砌基座上是土坯墙，上面盖着陶瓦屋顶，门窗漆成蓝色。',
+      'An open zoo, where water, low stone walls and planting take the place of cages. A round plaza opens onto three landscapes of Peru: a desert coast with cactus and a pool for penguins, a terraced highland where alpacas graze, and a rainforest with macaws under tall trees. The guinea pigs (cuy in Spanish) have a little town of their own on the terraces, its houses roofed in clay tile and thatch, and a narrow timber bridge over the moat that takes them home. The zoo’s house, adobe walls on a stone base with clay-tiled roofs and blue woodwork, stands beside the plaza.',
+      '一座开放式动物园：不设笼子，用水面、矮石墙和植物把动物与游人隔开。圆形广场连着秘鲁的三种风光：有仙人掌和企鹅水池的荒漠海岸、羊驼吃草的梯田高地，以及大树下有金刚鹦鹉的雨林。豚鼠（西班牙语叫 cuy）在梯田上有一座自己的小镇，小屋顶上铺着陶瓦或茅草，一座窄窄的木桥跨过水道，送它们回家。动物园的小楼立在广场边：石砌基座上是土坯墙，上面盖着陶瓦屋顶，门窗漆成蓝色。',
     ),
     x: 57,
     z: 4,
