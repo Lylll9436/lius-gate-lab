@@ -735,11 +735,11 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
     for (const v of varyings(s.vertexShader))
       assert(!new RegExp('\\b' + v + '\\b').test(s.fragmentShader) || fv.has(v), `${o.material.name}: ${v} read but not declared`);
   });
-  // The beach's wet band: the shore and the tropic island's beach are the only sand (the airport's
-  // island has none), and each one's uv.x runs out to the profile's 7.2.
+  // The beach's wet band: the shore, the tropic island's beach and the cuy island's are the only sand
+  // (the airport's island has none), and each one's uv.x runs out to the profile's 7.2.
   const sands = [];
   city.traverse((o) => o.isMesh && o.material.userData.surfaceKind === 'sand' && sands.push(o));
-  assert(sands.length === 2 && sands.filter((o) => o.parent === model.land).length === 1 && sands.filter((o) => o.parent === model.tropicLand).length === 1, 'Only the shore and the tropic island\'s beach are sand.');
+  assert(sands.length === 3 && [model.land, model.tropicLand, model.cuyLand].every((ground) => sands.filter((o) => o.parent === ground).length === 1), 'Only the shore, the tropic island\'s beach and the cuy island\'s are sand.');
   model.airportLand.traverse((o) => assert(!o.isMesh || o.material.userData.surfaceKind !== 'sand', 'Sand on the airport.'));
   for (const beach of sands) {
     const uv = beach.geometry.getAttribute('uv');
@@ -752,7 +752,7 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
   // The drying net: gathered swags of solid netting, so it batches with the other cloth. Nothing on
   // the land (the airport's included) is two-sided (that costs a program of its own) or cuts holes
   // (cut-out mesh twinkles once under a pixel), and the net is there: heaped over the bar, casting nothing.
-  for (const ground of [model.land, model.airportLand, model.tropicLand])
+  for (const ground of [model.land, model.airportLand, model.tropicLand, model.cuyLand])
     ground.traverse((o) => {
       if (!o.isMesh) return;
       assert.notEqual(o.material.side, T.DoubleSide, `${o.material.name} on the land is two-sided.`);
@@ -12151,6 +12151,741 @@ let tropicReport = '';
     tropicReport = `the tropic island off the south shore (its ground ${landMeshes} meshes and ${landTriangles} triangles, the whole island ${islandMeshes} and ${islandTriangles}; ${coast.toFixed(1)} of open water from the town's waterline, the lighthouse beam ${beamGap.toFixed(1)} clear, the boat ${gaps.boat.toFixed(1)}, the gulls ${gaps.gulls.toFixed(1)}, the balloon ${gaps.balloon.toFixed(1)}, the plane ${gaps.plane.toFixed(1)}${tropicReport}; its phases ${paced.map(([n, t]) => `${n} ${Math.round(t.paced)}`).join(', ')} ms at the limits' pace)`;
   }
 }
+// The cuy island (cuy-plan's CUY, the site 'cuy-island'): the third neighbour, an open zoo off the east
+// shore. Held here: its ground (cuy-land), built and batched in a group and phases of its own. Its spot
+// and its coast; its ground as it is drawn, seen from straight above (no hole, no puddle, the ground
+// where the plan has it: what stands on the island is placed by the plan's); its water (a moat between
+// two mouths, the penguins' pool and its outlet), a quarter deep and open from end to end, the Sierra
+// behind it cut off from the rest but for the bridges; its walks, none steeper than 1 in 6, on floors
+// nothing stands up through; its rocks, in groups; its groups, phases, steps, colours and budget; its
+// shallows and its tide line; setShown, with the tropic island's; CUY_EXTENT and CUY_SEEN; the pointer;
+// and its clearances. (check-navigation holds its framings. What stands on it, the house, the cuys'
+// town, the planting, the animals and their keeper, is not held here: it has its own checks.)
+let cuyReport = '';
+{
+  const C = await load('cuy-plan'),
+    { CUY_LOOK, CUY_EXTENT, CUY_SEEN, CUY_SHALLOWS, createCuyLand, groundAt } = await load('cuy-land'),
+    { WATER, MASK_EXTENT, MASK_SIZE, palette } = await load('town-shared'),
+    { SHORE_PROFILE, shoreHeight } = await load('town-ground'),
+    { SEA_NEIGHBOURS } = await load('city-scene'),
+    { createCityMaterials } = await load('city-materials'),
+    HIT = SEA_NEIGHBOURS.find((n) => n.id === 'cuy-island'),
+    P = C.CUY,
+    isle = C.cuy,
+    span = isle.span,
+    site = plan.sites['cuy-island'],
+    land = model.cuyLand,
+    island = model.cuy,
+    tide = land.getObjectByName('cuy-foam'),
+    v = new T.Vector3(),
+    each = (group, visit) =>
+      group.traverse((o) => {
+        if (!o.isMesh) return;
+        const p = o.geometry.attributes.position;
+        for (let i = 0; i < p.count; i++) visit(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld), o, i);
+      }),
+    trianglesOf = (o) => (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3,
+    stops = [0, 1, 2, 3].map((k) => Math.PI / 4 + (k * Math.PI) / 2),
+    file = plan.chapterBearings['cuy-island'],
+    backOf = (bearing) => new T.Vector3(Math.sin(bearing) * 38, 35, Math.cos(bearing) * 38).normalize(),
+    /** The points of a line (the island's frame) about `by` apart, each with its unit direction. */
+    along = (line, by = 0.1) => {
+      const out = [];
+      for (let i = 0; i + 1 < line.length; i++) {
+        const [[ax, az], [bx, bz]] = [line[i], line[i + 1]],
+          l = Math.hypot(bx - ax, bz - az),
+          n = Math.max(1, Math.round(l / by));
+        for (let k = 0; k < n; k++) out.push({ x: ax + ((bx - ax) * k) / n, z: az + ((bz - az) * k) / n, dx: (bx - ax) / l, dz: (bz - az) / l });
+      }
+      return out;
+    };
+  city.updateMatrixWorld(true);
+
+  /* ---------------- the spot and the coast ---------------- */
+  // Its middle at (56, 12.5), on an ellipse 12.7 by 10.4, its file seen from the gate's bearing (no new
+  // bearing). town-plan, which loads with the page, types its site out and never reads the island's plan
+  // (nor any module of the island's); the site is the box about the middle that holds its waterline.
+  assert(P.x === 56 && P.z === 12.5 && P.a === 12.7 && P.b === 10.4 && site.x === P.x && site.z === P.z, 'The cuy island is off its decided spot or size.');
+  assert.equal(file, plan.chapterBearings['lius-gate'], 'The cuy island\'s file brings a new bearing.');
+  assert(!/['"]\.\/cuy-/.test(await fs.readFile(path.join(root, 'app/town-plan.ts'), 'utf8')), 'town-plan reads one of the cuy island\'s modules: they would load with the page.');
+  assert(Math.abs(site.w - 2 * Math.max(P.x - span.x0, span.x1 - P.x)) < 0.006 && Math.abs(site.d - 2 * Math.max(P.z - span.z0, span.z1 - P.z)) < 0.006, `The cuy island's site (${site.w} by ${site.d}) is not the box about its middle that holds its waterline (${(2 * Math.max(P.x - span.x0, span.x1 - P.x)).toFixed(2)} by ${(2 * Math.max(P.z - span.z0, span.z1 - P.z)).toFixed(2)}).`);
+  {
+    // One smooth closed line and clearly not the ellipse, as the tropic island's is held: within 1.5 of the
+    // ellipse's box on every side, more than a unit out of it in places and half a unit in; three lobes
+    // (one a region) and three bays between them (the two channels' mouths and the arrival's); calm: it
+    // turns no tighter than a radius of 2 outward and 1.7 inward (the bays of its mouths; the tropic
+    // island's are 3) and leans no more than 35 degrees off square to the rays. The rule refuses the ellipse.
+    const swelled = (name) => {
+        const b = C.CUY_COAST.features.find((f) => f.name === name).bearing;
+        return isle.reach(b) - 1 / Math.hypot(Math.sin(b) / P.a, Math.cos(b) / P.b);
+      },
+      shapeOf = (reach) => {
+        const s = { inside: 0, outside: 0, convex: Infinity, concave: Infinity, lean: 0 };
+        for (let k = 0; k < 1440; k++) {
+          const b = (k / 1440) * Math.PI * 2,
+            e = 1e-3,
+            r = reach(b),
+            r1 = (reach(b + e) - reach(b - e)) / (2 * e),
+            r2 = (reach(b + e) - 2 * r + reach(b - e)) / (e * e),
+            bend = (r * r + 2 * r1 * r1 - r * r2) / (r * r + r1 * r1) ** 1.5,
+            ellipse = 1 / Math.hypot(Math.sin(b) / P.a, Math.cos(b) / P.b);
+          s.inside = Math.min(s.inside, r - ellipse);
+          s.outside = Math.max(s.outside, r - ellipse);
+          if (bend > 0) s.convex = Math.min(s.convex, 1 / bend);
+          else s.concave = Math.min(s.concave, -1 / bend);
+          s.lean = Math.max(s.lean, Math.atan2(Math.abs(r1), r));
+        }
+        return s;
+      },
+      natural = (s) => s.inside <= -0.5 && s.outside >= 1 && s.convex >= 2 && s.concave >= 1.7 && s.lean <= (35 * Math.PI) / 180,
+      s = shapeOf(isle.reach);
+    assert(natural(s), `The cuy island's waterline strays ${s.inside.toFixed(2)} and ${s.outside.toFixed(2)} from its ellipse, turns as tight as ${s.convex.toFixed(2)} out and ${s.concave.toFixed(2)} in and leans ${((s.lean * 180) / Math.PI).toFixed(1)} degrees off the rays.`);
+    assert(!natural(shapeOf((b) => 1 / Math.hypot(Math.sin(b) / P.a, Math.cos(b) / P.b))), 'The coast rule does not refuse the plain ellipse.');
+    for (const [side, now, was] of [['west', span.x0, P.x - P.a], ['east', span.x1, P.x + P.a], ['north', span.z0, P.z - P.b], ['south', span.z1, P.z + P.b]]) assert(Math.abs(now - was) <= 1.5, `The cuy island's ${side} shore is at ${now.toFixed(2)}, more than 1.5 from its ellipse's (${was.toFixed(2)}).`);
+    assert(['costa', 'selva', 'sierra'].every((n) => swelled(n) > 0.5) && ['east mouth', 'west mouth', 'arrival bay'].every((n) => swelled(n) < -0.5), 'The cuy island does not have its three lobes and its three bays.');
+    cuyReport += `; its coast ${(span.x1 - span.x0).toFixed(1)} by ${(span.z1 - span.z0).toFixed(1)}, ${s.inside.toFixed(1)} to +${s.outside.toFixed(1)} off its ellipse, turning no tighter than ${s.convex.toFixed(1)} out and ${s.concave.toFixed(1)} in`;
+  }
+
+  /* ---------------- the ground as it is drawn, from straight above ---------------- */
+  // In cells of 0.08: how high the topmost of its ground lies at each, and what that is (`kind`): grass,
+  // sand, a floor's stone, paving, or `built`, the walls' and rocks' stone (which casts its shadow). (A
+  // triangle seen from below is not drawn, so it does not count.)
+  const cell = 0.08,
+    [X0, Z0] = [-14.4, -12.8],
+    [NX, NZ] = [Math.ceil(28.8 / cell), Math.ceil(25.6 / cell)],
+    KINDS = ['none', 'grass', 'sand', 'stone', 'paving', 'built'],
+    seenFrom = (without = () => false) => {
+      const top = new Float32Array(NX * NZ).fill(-Infinity),
+        kind = new Uint8Array(NX * NZ),
+        p = [0, 1, 2].map(() => new T.Vector3());
+      land.traverse((o) => {
+        if (!o.isMesh || o === tide) return;
+        const at = o.geometry.attributes.position,
+          index = o.geometry.index,
+          of = KINDS.indexOf(o.castShadow ? 'built' : o.material.userData.surfaceKind);
+        for (let i = 0; i < (index?.count ?? at.count); i += 3) {
+          p.forEach((q, k) => q.fromBufferAttribute(at, index ? index.getX(i + k) : i + k).applyMatrix4(o.matrixWorld));
+          const [a, b, c] = p,
+            area = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+          if (area <= 1e-9 || without(o, p, area / 2)) continue;
+          const cells = (lo, hi, from, n) => [Math.max(0, Math.ceil((lo - from) / cell - 0.5)), Math.min(n - 1, Math.floor((hi - from) / cell - 0.5))],
+            [i0, i1] = cells(Math.min(a.x, b.x, c.x), Math.max(a.x, b.x, c.x), X0 + P.x, NX),
+            [j0, j1] = cells(Math.min(a.z, b.z, c.z), Math.max(a.z, b.z, c.z), Z0 + P.z, NZ);
+          for (let u = i0; u <= i1; u++)
+            for (let w = j0; w <= j1; w++) {
+              const x = X0 + P.x + (u + 0.5) * cell,
+                z = Z0 + P.z + (w + 0.5) * cell,
+                s = ((b.z - z) * (c.x - x) - (b.x - x) * (c.z - z)) / area,
+                t = ((c.z - z) * (a.x - x) - (c.x - x) * (a.z - z)) / area,
+                y = a.y * s + b.y * t + c.y * (1 - s - t);
+              if (s < -1e-6 || t < -1e-6 || 1 - s - t < -1e-6 || y <= top[u * NZ + w]) continue;
+              top[u * NZ + w] = y;
+              kind[u * NZ + w] = of;
+            }
+        }
+      });
+      return { top, kind };
+    },
+    drawn = seenFrom(),
+    cellAt = (x, z) => Math.floor((x - X0) / cell) * NZ + Math.floor((z - Z0) / cell),
+    /** The drawn ground's height at a point of the island's frame. */
+    heightOf = (x, z) => drawn.top[cellAt(x, z)],
+    kindAt = (x, z) => KINDS[drawn.kind[cellAt(x, z)]],
+    /** Every cell: its middle in the island's frame, and its number. */
+    everywhere = (visit) => {
+      for (let u = 0; u < NX; u++) for (let w = 0; w < NZ; w++) visit(X0 + (u + 0.5) * cell, Z0 + (w + 0.5) * cell, u * NZ + w);
+    },
+    shore = new Float32Array(NX * NZ),
+    water = new Float32Array(NX * NZ);
+  everywhere((x, z, k) => {
+    shore[k] = C.coast(x, z).shore;
+    water[k] = C.water(x, z);
+  });
+  {
+    // No hole: something of the ground lies over the sea's bed everywhere from the middle to the shelf's
+    // foot (but under the house). The rule finds one triangle of its beach gone.
+    const holes = ({ top }) => {
+      let n = 0;
+      everywhere((x, z, k) => top[k] === -Infinity && shore[k] < 6.5 && C.house(x, z) > 0 && n++);
+      return n;
+    };
+    assert.equal(holes(drawn), 0, `The cuy island's ground has holes: ${holes(drawn)} cells of ${cell} show nothing.`);
+    let gone = false;
+    assert(holes(seenFrom((o, p, area) => !gone && area > 0.1 && isle.at(p[0].x, p[0].z).shore > 1 && (gone = true))) > 0 && gone, 'The hole rule does not find one triangle of the beach gone.');
+    // The ground is where the plan has it, off the floors, the walls and the water: all over the island what
+    // stands on it is placed by groundAt. (Along the stone floors and under the boardwalk it lies a little
+    // lower on purpose, and beside the lookout's wall it goes down sooner.) No puddle: where the plan has
+    // dry land, the ground is drawn over the water.
+    const strays = (h) => {
+        const s = { n: 0, off: 0, worst: 0, puddles: 0 };
+        everywhere((x, z, k) => {
+          if (shore[k] > 2.6 || water[k] < 0.12 || drawn.kind[k] === 5 || C.house(x, z) < 0.1) return;
+          const y = h(k);
+          if (y < WATER) s.puddles++;
+          if (water[k] < 0.3 || C.paving(x, z) < 0.3 || C.costaWalk(x, z) < 0.3 || C.selvaWalk(x, z) < 0.1) return;
+          const d = Math.abs(y - groundAt(x, z));
+          s.n++;
+          if (d > 0.05) s.off++;
+          s.worst = Math.max(s.worst, d);
+        });
+        return s;
+      },
+      good = (s) => s.off < 0.004 * s.n && s.puddles === 0,
+      s = strays((k) => drawn.top[k]);
+    assert(good(s) && s.n > 20000, `The cuy island's ground is drawn off its plan's: ${s.off} of ${s.n} cells by more than 0.05 (${s.worst.toFixed(2)} at the most), ${s.puddles} cells of puddle.`);
+    assert(!good(strays((k) => drawn.top[k] - 0.06)), 'The ground rule does not refuse a ground drawn 0.06 low.');
+    cuyReport += `, its ground within 0.05 of its plan on ${(100 - (100 * s.off) / s.n).toFixed(1)}%`;
+  }
+
+  /* ---------------- its water ---------------- */
+  {
+    // Open from end to end, a quarter deep: a raft a unit wide finds its way from the basin under the
+    // plaza's north rim out to 2 past the waterline at both of the moat's mouths, and one half as wide
+    // from the middle of the penguins' pool through its outlet. (`half`: how far from either bank it
+    // keeps.) The rule refuses the prototype's sea bed: the shelf as it runs along every other shore lay
+    // across all three.
+    const reaches = (at, half, height, side) => {
+        const been = new Uint8Array(NX * NZ),
+          queue = [cellAt(...at)];
+        for (been[queue[0]] = 1; queue.length; ) {
+          const k = queue.pop();
+          if (shore[k] > P.beach + 2 && side((Math.floor(k / NZ) + 0.5) * cell + X0, ((k % NZ) + 0.5) * cell + Z0)) return true;
+          for (const n of [k - 1, k + 1, k - NZ, k + NZ]) {
+            if (been[n] || water[n] > -half || height(n) > WATER - 0.25) continue;
+            been[n] = 1;
+            queue.push(n);
+          }
+        }
+        return false;
+      },
+      basin = C.polar(0.2, (C.BASIN.r0 + C.BASIN.r1) / 2),
+      ways = [
+        ['the moat\'s west mouth', basin, 0.5, (x, z) => x < -8 && z < 0],
+        ['the moat\'s east mouth', basin, 0.5, (x, z) => x > 3 && z < -8],
+        ['the penguins\' outlet', C.poolPoint(1.2, 0.05), 0.25, (x, z) => z > 8],
+      ],
+      closed = (k) => (shore[k] > 1.9 ? Math.max(drawn.top[k], shoreHeight(shore[k])) : drawn.top[k]);
+    for (const [name, at, half, side] of ways) {
+      assert(reaches(at, half, (k) => drawn.top[k], side), `Out through ${name} there is not a quarter of water all the way.`);
+      assert(!reaches(at, half, closed, side), `The water's rule does not refuse a shelf lying across ${name}.`);
+    }
+    // Between its banks nothing of the ground but the moat's bed (the bridges are the zoo's), and 1.1 or
+    // more of water from bank to bank all the way round.
+    everywhere((x, z, k) => assert(!(C.channels(x, z) < -0.3 && shore[k] < P.beach) || drawn.top[k] < WATER - 0.2, `Something of the ground stands in the moat at ${x.toFixed(2)}, ${z.toFixed(2)}.`));
+    assert(reaches(basin, 0.55, () => -1, ways[0][3]) && reaches(basin, 0.55, () => -1, ways[1][3]), 'The moat is less than 1.1 wide somewhere.');
+    // It keeps the Sierra apart: from the crest nothing but water a fifth deep or more leads anywhere off
+    // it, so its beasts stay where they are and its walks meet the others' on the bridges alone. (The
+    // rule finds a dam a quarter wide across the basin.)
+    const walkedTo = (height) => {
+      const been = new Uint8Array(NX * NZ),
+        to = cellAt(C.PLAZA.x, C.PLAZA.z),
+        queue = [cellAt(...C.polar(0.2, 8.3))];
+      for (been[queue[0]] = 1; queue.length; ) {
+        const k = queue.pop();
+        for (const n of [k - 1, k + 1, k - NZ, k + NZ]) {
+          if (n < 0 || n >= been.length || been[n] || height(n) < WATER - 0.2) continue;
+          been[n] = 1;
+          queue.push(n);
+        }
+      }
+      return been[to] === 1;
+    };
+    assert(!walkedTo((k) => drawn.top[k]), 'The Sierra can be walked to: its moat does not go all the way round.');
+    const dam = new Uint8Array(NX * NZ);
+    everywhere((x, z, k) => {
+      const { phi, r } = C.toPolar(x, z);
+      if (Math.abs(phi) * r < 0.125 && r < 6) dam[k] = 1;
+    });
+    assert(walkedTo((k) => (dam[k] ? 0.1 : drawn.top[k])), 'The moat\'s rule does not find a dam.');
+  }
+
+  /* ---------------- its walks and their floors ---------------- */
+  {
+    // The loop leaves the plaza west and comes back to it from the east; it crosses the water twice, on a
+    // bridge each time. Nowhere, on its middle or 0.42 to either side, does it climb steeper than 1 in 6
+    // over half a unit (the crest walk is its climb), and it comes level to each bridge, whose two ends
+    // are within 0.2 of a height. The arrival comes down to the jetty's deck as gently.
+    const { costa, sierra, selva } = C.LOOP,
+      arrival = [C.onAxis(1), C.onAxis(C.ARRIVAL.deck0)],
+      climb = (line, height, s) => {
+        const way = along(line, 0.1).map((p) => ({ x: p.x - p.dz * s, z: p.z + p.dx * s }));
+        let worst = 0;
+        for (let i = 0; i + 5 < way.length; i++) {
+          const run = way.slice(i, i + 6);
+          if (run.some((p) => C.channels(p.x, p.z) < 0.1)) continue;
+          worst = Math.max(worst, Math.abs(height(run[5].x, run[5].z) - height(run[0].x, run[0].z)) / Math.hypot(run[5].x - run[0].x, run[5].z - run[0].z));
+        }
+        return worst;
+      },
+      steepest = (height) => Math.max(...[costa, sierra, selva, arrival].flatMap((line) => [-0.42, 0, 0.42].map((s) => climb(line, height, s)))),
+      worst = steepest(groundAt);
+    for (const [a, b] of [[costa.at(-1), sierra[0]], [sierra.at(-1), selva[0]]]) assert(Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.02, 'The loop walk is broken where two of its parts meet.');
+    assert([costa[0], selva.at(-1)].every(([x, z]) => Math.hypot(x - C.PLAZA.x, z - C.PLAZA.z) < C.PLAZA.r), 'The loop walk does not leave the plaza and come back to it.');
+    assert(worst <= 1 / 6, `The cuy island's walks climb 1 in ${(1 / worst).toFixed(1)}.`);
+    assert(steepest((x, z) => groundAt(x, z) * 1.15) > 1 / 6, 'The climb\'s rule does not refuse a hill a seventh higher.');
+    const loop = along([...costa, ...sierra, ...selva], 0.05),
+      wet = loop.map((p) => C.channels(p.x, p.z) < 0),
+      bridges = wet.flatMap((w, i) => (w && !wet[i - 1] ? [[i, wet.indexOf(false, i)]] : [])),
+      heightAt = (i) => groundAt(loop[i].x, loop[i].z),
+      long = bridges.map(([i, j]) => Math.hypot(loop[j].x - loop[i].x, loop[j].z - loop[i].z));
+    assert(bridges.length === 2 && long.every((l) => l > 1.1 && l < 2.2), `The loop crosses the water ${bridges.length} times (${long.map((l) => l.toFixed(2)).join(' and ')} long).`);
+    for (const [i, j] of bridges) {
+      assert(Math.abs(heightAt(i - 6) - heightAt(j + 6)) <= 0.2, `A bridge runs from ${heightAt(i - 6).toFixed(2)} to ${heightAt(j + 6).toFixed(2)}.`);
+      for (const [a, b] of [[i - 14, i - 4], [j + 4, j + 14]]) assert(Math.abs(heightAt(a) - heightAt(b)) <= 0.05, 'A walk does not come level to its bridge.');
+    }
+    // Its floors are what lies on top all over their width, within 0.05 of the ground's plan: the paving
+    // of the plaza, the forecourt and the arrival, the Costa's crushed shell, the crest walk's flags and
+    // the dark strip under the boardwalk (each looked at where it is its own: off its kerbs, its ends and
+    // the coping of the pool's wall that it runs along). The rule tells a floor from the ground beside it.
+    const floors = {
+        paving: { of: ['paving', 'stone'], n: 0 },
+        costa: { of: ['sand', 'stone'], n: 0 },
+        crest: { of: ['stone'], n: 0 },
+        boardwalk: { of: ['stone'], n: 0 },
+      },
+      floorAt = (x, z, k) => {
+        const out = (x - C.PLAZA.x) * Math.sin(C.AXIS) + (z - C.PLAZA.z) * Math.cos(C.AXIS);
+        if (C.paving(x, z) < -0.08) return out < C.ARRIVAL.deck0 - 0.1 ? 'paving' : null;
+        if (C.paving(x, z) < 0.1 || water[k] < 0.7) return null;
+        if (C.inSierra(x, z)) return C.sierraWalk(x, z) < -0.08 ? 'crest' : null;
+        return C.costaWalk(x, z) < -0.08 && x < 0 ? 'costa' : C.selvaWalk(x, z) < -0.1 && C.plaza(x, z) > 0.5 ? 'boardwalk' : null;
+      },
+      wrong = [];
+    everywhere((x, z, k) => {
+      const floor = floorAt(x, z, k);
+      if (!floor) return;
+      floors[floor].n++;
+      const off = drawn.top[k] - groundAt(x, z);
+      if (!floors[floor].of.includes(KINDS[drawn.kind[k]]) || off < -0.03 || off > 0.07) wrong.push(`${floor}: ${KINDS[drawn.kind[k]]} ${off.toFixed(2)} at ${x.toFixed(2)}, ${z.toFixed(2)}`);
+    });
+    assert(Object.values(floors).every((f) => f.n > 500), `A floor of the cuy island's was hardly looked at: ${Object.entries(floors).map(([n, f]) => `${n} ${f.n}`).join(', ')}.`);
+    assert.equal(wrong.length, 0, `Something other than their floors lies on the cuy island's walks, or the floors lie off the ground, at ${wrong.length} cells: ${wrong.slice(0, 4).join('; ')}.`);
+    assert(kindAt(4, 5.2) === 'grass' && kindAt(-4, 6.2) === 'sand' && kindAt(...C.polar(0.2, 10)) === 'grass', 'The floors\' rule cannot tell the ground from a floor.');
+    cuyReport += `, its walks 1 in ${(1 / worst).toFixed(1)} at the steepest`;
+  }
+
+  /* ---------------- its rocks ---------------- */
+  {
+    // The north shore's boulders stand in groups with open shore between them, never an even chain (the
+    // owner's word on the tropic island's first ones): three groups or more, not all of one size, 2 or
+    // more of bare shore between any two, the biggest rock three times the smallest or more. The rule
+    // refuses the same rocks set out evenly. And none stands on a walk.
+    const list = createCuyLand({ library: createCityMaterials(), material: () => null, season: 'summer', land: new T.Group(), lamps: [], clocks: [], animated: [] }).rocks(),
+      headland = C.CUY_ROCKY[0].bearing,
+      north = list.filter((q) => Math.abs(plan.angleDiff(Math.atan2(q.x, q.z), headland)) < 0.75 && C.coast(q.x, q.z).shore > 0.5),
+      gap = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) - Math.max(a.r[0], a.r[2]) - Math.max(b.r[0], b.r[2]),
+      grouped = (rocks) => {
+        const groups = [];
+        for (const q of rocks) {
+          const near = groups.filter((g) => g.some((o) => gap(o, q) < 0.4));
+          for (const g of near) groups.splice(groups.indexOf(g), 1);
+          groups.push([...near.flat(), q]);
+        }
+        return {
+          counts: groups.map((g) => g.length),
+          bare: Math.min(...groups.flatMap((g, i) => groups.slice(i + 1).map((h) => Math.min(...g.flatMap((a) => h.map((b) => gap(a, b))))))),
+          sizes: Math.max(...rocks.map((q) => q.r[0])) / Math.min(...rocks.map((q) => q.r[0])),
+        };
+      },
+      natural = (g) => g.counts.length >= 3 && new Set(g.counts).size > 1 && g.bare >= 2 && g.sizes >= 3,
+      evenly = north.map((q, i) => {
+        const [x, z] = isle.shorePoint(headland + 0.7 * ((2 * i) / (north.length - 1) - 1), 1.5);
+        return { ...q, x: x - P.x, z: z - P.z };
+      }),
+      g = grouped(north);
+    assert(natural(g), `The cuy island's northern rocks stand in groups of ${g.counts.join(', ')}, ${g.bare.toFixed(2)} apart at the least, the biggest ${g.sizes.toFixed(1)} times the smallest.`);
+    assert(!natural(grouped(evenly)), 'The rocks\' rule does not refuse an even chain.');
+    for (const q of list) assert([C.costaWalk, C.sierraWalk, C.selvaWalk, C.paving].every((walk) => walk(q.x, q.z) > 0.7 * Math.min(q.r[0], q.r[2])), `A rock stands on a walk of the cuy island's at ${q.x.toFixed(2)}, ${q.z.toFixed(2)}.`);
+    cuyReport += `, its ${list.length} rocks (the north shore's in groups of ${g.counts.join(', ')})`;
+  }
+
+  /* ---------------- its groups, phases, materials and budget ---------------- */
+  // In groups of its own like the tropic island's: its ground ('cuy-land') in the town, its house's model
+  // at its middle, what stands on it ('cuy-garden') and its keeper ('cuy-figures'); each built, and each
+  // batched, right after the tropic island's own, so nothing of the town moves in its random sequence.
+  // The phases' limits are for the ground alone, about three times what it takes at the limits' pace
+  // (55 to 104 ms and 4 to 6, at loads of 8 to 40 on 15 cores); the zoo's own phases are reported, and
+  // take theirs when their parts are final.
+  assert(land.name === 'cuy-land' && land.parent === city && land.position.lengthSq() === 0, 'The cuy island\'s ground is not a group of its own in the town.');
+  for (const [before, after] of [['tropic ground', 'cuy ground'], ['tropic garden', 'cuy garden'], ['batch tropic', 'batch cuy'], ['batch tropic building', 'batch cuy garden'], ['batch cuy garden', 'batch cuy building']]) assert.equal(phaseNames[phaseNames.indexOf(before) + 1], after, `'${after}' does not come right after '${before}'.`);
+  for (const [name, limit] of [['cuy ground', 240], ['batch cuy', 30]]) inTime(`The '${name}' phase`, phaseTimes.get(name), limit);
+  const parts = island.groups();
+  assert(parts[0] === land && parts.includes(models.get('cuy-island').root) && parts.includes(model.cuyGarden) && parts.includes(model.cuyFigures) && new Set(parts).size === parts.length, 'The cuy island does not take its ground, its house, its zoo and its keeper with it.');
+  for (const g of [models.get('cuy-island').root, model.cuyGarden, model.cuyFigures]) assert(g.position.equals(new T.Vector3(P.x, 0, P.z)) && g.rotation.y === 0, `${g.name} does not stand at the cuy island's middle, unturned.`);
+  {
+    // Its ground: at most six meshes and 20,000 triangles (19,953 as set; the prototype's was 34,391 in
+    // eight): the greens' grass, the sand, the floors' stone and the plaza's paving, which cast nothing,
+    // the stone of its walls and rocks, which casts, and its foam. All of it batched with a surface kind,
+    // one-sided and opaque, cutting no holes, its shade in its vertices' colours; but the foam, which is
+    // drawn as the shore's is, over the sea, in the shore's foam's own material.
+    let triangles = 0;
+    const meshes = [];
+    land.traverse((o) => o.isMesh && meshes.push(o));
+    for (const o of meshes) {
+      triangles += trianglesOf(o);
+      if (o === tide) continue;
+      const m = o.material;
+      assert(['grass', 'sand', 'stone', 'paving'].includes(m.userData.surfaceKind) && m.vertexColors && o.receiveShadow, `${m.name} on the cuy island has no surface kind of its ground's, is not batched or takes no shadow.`);
+      assert(m.side !== T.DoubleSide && !m.transparent && m.opacity === 1 && !m.alphaTest && !patchedShader(m).fragmentShader.includes('discard'), `${m.name} on the cuy island is two-sided, see-through or cuts holes.`);
+      assert(!o.castShadow || m.userData.surfaceKind === 'stone', `${m.name} of the cuy island's ground casts a shadow.`);
+    }
+    assert(meshes.length <= 6 && triangles <= 20000, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
+    assert(tide.material === model.land.getObjectByName('tide-foam').material && tide.renderOrder === 3 && !tide.castShadow, 'The cuy island\'s foam is not drawn as the shore\'s is.');
+    // Nothing of it in another ground's batch.
+    let strange = 0;
+    for (const other of [model.land, model.tropicLand]) each(other, (p) => p.x > span.x0 - 2 && p.x < span.x1 + 2 && p.z > span.z0 - 2 && p.z < span.z1 + 2 && isle.on(p.x, p.z, 2) && strange++);
+    assert.equal(strange, 0, 'Something of the cuy island is in another ground\'s batch.');
+    // Its colours are as muted as the town's: each no more saturated than its family there (the greens
+    // the lawns', the sands and earths the beach's, stone and kerbs the pavement's; its accents, the
+    // plaza's inlay, half as strong again at the most).
+    const most = (names) => Math.max(...names.map((n) => hsv(palette[n]).s)),
+      families = {
+        [most(['grass', 'grassLight', 'grassDark', 'lawnPad'])]: ['lawn', 'meadow', 'puna', 'punaTop', 'forest', 'forestDeep'],
+        [most(['sand', 'sandWet'])]: ['desert', 'ripple', 'shell', 'shellKerb', 'earth', 'square', 'warm'],
+        [most(['pavement', 'kerb', 'plazaDark'])]: ['plaza', 'kerb', 'sett', 'settDark', 'andesite', 'cream'],
+      };
+    for (const [limit, names] of Object.entries(families)) for (const name of names) for (const c of [CUY_LOOK[name]].flat()) assert(hsv(c).s <= Number(limit) + 1e-9, `The cuy island's ${name} (${c}) is more saturated (${hsv(c).s.toFixed(2)}) than its family (${Number(limit).toFixed(2)}).`);
+    cuyReport = `its ground ${meshes.length} meshes and ${triangles} triangles${cuyReport}`;
+  }
+  {
+    // It is built in steps (cuyGroundSteps) that hand the page back between them, none over 8 ms at the
+    // limits' pace (each at its fastest of three runs); nothing of it reaches the ground masks before the
+    // last of them, so it can be built out of sight, late, a step a frame. Built so on its own, beside
+    // nothing, it is the town's to the last corner; hidden meanwhile, it leaves nothing on the sea.
+    const alone = () => {
+        const library = createCityMaterials(),
+          ctx = { library, material: library.material, season: 'summer', land: new T.Group(), lamps: [], clocks: [], animated: [] },
+          masks = { image: { data: new Uint8Array(MASK_SIZE * MASK_SIZE * 4), width: MASK_SIZE, height: MASK_SIZE }, needsUpdate: false },
+          made = createCuyLand(ctx),
+          group = new T.Group();
+        return { made, masks, handle: made.cuyHandle(group, { foam: tide, masks }) };
+      },
+      runs = [];
+    let kept;
+    for (let run = 0, before = yardstick(); run < 3; run++) {
+      const { made, masks, handle } = (kept = alone()),
+        times = [],
+        steps = made.cuyGroundSteps(handle);
+      let early = false;
+      if (run === 2) handle.setShown(false);
+      for (;;) {
+        const begin = performance.now(),
+          done = steps.next().done;
+        times.push(performance.now() - begin);
+        if (done) break;
+        if (times.length % 8 === 0) early ||= masks.image.data.some((b) => b !== 0);
+      }
+      const after = yardstick();
+      runs.push(times.map((ms) => atPace(ms, before, after)));
+      before = after;
+      assert(run === 2 ? masks.image.data.every((b) => b === 0) : masks.image.data.some((b) => b !== 0), run === 2 ? 'Built hidden, the cuy island leaves its shallows on the sea.' : 'The cuy island\'s shallows are not laid.');
+      assert(!early, 'The cuy island\'s build writes on the ground masks before its end.');
+    }
+    const slowest = Math.max(...runs[0].map((_, k) => Math.min(...runs.map((r) => r[k].paced)))),
+      whole = Math.min(...runs.map((r) => r.reduce((s, t) => s + t.paced, 0)));
+    assert(runs[0].length >= 60 && runs.every((r) => r.length === runs[0].length) && slowest <= 8, `The cuy island's ground is built in ${runs[0].length} steps, the longest ${slowest.toFixed(1)} ms at the limits' pace.`);
+    const corners = (root, skip) => {
+      const by = {};
+      root.updateMatrixWorld(true);
+      root.traverse((o) => {
+        if (!o.isMesh || o.name === 'cuy-foam') return;
+        const kind = o.material.userData.surfaceKind + (o.castShadow ? ' built' : ''),
+          at = o.geometry.attributes.position,
+          sum = (by[kind] ??= [0, 0, 0, 0]);
+        for (let i = 0; i < (o.geometry.index?.count ?? at.count); i++) {
+          v.fromBufferAttribute(at, o.geometry.index ? o.geometry.index.getX(i) : i).applyMatrix4(o.matrixWorld);
+          sum[0]++;
+          sum[1] += v.x;
+          sum[2] += v.y;
+          sum[3] += v.z;
+        }
+      });
+      return by;
+    };
+    const [own, town] = [corners(kept.handle.land), corners(land)];
+    assert.deepEqual(Object.keys(own).sort(), Object.keys(town).sort());
+    for (const [kind, sum] of Object.entries(own)) assert(sum[0] === town[kind][0] && sum.every((n, i) => Math.abs(n - town[kind][i]) < 1e-3 * sum[0] ** 0.5), `Built on its own, the cuy island's ${kind} is not the town's.`);
+    cuyReport += `, built in ${runs[0].length} steps (${whole.toFixed(0)} ms in all, the longest ${slowest.toFixed(1)})`;
+  }
+
+  /* ---------------- its shallows and its tide line ---------------- */
+  const N = MASK_SIZE,
+    texel = (2 * MASK_EXTENT) / N,
+    data = model.groundMasks.image.data,
+    S = CUY_SHALLOWS,
+    texelAt = (k) => [-MASK_EXTENT + (((k >> 2) % N) + 0.5) * texel, -MASK_EXTENT + (Math.floor((k >> 2) / N) + 0.5) * texel],
+    tint = (x, z) => data[(Math.floor((z + MASK_EXTENT) / texel) * N + Math.floor((x + MASK_EXTENT) / texel)) * 4 + 1] / 255;
+  {
+    // The masks reach past its shallows by four texels or more. Its ring: about full at the sandy
+    // waterline, S.rocky's by its rocks, nothing 0.4 past its width out; tinted in the moat and the pool
+    // too, but no other channel of the masks over the island (its ground takes no mask shade).
+    assert(MASK_EXTENT >= Math.max(span.x1, -span.x0, span.z1, -span.z0) + S.width + 4 * texel, `The ground masks (to ${MASK_EXTENT}) stop short of the cuy island's shallows.`);
+    const at = { sand: [], rocks: [] };
+    for (let k = 0; k < 240; k++) {
+      const bearing = (k / 240) * 2 * Math.PI,
+        rocky = isle.rockiness(bearing),
+        out = rocky === 1 ? S.rocky.width : rocky === 0 ? S.width : null,
+        [x, z] = isle.shorePoint(bearing, P.beach);
+      if (out === null || C.water(x - P.x, z - P.z) < 1) continue;
+      const far = isle.shorePoint(bearing, P.beach + out + 0.4);
+      assert(tint(...far) < 0.02, `The cuy island's shallows reach past ${out} at bearing ${bearing.toFixed(2)}.`);
+      at[rocky ? 'rocks' : 'sand'].push(tint(x, z));
+    }
+    const mean = (list) => list.reduce((s, t) => s + t, 0) / list.length;
+    assert(at.sand.length > 40 && mean(at.sand) > 0.88 && at.rocks.length > 20 && Math.abs(mean(at.rocks) - S.rocky.strength) < 0.15, `The cuy island's shallows at its waterline are ${mean(at.sand).toFixed(2)} on the sand and ${mean(at.rocks).toFixed(2)} by the rocks.`);
+    for (const [x, z] of [C.polar(0.2, 3.7), C.poolPoint(0.4, 0.1), C.poolPoint(-1.9, 0.1)]) assert(tint(x + P.x, z + P.z) > 0.45, `The water inside the cuy island is not tinted at ${x.toFixed(1)}, ${z.toFixed(1)}.`);
+    for (let k = 0; k < data.length; k++) if (k % 4 !== 1 && data[k] && isle.on(...texelAt(k), 2)) assert.fail(`The ground masks shade the cuy island (channel ${k % 4}).`);
+  }
+  {
+    // Its tide line: a mesh of its own in three runs, from each mouth round to the next, of two bands: the
+    // near one along the water's edge, the thinner outer one half a unit off it. Every end fades to
+    // nothing, inside a mouth or the pool's outlet, so no line crosses one; and the near one wobbles no
+    // sharper than the town's own (as the tropic island's is held). The rule refuses a run cut off short.
+    const at = tide.geometry.attributes.position,
+      alpha = tide.geometry.attributes.color,
+      index = tide.geometry.index,
+      bands = [];
+    let start = 0;
+    for (let i = 0; i < index.count; i += 6) {
+      if (index.getX(i) !== start + 2 * ((i / 6) - bands.reduce((n, b) => n + b.length - 1, 0))) assert.fail('The cuy island\'s foam is not laid as strips.');
+      const next = i + 6 < index.count ? index.getX(i + 6) : Infinity;
+      if (next !== index.getX(i) + 2) {
+        const end = index.getX(i) + 2;
+        bands.push(Array.from({ length: (end - start) / 2 + 1 }, (_, k) => start + 2 * k));
+        start = next;
+      }
+    }
+    const local = (i) => [at.getX(i) - P.x, at.getZ(i) - P.z],
+      middle = (i) => local(i).map((q, k) => (q + local(i + 1)[k]) / 2),
+      /** How far off the water's edge the line's middle lies there, in units. */
+      offEdge = ([x, z]) => {
+        const e = 0.02,
+          w = C.shoreWidth(x, z);
+        return (w - 2.9) / Math.hypot((C.shoreWidth(x + e, z) - C.shoreWidth(x - e, z)) / (2 * e), (C.shoreWidth(x, z + e) - C.shoreWidth(x, z - e)) / (2 * e));
+      },
+      wobble = (i) => 0.5 * (0.12 * Math.sin(i * 1.7) + 0.08 * Math.sin(i * 4.3)),
+      town = Math.max(...Array.from({ length: 220 }, (_, i) => Math.abs(wobble(i + 1) - wobble(i)) / 0.897)),
+      near = bands.filter((_, k) => k % 2 === 0),
+      ends = (band) => [band[0], band.at(-1)].every((i) => alpha.getW(i) < 1e-6 && alpha.getW(i + 1) < 1e-6 && C.water(...middle(i)) < 0.35);
+    assert(bands.length === 6 && alpha.itemSize === 4 && bands.every(ends), `The cuy island's foam is ${bands.length} bands, or one ends on the open shore.`);
+    assert(!near.some((b) => ends(b.slice(6)) || ends(b.slice(0, -6))), 'The tide line\'s rule does not refuse a line cut off short.');
+    let steepest = 0,
+      off = 0;
+    for (const band of near) {
+      let last;
+      for (const q of band.filter((i) => alpha.getW(i) > 0.05).map(middle)) {
+        off = Math.max(off, Math.abs(offEdge(q)));
+        const far = last ? Math.hypot(q[0] - last[0], q[1] - last[1]) : Infinity;
+        // (Its stops stand close round the mouths' corners: measured over 0.4 or more.)
+        if (far < 0.4) continue;
+        if (last) steepest = Math.max(steepest, Math.abs(offEdge(q) - offEdge(last)) / far);
+        last = q;
+      }
+    }
+    for (let i = 0; i < at.count; i++) assert(Math.abs(at.getY(i) - WATER - 0.006) < 1e-6 && (alpha.getW(i) < 0.05 || !(shore[cellAt(...local(i))] < P.beach && C.channels(...local(i)) < -0.45)), 'The cuy island\'s foam is off the water, or lies in its moat.');
+    assert(off <= 0.16 && steepest <= town * 1.05, `The cuy island's tide line strays ${off.toFixed(2)} from the water's edge and wobbles ${steepest.toFixed(2)} a unit, the town's ${town.toFixed(2)}.`);
+    cuyReport += `, its tide line ${steepest.toFixed(2)} a unit at its steepest (the town's ${town.toFixed(2)})`;
+  }
+
+  /* ---------------- setShown: all of it goes, and comes back exactly ---------------- */
+  {
+    const shownBytes = data.slice(),
+      tropicIsland = model.sea.get('tropic-island'),
+      onIt = [C.polar(0.2, 9.9), [-4.4, 5.4], [6.5, 1.5]].map(([x, z]) => [x + P.x, z + P.z]),
+      pick = ([x, z]) => {
+        ray.set(new T.Vector3(x, 40, z), new T.Vector3(0, -1, 0));
+        return pickTarget(ray, models, model.parkHit);
+      },
+      same = (a, b) => a.every((n, k) => n === b[k]),
+      gone = () => parts.every((g) => !g.visible);
+    assert(model.sea.get('cuy-island') === island && island.shown() && parts.every((g) => g.visible), 'The cuy island is not shown as built, or is not one of the sea\'s islands.');
+    for (const p of onIt) assert.equal(pick(p), 'cuy-island', `Pointing at the cuy island at ${p.map((n) => n.toFixed(1)).join(', ')} finds ${String(pick(p))}.`);
+    island.setShown(false);
+    assert(!island.shown() && gone(), 'Hidden, some of the cuy island is still drawn.');
+    for (const p of onIt) assert.equal(pick(p), null, `Hidden, the cuy island still answers the pointer at ${p.map((n) => n.toFixed(1)).join(', ')}.`);
+    // Hidden, its shallows are gone and nothing else changed: only their channel, round the island, and
+    // there it is nought. Every texel of them lies within their width (and a texel) of its waterline.
+    const hiddenBytes = data.slice(),
+      ring = [],
+      sea = [];
+    for (let k = 0; k < data.length; k++) {
+      if (k % 4 === 1 && data[k] > 0) sea.push(texelAt(k));
+      if (data[k] === shownBytes[k]) continue;
+      const [x, z] = texelAt(k);
+      assert(k % 4 === 1 && data[k] === 0 && isle.distance(x, z) < S.width + texel, 'Hiding the cuy island changes the masks elsewhere, or leaves a ring off its coast.');
+      ring.push([x, z]);
+    }
+    assert(ring.length > 1000, `The cuy island's shallows are ${ring.length} texels.`);
+    // Deep water between it and its neighbours: 3 or more between its shallows and anything else's.
+    let gap = Infinity;
+    const others = sea.filter(([x, z]) => x > span.x0 - 12 && x < span.x1 + 12 && z > span.z0 - 12 && z < span.z1 + 12);
+    for (const [x, z] of ring) for (const [sx, sz] of others) gap = Math.min(gap, Math.hypot(sx - x, sz - z));
+    assert(gap >= 3, `Only ${gap.toFixed(2)} of deep water between the cuy island's shallows and the town's.`);
+    // The two islands of the sea go and come in any order, and neither leaves its mark on the other's.
+    tropicIsland.setShown(false);
+    const none = data.slice();
+    island.setShown(true);
+    tropicIsland.setShown(true);
+    assert(island.shown() && parts.every((g) => g.visible) && same(data, shownBytes), 'Shown again after the tropic island was hidden, the cuy island is not all back as it was.');
+    tropicIsland.setShown(false);
+    island.setShown(false);
+    assert(same(data, none), 'Hidden in the other order, the two islands leave the sea another way.');
+    tropicIsland.setShown(true);
+    assert(same(data, hiddenBytes) && gone(), 'The tropic island brings some of the cuy island back with it.');
+    // A group joined to it goes and comes with it, joined while hidden or shown.
+    const extra = new T.Group();
+    island.join(extra);
+    assert(!extra.visible, 'A group joined to the hidden cuy island is shown.');
+    island.setShown(true);
+    assert(extra.visible && same(data, shownBytes), 'The cuy island does not come back as it was, or not with what was joined to it.');
+    for (const p of onIt) assert.equal(pick(p), 'cuy-island', 'Shown again, the cuy island does not answer the pointer.');
+    parts.splice(parts.indexOf(extra), 1);
+    cuyReport += `, its shallows ${ring.length} texels (${gap.toFixed(1)} of deep water from any other's)`;
+  }
+
+  /* ---------------- CUY_EXTENT and CUY_SEEN: how it is framed, and what of it can be on screen ---------------- */
+  {
+    // As the tropic island's: CUY_EXTENT frames all of it that stands on the island and on its jetty (at
+    // or over the water, inside the waterline or over the deck), CUY_SEEN all of it, its shelf, its foam
+    // and its shallows with it, from every side and at every pitch (the camera projects orthographically).
+    const deck = (x, z) => {
+        const t = x * Math.sin(C.AXIS) + z * Math.cos(C.AXIS) - (C.PLAZA.x * Math.sin(C.AXIS) + C.PLAZA.z * Math.cos(C.AXIS)),
+          s = (x - C.PLAZA.x) * Math.cos(C.AXIS) - (z - C.PLAZA.z) * Math.sin(C.AXIS);
+        return t > 0 && t <= C.ARRIVAL.deck1 + 0.1 && Math.abs(s) <= C.ARRIVAL.half + 0.1;
+      },
+      // (What stands inside the ring that both hold from the water to over its crowns is inside their
+      // boxes from every side: only the rest is looked at from each.)
+      crowns = CUY_EXTENT.filter((p) => p.y === 4.6),
+      inside = (p) => p.y >= WATER && p.y <= 4.6 && crowns.every((a, k) => ((b) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x))(crowns[(k + 1) % crowns.length]) * turn > 1e-6),
+      turn = Math.sign(((a, b) => (b.x - a.x) * (P.z - a.z) - (b.z - a.z) * (P.x - a.x))(crowns[0], crowns[1])),
+      seen = [],
+      onIt = [];
+    let all = 0;
+    assert(crowns.length >= 24 && crowns.every((c) => CUY_EXTENT.some((p) => p.y === WATER && p.x === c.x && p.z === c.z)), 'CUY_EXTENT is not a ring round the waterline, at the water and over its crowns.');
+    for (const g of parts)
+      each(g, (p) => {
+        all++;
+        if (inside(p)) return;
+        seen.push(p.x, p.y, p.z);
+        if (p.y >= WATER && (isle.distance(p.x, p.z) <= 0 || deck(p.x - P.x, p.z - P.z))) onIt.push(p.x, p.y, p.z);
+      });
+    for (let k = 1; k < data.length; k += 4) if (data[k] > 0 && isle.distance(...texelAt(k)) < 6) seen.push(texelAt(k)[0], WATER, texelAt(k)[1]);
+    const missed = { seen: 0, extent: 0 };
+    let views = 0;
+    for (let k = 0; k < 24; k++)
+      for (const pitch of [0.4, 0.52, 0.744, 1.0, 1.35, Math.PI / 2]) {
+        const b = (k * Math.PI) / 12,
+          d = new T.Vector3(Math.sin(b) * Math.cos(pitch), Math.sin(pitch), Math.cos(b) * Math.cos(pitch)),
+          right = new T.Vector3(Math.cos(b), 0, -Math.sin(b)),
+          up = new T.Vector3().crossVectors(d, right);
+        for (const [name, bound, points] of [['seen', CUY_SEEN, seen], ['extent', CUY_EXTENT, onIt]]) {
+          const xs = bound.map((e) => e.dot(right)),
+            ys = bound.map((e) => e.dot(up)),
+            [x0, x1, y0, y1] = [Math.min(...xs) - 1e-6, Math.max(...xs) + 1e-6, Math.min(...ys) - 1e-6, Math.max(...ys) + 1e-6];
+          for (let i = 0; i < points.length; i += 3) {
+            const x = points[i] * right.x + points[i + 2] * right.z,
+              y = points[i] * up.x + points[i + 1] * up.y + points[i + 2] * up.z;
+            if (x < x0 || x > x1 || y < y0 || y > y1) missed[name]++;
+          }
+        }
+        views++;
+      }
+    assert(all > 50000 && onIt.length > 300 && seen.length > onIt.length, `The check looks at ${all} points of the cuy island, ${onIt.length / 3} of them by its edge.`);
+    assert.equal(missed.seen, 0, `CUY_SEEN's box on screen misses ${missed.seen} points of the cuy island over ${views} views.`);
+    assert.equal(missed.extent, 0, `CUY_EXTENT's box on screen misses ${missed.extent} points of what stands on the cuy island over ${views} views.`);
+    assert(CUY_EXTENT.every((e) => CUY_SEEN.some((p) => p.equals(e))), 'CUY_SEEN leaves out some of CUY_EXTENT.');
+    // And they are no bigger than it: at the water CUY_EXTENT's box is the waterline's, but for the jetty's head.
+    const box = new T.Box3().setFromPoints(CUY_EXTENT.filter((p) => p.y === WATER)),
+      head = [-1, 1].map((s) => C.onAxis(C.ARRIVAL.deck1 + 0.1, s * (C.ARRIVAL.half + 0.1)));
+    assert(Math.abs(box.min.x - span.x0) < 1e-6 && Math.abs(box.max.x - span.x1) < 1e-6 && Math.abs(box.min.z - span.z0) < 1e-6 && Math.abs(box.max.z - Math.max(span.z1, ...head.map(([, z]) => z + P.z))) < 1e-6, 'CUY_EXTENT at the water is not the waterline and the jetty\'s head.');
+    assert(HIT, 'The cuy island is not one of the scene\'s sea neighbours.');
+  }
+
+  /* ---------------- the pointer ---------------- */
+  {
+    // Its ground is the cuy island's: from the four Rotate stops and its file's bearing a ray onto its
+    // land or its beach finds it, and the open sea 1.5 past its waterline does not.
+    const root = models.get('cuy-island').root;
+    let found = 0;
+    for (const bearing of [...stops, file]) {
+      const back = backOf(bearing);
+      for (let k = 0; k < 20; k++)
+        for (const width of [-4, 1.2]) {
+          const on = (k / 20) * 2 * Math.PI,
+            [x, z] = isle.shorePoint(on, width),
+            y = heightOf(x - P.x, z - P.z);
+          if (y < WATER) continue;
+          ray.set(new T.Vector3(x, y, z).addScaledVector(back, 80), back.clone().negate());
+          // (Something of the town in front of it on that ray would rightly answer instead.)
+          const first = ray.intersectObjects([...[...models.values()].map((m) => m.root), land], true)[0];
+          if (first && first.point.distanceTo(new T.Vector3(x, y, z)) > 0.6) continue;
+          assert.equal(pickTarget(ray, models, model.parkHit), 'cuy-island', `Pointing at the cuy island at ${x.toFixed(2)}, ${z.toFixed(2)} from bearing ${bearing.toFixed(2)} finds no cuy island.`);
+          found++;
+        }
+      for (const p of isle.outline(1.5, 24)) {
+        ray.set(new T.Vector3(p.x, WATER, p.z).addScaledVector(back, 80), back.clone().negate());
+        if (ray.intersectObjects([root, land, model.cuyGarden], true)[0]) continue;
+        assert.notEqual(pickTarget(ray, models, model.parkHit), 'cuy-island', `Pointing at the sea at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} from bearing ${bearing.toFixed(2)} finds the cuy island.`);
+      }
+    }
+    assert(found > 80, `The pointer found the cuy island at only ${found} points.`);
+  }
+
+  /* ---------------- clearances: the town's shore and everything that moves ---------------- */
+  {
+    // The island as points: its waterline, and what of it stands out of the water, one corner of it to
+    // each half-unit block (its jetty and its boats reach past the waterline).
+    const blocks = new Map(isle.outline(0, 240).map((p, i) => [i, new T.Vector3(p.x, WATER, p.z)]));
+    for (const g of parts)
+      each(g, (p) => {
+        const block = `${Math.round(p.x * 2)},${Math.round(p.y * 2)},${Math.round(p.z * 2)}`;
+        if (p.y >= WATER && !blocks.has(block)) blocks.set(block, p.clone());
+      });
+    const body = [...blocks.values()];
+    const nearest = (x, y, z) => {
+        let best = Infinity;
+        for (const p of body) best = Math.min(best, (p.x - x) ** 2 + (y === null ? 0 : (p.y - y) ** 2) + (p.z - z) ** 2);
+        return Math.sqrt(best);
+      },
+      coast = Math.min(...isle.outline(0, 240).map((p) => plan.distanceToPolyline([p.x, p.z], plan.islandOutline, true))) - 3.3,
+      [rockX, rockZ] = plan.lighthouseRock,
+      // (The beam's reach along its slant, as the tropic island's block has it.)
+      beam = Math.min(...body.map((p) => Math.hypot(p.x - rockX, p.z - rockZ))) - Math.hypot(18, 3.6),
+      { createGulls } = await load('city-atmosphere'),
+      birds = createGulls(),
+      gaps = { boat: Infinity, gulls: Infinity, balloon: Infinity, plane: Infinity },
+      // The balloon's lap turns with the idle drift about each view's middle.
+      centres = [[0, 0], [-3.5, -13.5], [plan.AIRPORT.x, plan.AIRPORT.z], [plan.SKY.x, plan.SKY.z], [plan.TROPIC.x, plan.TROPIC.z], [P.x, P.z]];
+    for (let t = 0; t < 900; t += 1.5) {
+      const boat = plan.boatPose(t);
+      gaps.boat = Math.min(gaps.boat, nearest(boat.x, null, boat.z) - 2.1);
+      birds.update(t, 1);
+      for (const g of birds.object.children) gaps.gulls = Math.min(gaps.gulls, nearest(g.position.x, g.position.y, g.position.z));
+      balloon.update(t, 0);
+      const b = balloon.object.position;
+      for (const [cx, cz] of centres)
+        for (const drift of [-0.16, 0, 0.16]) {
+          const [c, s] = [Math.cos(drift), Math.sin(drift)],
+            x = cx + (b.x - cx) * c + (b.z - cz) * s,
+            z = cz - (b.x - cx) * s + (b.z - cz) * c;
+          for (const y of [b.y, b.y + 2.5, b.y + 5.06]) gaps.balloon = Math.min(gaps.balloon, nearest(x, y, z) - 1.6);
+        }
+    }
+    balloon.update(0, 0);
+    birds.dispose();
+    for (let t = 0; t < plan.PLANE_LOOP; t += 0.5) {
+      const p = plan.planePose(t);
+      if (p.visible) gaps.plane = Math.min(gaps.plane, nearest(p.x, p.y + plan.PLANE.axis, p.z));
+    }
+    assert(coast >= 11.5, `The cuy island is ${coast.toFixed(1)} from the town's waterline.`);
+    assert(beam >= 2, `The lighthouse beam comes within ${beam.toFixed(2)} of the cuy island.`);
+    for (const [name, least] of Object.entries({ boat: 5, gulls: 10, balloon: 12, plane: 30 })) assert(gaps[name] >= least, `The ${name} comes within ${gaps[name].toFixed(1)} of the cuy island (${least} at least).`);
+    let islandMeshes = 0,
+      islandTriangles = 0;
+    for (const g of parts) g.traverse((o) => o.isMesh && (islandMeshes++, (islandTriangles += trianglesOf(o))));
+    cuyReport = `the cuy island off the east shore (${cuyReport}; the whole of it ${islandMeshes} meshes and ${islandTriangles} triangles; ${coast.toFixed(1)} of open water from the town's waterline, the lighthouse beam ${beam.toFixed(1)} clear, the boat ${gaps.boat.toFixed(1)}, the gulls ${gaps.gulls.toFixed(1)}, the balloon ${gaps.balloon.toFixed(1)}, the plane ${gaps.plane.toFixed(1)}; its phases ${['cuy ground', 'cuy garden', 'batch cuy', 'batch cuy garden', 'batch cuy building'].map((n) => `${n} ${Math.round(phaseTimes.get(n).paced)}`).join(', ')} ms at the limits' pace)`;
+  }
+}
 // SDE4 (town-sde4's buildSde4), the tropic island's building, built here on its own, and the town's
 // own copy held to it (the same parts batched to the same meshes and triangles, the same plan and
 // height handed back). It builds into a group in the island's frame (its model's root: the island's
@@ -13360,5 +14095,5 @@ let filipReport = '';
   }
 }
 console.log(
-  `Town checks passed: ${buildings.length} sites (8 on the island, the airport on its own island off the north shore, with its road, causeway, Departures Hall, hangar and a plane on its stand, the sky island off the north-west headland: ${skyReport}, and ${tropicReport}; and ${filipReport}), ${districts.length} plan districts above the paving around their places, ${trees.length} trees off the streets, a boat that stays afloat, ${meshes} meshes / ${Math.round(triangles)} triangles built in ${Math.round(ms)} ms (or in ${phaseNames.length + 1} phases of at most ${Math.round(longestPhase)} ms), one shell per building with a fitted close-up, clickable buildings that answer for what the pointer is on, open sea, a lighthouse beam that stays over it, windows lit pane by pane that go out one at a time through the night, a balloon out over the shore, traffic signals in the UK sequence that the tram and the cyclist stop for at red and go on at green, trees that keep the season and a low golden-hour sun.`,
+  `Town checks passed: ${buildings.length} sites (8 on the island, the airport on its own island off the north shore, with its road, causeway, Departures Hall, hangar and a plane on its stand, the sky island off the north-west headland: ${skyReport}, ${tropicReport}, and ${cuyReport}; and ${filipReport}), ${districts.length} plan districts above the paving around their places, ${trees.length} trees off the streets, a boat that stays afloat, ${meshes} meshes / ${Math.round(triangles)} triangles built in ${Math.round(ms)} ms (or in ${phaseNames.length + 1} phases of at most ${Math.round(longestPhase)} ms), one shell per building with a fitted close-up, clickable buildings that answer for what the pointer is on, open sea, a lighthouse beam that stays over it, windows lit pane by pane that go out one at a time through the night, a balloon out over the shore, traffic signals in the UK sequence that the tram and the cyclist stop for at red and go on at green, trees that keep the season and a low golden-hour sun.`,
 );

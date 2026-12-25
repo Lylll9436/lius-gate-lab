@@ -118,8 +118,6 @@ const h = {
   models,
   parkHit,
   skyPick: { hit: skyHit, root: skyRoot },
-  // The tropic island in view (followIslands; hidden, setShown hides its building's root with it).
-  tropicShown: true,
   labels,
   hover: api.hoverPointer(),
   width: 800,
@@ -228,9 +226,8 @@ for (const id of [...models.keys(), 'corner-park', 'sky-island']) {
 for (const { id, name } of seaIslands) {
   const on = eventAt(id),
     others = seaIslands.filter((other) => other.id !== id),
-    // (Hidden as the scene hides it: for the tropic island, its flag and its building's root together.)
+    // (Hidden as the scene hides it: its land builder's setShown hides its building's root with it.)
     show = (shown) => {
-      if (id === 'tropic-island') h.tropicShown = shown;
       models.get(id).root.visible = shown;
     };
   emit('pointermove', on);
