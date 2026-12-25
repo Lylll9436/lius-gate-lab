@@ -566,6 +566,8 @@ function boulder(s: Sheet, o: Rock) {
 /* ------------------------------------------------------------------ */
 /** The island in the town: what the scene shows and hides as one (as the tropic island's TropicIsland); `flood` bakes its shallows once its ground is laid. */
 export type CuyIsland = TropicIsland & { flood: () => Steps };
+/** Its shallows on the sea (as town-ground's TROPIC_SHALLOWS): how strong at the waterline and how far out, on the sand and by the rocks. */
+export const CUY_SHALLOWS = { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } };
 
 export function createCuyLand(ctx: TownContext) {
   const { material } = ctx;
@@ -616,8 +618,11 @@ export function createCuyLand(ctx: TownContext) {
   /** The penguins' pool: the desert going down to the water and on under it, in strips along the water's edge, and its bed. */
   function* pool(sand: Sheet, stone: Sheet): Steps {
     const gone = (x: number, z: number) => C.coast(x, z).inland < -1.3,
-      // (Off the coast it runs on under the beach.)
-      under = (x: number, z: number, h: number) => (C.coast(x, z).inland < 0 ? min(h, shoreHeight(max(0, C.shoreWidth(x, z))) - 0.04) : h),
+      // (Off the coast it runs on under the beach, and well under it out in the outlet, where the beach's rows stand far apart.)
+      under = (x: number, z: number, h: number) => {
+        const k = C.coast(x, z);
+        return k.inland < 0 ? min(h, shoreHeight(max(0, C.shoreWidth(x, z))) - 0.04 - 0.25 * step(k.shore, 2.5, 3.1)) : h;
+      },
       line = followBoth(C.pool, C.poolPoint(-0.45, -1.25), { stride: 0.55, bend: 0.24, stop: gone }),
       desertTone = mottled(L.desert),
       [damp, wet] = [rgb('#d6ba86'), rgb(palette.sandWet)],
@@ -861,7 +866,8 @@ export function createCuyLand(ctx: TownContext) {
             // (The bar between the pool and the sea stands just clear of the water.)
             y = width < 0 ? -0.02 : max(shoreHeight(width), d > 0.03 && w < 2.6 ? -0.02 : -1);
           let c: RGB;
-          if (width < 0.3) c = width < 0.1 ? turfs[region].ground(x, z) : turfs[region].edge;
+          // (The turf's rim runs on to the walls' ends, where the shore already turns into the mouth.)
+          if (w < 0.3 && width < 2.7) c = w < 0.1 ? turfs[region].ground(x, z) : turfs[region].edge;
           else {
             c = byWidth(max(width, 0.32));
             if (width < 0.4) c = lip;
@@ -872,9 +878,11 @@ export function createCuyLand(ctx: TownContext) {
           if (trough > 0) c = mix(c, C.pool(x, z) < C.channels(x, z) ? poolTone(d) : bed, trough * (1 - step(w, 3.4, 5.6)));
           let n: [number, number, number] = [0, 1, 0];
           if (abs(width - max(0, w)) > 0.05 && w < 6) {
+            // (Under the sea its flanks are only hinted at: lit in full, the troughs' brows show through as lines.)
             const e = 0.06,
+              tilt = 0.7 - 0.5 * step(w, 2.6, 3.3),
               h = (u: number, v: number) => shoreHeight(max(0, C.shoreWidth(u, v)));
-            n = [((y - h(x + e, z)) / e) * 0.7, 1, ((y - h(x, z + e)) / e) * 0.7];
+            n = [((y - h(x + e, z)) / e) * tilt, 1, ((y - h(x, z + e)) / e) * tilt];
           }
           return sand.at(x, y, z, ...n, c, 0.97 + 0.03 * sin(j * 0.47 + w * 2.1), max(0, width));
         }),
@@ -1301,7 +1309,7 @@ export function createCuyLand(ctx: TownContext) {
       land,
       *flood() {
         // Its own shallows: the sandy beach's ring round the coast; inland by the water's own depth, a shade deeper in the basin and the pool.
-        shallows = yield* addShallowsSteps(sea.masks, C.cuy, { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } }, (x, z, strength) => {
+        shallows = yield* addShallowsSteps(sea.masks, C.cuy, CUY_SHALLOWS, (x, z, strength) => {
           const [lx, lz] = [x - C.CUY.x, z - C.CUY.z],
             d = C.water(lx, lz),
             deep = C.pool(lx, lz) < C.channels(lx, lz) ? 0.62 : 0.8,
@@ -1341,7 +1349,7 @@ export function createCuyLand(ctx: TownContext) {
     fitted(sheet, stops, { top: (p) => o.high(p.x, p.z), foot: (p) => o.low(p.x, p.z) + 0.03, cope: 0.14, course: o.course ?? 0.2, pitch: o.pitch ?? 0.46, back: o.thick - 0.06, seed: o.seed, keep: o.keep, tones: o.tones, free: true });
     return put(g, sheet, 'stone', 'cuy-wall', true);
   }
-  return { cuyHandle, cuyGroundSteps, cuyGround, wall };
+  return { cuyHandle, cuyGroundSteps, cuyGround, wall, rocks: rockList };
 }
 export type CuyLand = ReturnType<typeof createCuyLand>;
 

@@ -198,7 +198,7 @@ function CHANNEL_HALF(line: XZ[]) {
 export const POOL = { x: -7.75, z: 6.35, turn: 0.83 };
 const poolAt = (along: number, out: number): XZ => [POOL.x + along * cos(POOL.turn) - out * sin(POOL.turn), POOL.z + along * sin(POOL.turn) + out * cos(POOL.turn)];
 export const poolPoint = poolAt;
-export const pool = union(0.8, disc(...poolAt(-1.95, 0.1), 1.12), disc(...poolAt(-0.45, 0.2), 1.42), disc(...poolAt(1.35, 0.05), 1.15), disc(...poolAt(0.35, -0.85), 0.72), stroke([poolAt(1.7, 0.6), poolAt(2.55, 2.0), poolAt(3.0, 3.6)], [0.5, 0.42, 0.9]));
+export const pool = union(0.8, disc(...poolAt(-1.95, 0.1), 1.12), disc(...poolAt(-0.45, 0.2), 1.42), disc(...poolAt(1.35, 0.05), 1.15), disc(...poolAt(0.35, -0.85), 0.72), stroke([poolAt(1.7, 0.6), poolAt(2.55, 2.0), poolAt(3.0, 3.6)], [0.5, 0.54, 1.0]));
 /** All the island's inland water: the distance to its edge, negative in it. The cutter, the shore, the shallows, the foam, the floor and the checks read this one. */
 export const water: Field = (x, z) => min(channels(x, z), pool(x, z));
 /**
@@ -210,12 +210,14 @@ export const bankWidth = (d: number, side = 0.5) => (d >= 0 ? 2.89 - 1.15 * d - 
 /**
  * The shore profile's width at a point of the beach or the shelf off it: the coast's own along its ray,
  * opened into a trough where the channels and the pool run out to sea, with a soft corner either side, so the
- * beach turns into each mouth as one shore; the trough's sides flatten as it runs out over the shelf.
+ * beach turns into each mouth as one shore; the trough's sides flatten, and its brows round off, as it runs
+ * out over the shelf (or each lip would run on under the sea as a ridge the light picks out).
  */
 export function shoreWidth(x: number, z: number) {
   const w = coast(x, z).shore,
-    d = water(x, z);
-  return d > 2.4 ? w : -blend(-w, -bankWidth(d, 0.5 + 0.6 * ease((w - 2.9) / 1.6)), 0.7);
+    d = water(x, z),
+    out = ease((w - 2.9) / 1.6);
+  return d > 2.4 ? w : -blend(-w, -bankWidth(d, 0.5 + 0.6 * out), 0.7 + 1.9 * out);
 }
 
 /* ---- the walks ---- */
