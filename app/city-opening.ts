@@ -83,15 +83,27 @@ export async function inSlices<R>(
 
 /**
  * The next moment for a slice while the town is on screen, and when that slice must end: the time the
- * browser has left over before the next frame, or, where frames leave none (a slow machine), a short
- * slice all the same every tenth of a second. While `hurried` says the visitor waits for the work, a
- * fresh task and a whole slice at once, the frames taking their turn between two; and in a hidden tab,
- * where no frame is drawn (and idle time is rationed), likewise.
+ * browser has left over before the next frame. Where the frames leave none (a slow machine), a slice all
+ * the same after a frame or two, a third as long as it waited for its turn, so the work gets a quarter of
+ * the time and never takes for ever (Safari, which doesn't tell what is left over, has a slice after every
+ * frame). While `hurried` says the visitor waits for the work, a fresh task at once, the frames taking
+ * their turn between two, and a slice twice as long as that turn took: a machine whose frames fill its
+ * time gives the work two thirds of it. And in a hidden tab, where no frame is drawn (and idle time is
+ * rationed), slice upon slice.
  */
 export function breathe(hurried: () => boolean): Promise<number> {
-  if (hurried() || document.hidden || typeof window.requestIdleCallback !== 'function') return nextTask().then(() => performance.now() + SLICE);
+  const asked = performance.now(),
+    share = (of: number, least: number, most: number) => performance.now() + T.MathUtils.clamp(of * (performance.now() - asked), least, most);
+  if (hurried() || document.hidden) return nextTask().then(() => share(2, SLICE, 40));
   return new Promise((resolve) => {
-    window.requestIdleCallback((idle) => resolve(performance.now() + T.MathUtils.clamp(idle.timeRemaining() - 1, 3, SLICE)), { timeout: 100 });
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback((idle) => resolve(idle.didTimeout ? share(1 / 3, 3, 12) : performance.now() + T.MathUtils.clamp(idle.timeRemaining() - 1, 3, SLICE)), { timeout: 24 });
+      return;
+    }
+    const next = () => nextTask().then(() => resolve(performance.now() + SLICE));
+    requestAnimationFrame(next);
+    // (No frame comes once the tab is hidden.)
+    window.setTimeout(next, 100);
   });
 }
 
