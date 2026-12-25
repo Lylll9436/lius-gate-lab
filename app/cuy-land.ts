@@ -1,32 +1,43 @@
 import * as T from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SurfaceKind } from './city-materials';
 import * as C from './cuy-plan';
 import type { Field, XZ } from './cuy-plan';
 import { palette, hash, noise2, WATER, type TownContext } from './town-shared';
-import { SHORE_PROFILE, addShallows, shoreHeight, tideRows } from './town-ground';
-import { boulder } from './town-sky-garden';
-import { chisel } from './town-sky';
-import type { Kit, Piece } from './town-kit';
+import { SHORE_PROFILE, addShallowsSteps, shoreHeight, type SeaRing } from './town-ground';
 import { hullRing, type TropicIsland } from './town-tropic';
 
 /*
- * CUY island, concept B: its ground, built from the plan's own distances (cuy-plan). Every edge is cut
- * geometry (surfaces clipped where a distance crosses nought), so desert, terraces, forest, walks and water meet
- * along clean lines; the moat and the pool are true holes in the ground, with the town's own sea in them.
+ * The cuy island's ground, laid from the plan's own distances (cuy-plan). Edges carry the eye, so they are where
+ * the triangles go: every edge that shows is a strip swept along its line (follow), its corners as close as the
+ * line bends, and the surfaces between are coarse and end under those strips. The beach is one skin on the
+ * island's rays that turns into the channels' mouths and the pool's outlet; the moat and the pool are true holes
+ * in the ground, with the town's own sea in them. Walls are fitted stone: each stone one face swelling out of
+ * joints it shares with its neighbours, only where it can be seen. Rocks are worn blocks, smooth all round,
+ * without the undersides nobody sees.
+ *
+ * It is laid in steps (cuyGroundSteps), a part at a time, none over a few milliseconds; and it is the island's
+ * own: nothing in it reads or changes what the rest of the town is building meanwhile.
  */
 export const CUY_LOOK = {
   lawn: ['#a3b862', '#b1c26c'],
+  meadow: ['#8fb04c', '#9dbb58'],
   puna: ['#adb36c', '#bdbd78'],
   punaTop: ['#b3b56c', '#c6c180'],
   forest: ['#738f49', '#86a055'],
+  forestDeep: '#66763d',
   desert: ['#dfc79c', '#e8d4ad'],
+  ripple: ['#f2e4c6', '#cbae82'],
   plaza: '#cfc6b5',
   kerb: '#a9a090',
   shell: '#f3eadb',
+  shellKerb: '#c9b592',
   sett: '#c2baa9',
   settDark: '#aaa294',
+  earth: '#dcc6a0',
+  square: '#d8cfbb',
+  boardUnder: '#5f4c33',
   andesite: ['#a59d90', '#b5ad9e', '#968e82', '#aea698'],
+  warm: ['#c9b795', '#bba987', '#d3c3a3', '#b0a083'],
   clay: '#a95f4c',
   teal: '#4f827e',
   mustard: '#c8964a',
@@ -35,624 +46,1270 @@ export const CUY_LOOK = {
   poolBed: '#3d9cc0',
 };
 const L = CUY_LOOK;
-const step = T.MathUtils.smoothstep;
-const colour = (a: string, b: string) => {
-  const p = new T.Color(a),
-    q = new T.Color(b),
-    c = new T.Color();
-  return (x: number, z: number) => c.copy(p).lerp(q, step(noise2(x * 0.16 + 5, z * 0.16 + 3) * 0.6 + noise2(x * 0.43 + 11, z * 0.43 + 7) * 0.4, 0.3, 0.7));
-};
+const { PI, abs, acos, ceil, cos, floor, hypot, max, min, round, sin, sqrt } = Math;
+const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
+/** A smooth step from a to b. */
+const step = (t: number, a: number, b: number) => ((t = clamp01((t - a) / (b - a))), t * t * (3 - 2 * t));
 
-/** The forest's floor: its green, browner and deeper under the tall crowns. */
-const forestFloor = () => {
-  const base = colour(L.forest[0], L.forest[1]),
-    deep = new T.Color('#5f6a38');
-  return (x: number, z: number) => {
+/** Work done in steps: a generator that yields wherever it may be left off, a few milliseconds of work at most between two (the town's own Steps, where its islands are built after the opening). */
+export type Steps<R = void> = Generator<string | void, R, void>;
+/** Stepwise work, all of it at once. */
+export function finish<R>(steps: Steps<R>): R {
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Colours                                                              */
+/* ------------------------------------------------------------------ */
+type RGB = readonly [number, number, number];
+type Tone = (x: number, z: number) => RGB;
+const known = new Map<string, RGB>();
+/** A colour as the vertices carry it (linear). */
+function rgb(hex: string): RGB {
+  let c = known.get(hex);
+  if (!c) known.set(hex, (c = new T.Color(hex).toArray() as [number, number, number]));
+  return c;
+}
+const mix = (a: RGB, b: RGB, f: number): RGB => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+/** Broad soft patches between two tones of one ground. */
+const mottled = ([a, b]: string[]): Tone => {
+  const [p, q] = [rgb(a), rgb(b)];
+  return (x, z) => mix(p, q, step(noise2(x * 0.16 + 5, z * 0.16 + 3) * 0.6 + noise2(x * 0.43 + 11, z * 0.43 + 7) * 0.4, 0.3, 0.7));
+};
+/** The forest's floor: its green, a little deeper under the tall crowns. */
+const forestFloor = (): Tone => {
+  const base = mottled(L.forest),
+    deep = rgb(L.forestDeep);
+  return (x, z) => {
     let shade = 0;
-    for (const t of C.PLANTS.canopy) shade = Math.max(shade, 1 - step(Math.hypot(x - t.x, z - t.z) / (1.9 * t.s), 0.45, 1.15));
-    return base(x, z).lerp(deep, 0.75 * shade);
+    for (const t of C.PLANTS.canopy) shade = max(shade, 1 - step(hypot(x - t.x, z - t.z) / t.s, 0.6, 3));
+    return mix(base(x, z), deep, 0.45 * shade);
   };
 };
 
-/** A surface over `box`, kept where every field is negative, `lift` over `height`, toned by place. */
-export function tile(o: { fields: Field[]; height: Field; tone: (x: number, z: number) => T.Color; cell?: number; lift?: number; box?: [number, number, number, number]; flat?: boolean }) {
-  const cell = o.cell ?? 0.36,
-    lift = o.lift ?? 0,
-    [x0, z0, x1, z1] = o.box ?? [-14.4, -12.4, 14.4, 12.4],
-    n = o.fields.length,
-    known = new Map<number, number[]>(),
-    pos: number[] = [],
-    nor: number[] = [],
-    col: number[] = [];
-  const at = (i: number, j: number) => {
-    const key = i * 4096 + j;
-    let v = known.get(key);
-    if (!v) {
-      const x = x0 + i * cell,
-        z = z0 + j * cell;
-      v = [x, z];
-      let out = 0;
-      for (const f of o.fields) {
-        if (!out) {
-          const d = f(x, z);
-          v.push(d);
-          if (d > 2 * cell) out = d;
-        } else v.push(out);
-      }
-      known.set(key, v);
+/* ------------------------------------------------------------------ */
+/* Surfaces                                                             */
+/* ------------------------------------------------------------------ */
+/** What is being laid in one material: corners (place, the way they look, colour, width on the shore's profile) and the faces between them. */
+class Sheet {
+  readonly pos: number[] = [];
+  readonly nor: number[] = [];
+  readonly col: number[] = [];
+  readonly uv: number[] = [];
+  readonly idx: number[] = [];
+  /** A corner, looking along (nx, ny, nz), `k` times as light as its colour. */
+  at(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: RGB, k = 1, width = 0) {
+    const l = sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    this.pos.push(x, y, z);
+    this.nor.push(nx / l, ny / l, nz / l);
+    this.col.push(c[0] * k, c[1] * k, c[2] * k);
+    this.uv.push(width, 0);
+    return this.pos.length / 3 - 1;
+  }
+  /** A face between three corners, which looks the way they do whichever way round they are given (none where they lie on a line). */
+  face(a: number, b: number, c: number) {
+    const p = this.pos,
+      n = this.nor,
+      [i, j, k] = [a * 3, b * 3, c * 3],
+      ux = p[j] - p[i],
+      uy = p[j + 1] - p[i + 1],
+      uz = p[j + 2] - p[i + 2],
+      vx = p[k] - p[i],
+      vy = p[k + 1] - p[i + 1],
+      vz = p[k + 2] - p[i + 2],
+      cx = uy * vz - uz * vy,
+      cy = uz * vx - ux * vz,
+      cz = ux * vy - uy * vx;
+    if (cx * cx + cy * cy + cz * cz < 1e-10) return;
+    if (cx * (n[i] + n[j] + n[k]) + cy * (n[i + 1] + n[j + 1] + n[k + 1]) + cz * (n[i + 2] + n[j + 2] + n[k + 2]) >= 0) this.idx.push(a, b, c);
+    else this.idx.push(a, c, b);
+  }
+  quad(a: number, b: number, c: number, d: number) {
+    this.face(a, b, c);
+    this.face(a, c, d);
+  }
+  /** A skin over rows of as many corners each. */
+  skin(rows: number[][], closed = false) {
+    for (let i = 0; i + (closed ? 0 : 1) < rows.length; i++) {
+      const p = rows[i],
+        q = rows[(i + 1) % rows.length];
+      for (let k = 0; k + 1 < p.length; k++) this.quad(p[k], p[k + 1], q[k + 1], q[k]);
     }
-    return v;
-  };
-  const clip = (poly: number[][], k: number) => {
-    const out: number[][] = [];
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i],
-        b = poly[(i + 1) % poly.length],
-        ina = a[k] <= 0,
-        inb = b[k] <= 0;
-      if (ina) out.push(a);
-      if (ina !== inb) {
-        const f = a[k] / (a[k] - b[k]);
-        out.push(a.map((v, q) => v + (b[q] - v) * f));
-      }
-    }
-    return out;
-  };
-  const e = 0.06,
-    done = new Map<number, number[]>(),
-    normal = new T.Vector3();
-  const put = (v: number[]) => {
-    const [x, z] = v,
-      key = Math.round((x + 50) * 1e5) * 1e8 + Math.round((z + 50) * 1e5);
-    let q = done.get(key);
-    if (!q || q[0] !== x || q[1] !== z) {
-      if (o.flat) normal.set(0, 1, 0);
-      else normal.set(o.height(x - e, z) - o.height(x + e, z), 2 * e, o.height(x, z - e) - o.height(x, z + e)).normalize();
-      const t = o.tone(x, z);
-      done.set(key, (q = [x, z, o.height(x, z) + lift, normal.x, normal.y, normal.z, t.r, t.g, t.b]));
-    }
-    pos.push(x, q[2], z);
-    nor.push(q[3], q[4], q[5]);
-    col.push(q[6], q[7], q[8]);
-  };
-  const I = Math.ceil((x1 - x0) / cell),
-    J = Math.ceil((z1 - z0) / cell);
-  const B = 8,
-    far = 1.5 * (B / Math.SQRT2 + 1) * cell,
-    skip = new Map<number, boolean>(),
-    outside = (i: number, j: number) => {
-      const bi = Math.floor(i / B),
-        bj = Math.floor(j / B),
-        key = bi * 4096 + bj;
-      let s = skip.get(key);
-      if (s === undefined) skip.set(key, (s = o.fields[0](x0 + (bi + 0.5) * B * cell, z0 + (bj + 0.5) * B * cell) > far));
-      return s;
-    };
-  for (let i = 0; i < I; i++)
-    for (let j = 0; j < J; j++) {
-      if (outside(i, j)) continue;
-      const q = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)];
-      if (o.fields.some((_, k) => q.every((v) => v[k + 2] > 0))) continue;
-      for (const tri of (i + j) % 2 ? [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] : [[q[0], q[1], q[3]], [q[1], q[2], q[3]]]) {
-        let poly: number[][] = tri;
-        for (let k = 2; k < n + 2 && poly.length; k++) poly = clip(poly, k);
-        for (let k = 1; k + 1 < poly.length; k++) {
-          put(poly[0]);
-          put(poly[k]);
-          put(poly[k + 1]);
-        }
-      }
-    }
-  const g = new T.BufferGeometry();
-  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new T.Float32BufferAttribute(col, 3));
-  return g;
+  }
+  /** A flat floor inside an outline. */
+  floor(line: XZ[], y: Field, c: RGB, k = 1) {
+    const at = line.map(([x, z]) => this.at(x, y(x, z), z, 0, 1, 0, c, k));
+    for (const [a, b, d] of T.ShapeUtils.triangulateShape(line.map(([x, z]) => new T.Vector2(x, z)), [])) this.face(at[a], at[b], at[d]);
+  }
+  geometry() {
+    const g = new T.BufferGeometry(),
+      put = (name: string, list: number[], size: number) => g.setAttribute(name, new T.BufferAttribute(new Float32Array(list), size));
+    put('position', this.pos, 3);
+    put('normal', this.nor, 3);
+    put('color', this.col, 3);
+    put('uv', this.uv, 2);
+    g.setIndex(this.idx);
+    // (Its own: the sand reads its width on the shore's profile there; the other grounds are drawn by place.)
+    g.userData.longitudinalUV = true;
+    return g;
+  }
 }
-/** A field's nought line over a box, as chained runs of points (the field's inside on the run's left). */
-export function contour(field: Field, box: [number, number, number, number], cell = 0.2): XZ[][] {
-  const [x0, z0, x1, z1] = box,
-    segs: [XZ, XZ][] = [],
-    I = Math.ceil((x1 - x0) / cell),
-    J = Math.ceil((z1 - z0) / cell),
-    v = Array.from({ length: (I + 1) * (J + 1) }, (_, k) => field(x0 + (k % (I + 1)) * cell, z0 + Math.floor(k / (I + 1)) * cell)),
-    at = (i: number, j: number) => v[j * (I + 1) + i];
-  const cross = (i0: number, j0: number, i1: number, j1: number): XZ => {
-    const a = at(i0, j0),
-      b = at(i1, j1),
-      f = a / (a - b);
-    return [x0 + (i0 + (i1 - i0) * f) * cell, z0 + (j0 + (j1 - j0) * f) * cell];
-  };
-  for (let i = 0; i < I; i++)
-    for (let j = 0; j < J; j++)
-      for (const [p, q, r] of [[[i, j], [i, j + 1], [i + 1, j + 1]], [[i, j], [i + 1, j + 1], [i + 1, j]]] as [XZ, XZ, XZ][]) {
-        const s = [p, q, r].map((c) => at(c[0], c[1]) <= 0);
-        if (s[0] === s[1] && s[1] === s[2]) continue;
-        const lone = s[0] !== s[1] && s[0] !== s[2] ? 0 : s[1] !== s[0] && s[1] !== s[2] ? 1 : 2,
-          c = [p, q, r],
-          a = c[lone],
-          b = c[(lone + 1) % 3],
-          d = c[(lone + 2) % 3],
-          m = cross(a[0], a[1], b[0], b[1]),
-          o = cross(a[0], a[1], d[0], d[1]);
-        segs.push(s[lone] ? [m, o] : [o, m]);
-      }
-  const key = (p: XZ) => Math.round(p[0] * 2e3) + ',' + Math.round(p[1] * 2e3),
-    next = new Map<string, number>();
-  segs.forEach((s, k) => next.set(key(s[0]), k));
-  const used = new Uint8Array(segs.length),
-    prev = new Set(segs.map((s) => key(s[1]))),
-    runs: XZ[][] = [],
-    walk = (k: number) => {
-      const run: XZ[] = [segs[k][0]];
-      while (k !== undefined && !used[k]) {
-        used[k] = 1;
-        run.push(segs[k][1]);
-        k = next.get(key(segs[k][1]))!;
-      }
-      return run;
-    };
-  segs.forEach((s, k) => !used[k] && !prev.has(key(s[0])) && runs.push(walk(k)));
-  segs.forEach((_, k) => !used[k] && runs.push(walk(k)));
-  return runs.filter((r) => C.lengthOf(r) > cell);
+
+/** A surface's height as a field, and which way it looks at a point (the slope's own, `soft` of it). */
+function slope(height: Field, x: number, z: number, h: number, soft = 1): [number, number, number] {
+  const e = 0.04;
+  return [((h - height(x + e, z)) / e) * soft, 1, ((h - height(x, z + e)) / e) * soft];
 }
-/** Points about `pitch` apart along a line, each with the way it runs there. */
-export function along(line: XZ[], pitch: number) {
-  const L0 = C.lengthOf(line),
-    n = Math.max(1, Math.round(L0 / pitch)),
-    out: { x: number; z: number; dx: number; dz: number; len: number }[] = [];
-  let k = 0,
-    past = 0;
-  for (let i = 0; i < n; i++) {
-    const want = ((i + 0.5) / n) * L0;
-    while (k + 2 < line.length && past + Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]) < want) {
-      past += Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]);
-      k++;
+
+/* ------------------------------------------------------------------ */
+/* Lines                                                                */
+/* ------------------------------------------------------------------ */
+/** A point of a line, and the way to one side of it (unit): out of the field whose edge it follows, or the way a wall on it looks; `y`, a height its line carries (a coping's). */
+export type Stop = { x: number; z: number; nx: number; nz: number; y?: number };
+/** The point of a field's edge nearest (or nearly) to (x, z), and the way out of the field there. */
+function edgeAt(field: Field, x: number, z: number): Stop {
+  const e = 1e-3;
+  let [nx, nz] = [0, 1];
+  for (let k = 0; k < 5; k++) {
+    const f = field(x, z),
+      gx = (field(x + e, z) - f) / e,
+      gz = (field(x, z + e) - f) / e,
+      g2 = gx * gx + gz * gz || 1,
+      l = sqrt(g2);
+    [nx, nz] = [gx / l, gz / l];
+    x -= (f * gx) / g2;
+    z -= (f * gz) / g2;
+    if (abs(f) < 1e-3) break;
+  }
+  return { x, z, nx, nz };
+}
+/**
+ * A field's edge, followed from near a point: its corners as far apart as its bends allow (no two of them
+ * turn by more than `bend`, nor stand further apart than `stride`), until `stop` or until it comes round
+ * (`way` picks which of the two ways it goes).
+ */
+function follow(field: Field, from: XZ, o: { way?: 1 | -1; stride?: number; bend?: number; stop?: (x: number, z: number) => boolean } = {}): Stop[] {
+  const { way = 1, stride = 0.7, bend = 0.2 } = o,
+    out = [edgeAt(field, ...from)];
+  let h = stride / 2;
+  for (let k = 0; k < 600; k++) {
+    const a = out[out.length - 1];
+    let b: Stop, turn: number;
+    for (;;) {
+      b = edgeAt(field, a.x - way * a.nz * h, a.z + way * a.nx * h);
+      turn = acos(max(-1, min(1, a.nx * b.nx + a.nz * b.nz)));
+      if (turn <= bend || h <= 0.025) break;
+      h = max(0.025, h * max(0.4, (0.85 * bend) / turn));
     }
-    const a = line[k],
-      b = line[k + 1],
-      d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-      f = (want - past) / d;
-    // The way it runs, over a stone's length, so stones follow the curve and not one short segment.
-    const ahead = (t: number) => {
-      let r = want + t,
-        q = 0;
-      if (r < 0) return line[0];
-      while (q + 1 < line.length) {
-        const s = Math.hypot(line[q + 1][0] - line[q][0], line[q + 1][1] - line[q][1]);
-        if (r <= s) return [line[q][0] + ((line[q + 1][0] - line[q][0]) * r) / (s || 1), line[q][1] + ((line[q + 1][1] - line[q][1]) * r) / (s || 1)] as XZ;
-        r -= s;
-        q++;
-      }
-      return line[line.length - 1];
-    };
-    const p = ahead(-pitch / 2),
-      q = ahead(pitch / 2),
-      l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
-    out.push({ x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f, dx: (q[0] - p[0]) / l, dz: (q[1] - p[1]) / l, len: L0 / n });
+    if (k > 4 && hypot(b.x - out[0].x, b.z - out[0].z) < h * 0.9) break;
+    out.push(b);
+    if (o.stop?.(b.x, b.z)) break;
+    if (turn < 0.6 * bend) h = min(stride, h * 1.5);
   }
   return out;
 }
+/** A field's edge both ways from a point, each as far as `stop` lets it. */
+const followBoth = (field: Field, from: XZ, o: Parameters<typeof follow>[2]) => [...follow(field, from, { ...o, way: -1 }).reverse(), ...follow(field, from, { ...o, way: 1 }).slice(1)];
+/** An arc round the plaza's middle, looking back at it. */
+const arc = (r: number, a: number, b: number, bend = 0.07): Stop[] =>
+  Array.from({ length: ceil(abs(b - a) / bend) + 1 }, (_, k, all = ceil(abs(b - a) / bend)) => {
+    const [x, z] = C.polar(a + ((b - a) * k) / all, r);
+    return { x, z, nx: (C.PLAZA.x - x) / r, nz: (C.PLAZA.z - z) / r };
+  });
+const flip = (line: Stop[]): Stop[] => line.map((p) => ({ x: p.x, z: p.z, nx: -p.nx, nz: -p.nz }));
+/** A line by the length along it. */
+function measured(stops: Stop[]) {
+  const along = [0];
+  for (let i = 1; i < stops.length; i++) along.push(along[i - 1] + hypot(stops[i].x - stops[i - 1].x, stops[i].z - stops[i - 1].z));
+  let k = 0;
+  return {
+    length: along[along.length - 1],
+    at(u: number): Stop {
+      while (k > 0 && along[k] > u) k--;
+      while (k + 2 < along.length && along[k + 1] < u) k++;
+      const a = stops[k],
+        b = stops[k + 1],
+        f = clamp01((u - along[k]) / (along[k + 1] - along[k] || 1)),
+        nx = a.nx + (b.nx - a.nx) * f,
+        nz = a.nz + (b.nz - a.nz) * f,
+        l = hypot(nx, nz) || 1;
+      return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, nx: nx / l, nz: nz / l, y: a.y === undefined || b.y === undefined ? undefined : a.y + (b.y - a.y) * f };
+    },
+  };
+}
+/** The line again, its stops evenly `stride` apart. */
+function even(line: Stop[], stride: number): Stop[] {
+  const way = measured(line),
+    n = max(1, round(way.length / stride));
+  return Array.from({ length: n + 1 }, (_, k) => way.at((k / n) * way.length));
+}
+/** A walk's line as stops about `stride` apart, each looking to the walk's right. */
+function stopsOf(line: XZ[], stride: number): Stop[] {
+  const plain = line.map(([x, z], i): Stop => {
+    const [a, b] = [line[max(0, i - 1)], line[min(line.length - 1, i + 1)]],
+      l = hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return { x, z, nx: -(b[1] - a[1]) / l, nz: (b[0] - a[0]) / l };
+  });
+  return even(plain, stride);
+}
 
-export function createCuyLand(ctx: TownContext, kit: Kit) {
-  const { material } = ctx,
-    { prism } = kit;
-  function put(g: T.Object3D, geometry: T.BufferGeometry, kind: SurfaceKind, o: { shadow?: boolean; ground?: boolean; name?: string; dry?: boolean } = {}) {
-    if (o.dry) {
-      geometry.setAttribute('uv', new T.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 2), 2));
-      geometry.userData.longitudinalUV = true;
+/* ------------------------------------------------------------------ */
+/* Floors                                                               */
+/* ------------------------------------------------------------------ */
+type Corner = { x: number; z: number; d: number[]; id: number[] };
+/**
+ * A ground over a box, in cells of `cell`, kept where every field of `keep` is negative and cut clean along
+ * their edges; `zones` tone it, each inside its own field, the last the rest. Cells wholly inside `under` are
+ * left out (something lies on them), and so are pieces whose middle `drop` refuses.
+ */
+function* ground(s: Sheet, o: { box: [number, number, number, number]; cell: number; keep: Field[]; under?: Field; drop?: (x: number, z: number) => boolean; zones: { inside?: Field; tone: Tone }[]; height: Field }): Steps {
+  const { cell, height, zones } = o,
+    [x0, z0, x1, z1] = o.box,
+    [I, J, K] = [ceil((x1 - x0) / cell), ceil((z1 - z0) / cell), o.keep.length],
+    tests = [...o.keep, ...zones.flatMap((q) => (q.inside ? [q.inside] : [])), ...(o.under ? [o.under] : [])],
+    hidden = o.under ? tests.length - 1 : -1;
+  const node = (i: number, j: number): Corner => {
+    const x = x0 + i * cell,
+      z = z0 + j * cell,
+      d: number[] = [];
+    let far = 0;
+    for (let k = 0; k < tests.length; k++) {
+      const v = far || tests[k](x, z);
+      d.push(v);
+      if (!far && k < K && v > 3 * cell) far = v;
     }
-    const m = new T.Mesh(geometry, material('#ffffff', kind));
-    m.castShadow = o.shadow ?? false;
+    return { x, z, d, id: [] };
+  };
+  const corner = (c: Corner, zone: number) => {
+    if (c.id[zone] === undefined) {
+      const h = height(c.x, c.z);
+      c.id[zone] = s.at(c.x, h, c.z, ...slope(height, c.x, c.z, h), zones[zone].tone(c.x, c.z));
+    }
+    return c.id[zone];
+  };
+  const lay = (poly: Corner[], zone: number, odd = false) => {
+    const at = poly.map((c) => corner(c, zone)),
+      n = at.length;
+    for (let k = 1; k + 1 < n; k++) s.face(at[odd ? 1 : 0], at[(k + (odd ? 1 : 0)) % n], at[(k + (odd ? 2 : 1)) % n]);
+  };
+  /** The parts of a piece inside and outside field k. */
+  const cut = (poly: Corner[], k: number): [Corner[], Corner[]] => {
+    if (poly.every((c) => c.d[k] <= 0)) return [poly, []];
+    if (poly.every((c) => c.d[k] > 0)) return [[], poly];
+    const parts: [Corner[], Corner[]] = [[], []];
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length],
+        side = a.d[k] <= 0 ? 0 : 1;
+      parts[side].push(a);
+      if (b.d[k] <= 0 === (side === 0)) return;
+      const f = a.d[k] / (a.d[k] - b.d[k]),
+        c = { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, d: a.d.map((v, q) => (q === k ? 0 : v + (b.d[q] - v) * f)) };
+      parts[0].push({ ...c, id: [] });
+      parts[1].push({ ...c, id: [] });
+    });
+    return parts;
+  };
+  let last = Array.from({ length: J + 1 }, (_, j) => node(0, j));
+  for (let i = 0; i < I; i++) {
+    const next = Array.from({ length: J + 1 }, (_, j) => node(i + 1, j));
+    for (let j = 0; j < J; j++) {
+      const cellAt = [last[j], last[j + 1], next[j + 1], next[j]];
+      if (hidden >= 0 && cellAt.every((c) => c.d[hidden] < 0)) continue;
+      let poly = cellAt;
+      for (let k = 0; k < K && poly.length; k++) poly = cut(poly, k)[0];
+      if (poly.length < 3) continue;
+      if (o.drop?.(poly.reduce((t, c) => t + c.x, 0) / poly.length, poly.reduce((t, c) => t + c.z, 0) / poly.length)) continue;
+      for (let q = 0, k = K; q < zones.length && poly.length; q++) {
+        const [inside, rest] = zones[q].inside ? cut(poly, k++) : [poly, []];
+        if (inside.length > 2) lay(inside, q, inside.length === 4 && (i + j) % 2 === 1);
+        poly = rest.length > 2 ? rest : [];
+      }
+    }
+    last = next;
+    if (i % 5 === 4) yield;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Fitted stone                                                         */
+/* ------------------------------------------------------------------ */
+export type Wall = {
+  /** The top of its coping at a stop of its line, and the ground (or the bed) before it. */
+  top: (p: Stop) => number;
+  foot: (p: Stop) => number;
+  /** The ground behind it, where that may be lower than its coping: its back goes down to it. */
+  rear?: (p: Stop) => number;
+  /** How tall its coping is and about how tall a course under it, how long about a stone. */
+  cope: number;
+  course: number;
+  pitch: number;
+  /** How far its coping reaches back from its line. */
+  back: number;
+  seed: number;
+  tones?: string[];
+  /** Where it stands at all. */
+  keep?: (x: number, z: number) => boolean;
+  /** A free wall, `back` thick, seen from behind as well and closed at its ends. */
+  free?: boolean;
+  /** How far down its hidden heart goes (a wall that turns tight corners or stands in water). */
+  heart?: number;
+};
+/**
+ * A wall of fitted stone along a line, which it looks out from (its stops' own way): copings on top, each as
+ * long as it likes, courses of swelling stones under them, laid from the top down and none where the ground
+ * before the wall hides it. Neighbours share their joints, so nothing shows through.
+ */
+function fitted(s: Sheet, stops: Stop[], o: Wall) {
+  const way = measured(stops),
+    tones = (o.tones ?? L.andesite).map(rgb),
+    roll = (k: number) => hash(o.seed * 91.7 + k * 3.17),
+    joints = (shift: number, salt: number, pitch: number) => {
+      const list = [0];
+      let u = pitch * (0.4 + 0.6 * shift);
+      for (let k = 0; u < way.length - 0.45 * pitch; k++) {
+        list.push(u);
+        u += pitch * (0.74 + 0.52 * roll(salt + k));
+      }
+      return [...list, way.length];
+    },
+    /** Darker near the ground and where the water wets it. */
+    light = (y: number, foot: number) => (1 - 0.26 * (1 - step(y - foot, 0, 0.26))) * (1 - 0.3 * (1 - step(y, WATER, WATER + 0.12))),
+    place = (u: number) => {
+      const p = way.at(u);
+      return { ...p, top: o.top(p), foot: o.foot(p), rear: o.rear ? o.rear(p) : Infinity };
+    };
+  type Joint = ReturnType<typeof place>;
+  const between = (a: Joint, b: Joint, f: number): Joint => {
+      const nx = a.nx + (b.nx - a.nx) * f,
+        nz = a.nz + (b.nz - a.nz) * f,
+        l = hypot(nx, nz) || 1;
+      return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, nx: nx / l, nz: nz / l, top: a.top + (b.top - a.top) * f, foot: a.foot + (b.foot - a.foot) * f, rear: f < 0.5 ? a.rear : b.rear };
+    },
+    stands = (a: Joint, b: Joint) => max(a.top - a.foot, b.top - b.foot) > 0.05 && (!o.keep || o.keep((a.x + b.x) / 2, (a.z + b.z) / 2));
+
+  /* ---- copings ---- */
+  const swell = 0.05,
+    chamfer = 0.034,
+    tops = joints(0.6, 1, o.pitch).map(place),
+    there = tops.map((a, i) => i + 1 < tops.length && stands(a, tops[i + 1]));
+  for (let i = 0; i + 1 < tops.length; i++) {
+    if (!there[i]) continue;
+    const [a, b] = [tops[i], tops[i + 1]],
+      long = hypot(b.x - a.x, b.z - a.z) || 1,
+      [tx, tz] = [(b.x - a.x) / long, (b.z - a.z) / long],
+      tone = tones[floor(roll(200 + i) * tones.length) % tones.length],
+      k = 0.95 + 0.1 * roll(300 + i),
+      lift = 0.014 * (roll(400 + i) - 0.5),
+      inset = min(0.03, long * 0.2) / long;
+    const section = (f: number, end: -1 | 0 | 1) => {
+      const p = between(a, b, f),
+        q = end ? 1 : 0,
+        yt = p.top + lift * (1 - q),
+        yb = p.top - o.cope,
+        dark = q ? 0.66 : 1,
+        at = (out: number, y: number, no: number, nu: number, shade: number) => s.at(p.x + p.nx * out, y, p.z + p.nz * out, p.nx * no + tx * end * 0.8, nu, p.nz * no + tz * end * 0.8, tone, k * dark * shade * light(y, p.foot)),
+        rim = [
+          at(0, yb, 0.95, -0.3, 0.52),
+          at(swell - 0.03 * q, yt - chamfer - 0.02 * q, 0.92, 0.39, 0.96),
+          at(swell - chamfer - 0.012 * q, yt - 0.026 * q, 0.34, 0.94, 1.07),
+        ];
+      return o.free
+        ? [...rim, at(-o.back - swell + chamfer + 0.012 * q, yt - 0.026 * q, -0.34, 0.94, 1.07), at(-o.back - swell + 0.03 * q, yt - chamfer - 0.02 * q, -0.92, 0.39, 0.96), at(-o.back, yb, -0.95, -0.3, 0.52)]
+        : [...rim, at(-o.back + 0.03 + 0.012 * q, yt - 0.026 * q, -0.3, 0.95, 1.03), at(-o.back, min(yt - 0.08, p.rear - 0.04), -0.93, 0.36, 0.82)];
+    };
+    const rows = [section(0, -1), section(inset, 0), section(1 - inset, 0), section(1, 1)];
+    s.skin(rows);
+    // (An end that nothing follows is closed.)
+    for (const [row, open] of [[rows[0], !there[i - 1]], [rows[3], !there[i + 1]]] as const) if (open) for (let j = 1; j + 1 < row.length; j++) s.face(row[0], row[j], row[j + 1]);
+  }
+
+  /* ---- the courses under them ---- */
+  const tallest = max(...tops.map((p) => p.top - p.foot)) - o.cope;
+  let down = o.cope;
+  for (let c = 0; down < tallest + o.cope - 0.03 && c < 8; c++) {
+    const tall = o.course * (0.88 + 0.24 * roll(500 + c)),
+      list = joints(c % 2 ? 0.05 : 0.95, 20 + c * 60, o.pitch * (1.02 + 0.12 * roll(520 + c))),
+      // Each joint leans a little, as fitted ones do: its upper end and its lower.
+      ends = list.map((u, i) => {
+        const lean = i && i + 1 < list.length ? (roll(540 + c * 60 + i) - 0.5) * 0.16 * o.pitch : 0;
+        return [place(u + lean), place(u - lean)] as const;
+      });
+    for (let i = 0; i + 1 < ends.length; i++) {
+      const [[tl, bl], [tr, br]] = [ends[i], ends[i + 1]];
+      if (max(tl.top - tl.foot, tr.top - tr.foot) - down < 0.03 || !stands(tl, tr)) continue;
+      const tone = tones[floor(roll(700 + c * 60 + i) * tones.length) % tones.length],
+        k = 0.92 + 0.12 * roll(800 + c * 60 + i),
+        bulge = swell * (0.72 + 0.5 * roll(900 + c * 60 + i));
+      for (const side of o.free ? [1, -1] : [1]) {
+        const base = side > 0 ? 0 : -o.back,
+          long = hypot(tr.x - tl.x, tr.z - tl.z) || 1,
+          m = min(0.036, 0.2 * long),
+          [tx, tz] = [(tr.x - tl.x) / long, (tr.z - tl.z) / long],
+          corner = (p: Joint, e: -1 | 1, v: -1 | 1, whole: boolean) => {
+            // (The lowest course goes on into the ground.)
+            const under = p.top - down - tall,
+              y = (v > 0 ? p.top - down : under - p.foot < 0.07 ? min(under, p.foot - 0.03) : under) - (whole ? v * 0.032 : 0),
+              out = base + (whole ? side * bulge : 0),
+              lean = whole ? 0.26 : 1.3;
+            return s.at(p.x + p.nx * out - tx * e * (whole ? m : 0), y, p.z + p.nz * out - tz * e * (whole ? m : 0), p.nx * side + tx * e * lean, v * lean * 0.8, p.nz * side + tz * e * lean, tone, k * (whole ? 0.97 + 0.05 * v : 0.56) * light(y, p.foot));
+          },
+          face = [corner(tl, -1, 1, true), corner(tr, 1, 1, true), corner(br, 1, -1, true), corner(bl, -1, -1, true)],
+          rim = [corner(tl, -1, 1, false), corner(tr, 1, 1, false), corner(br, 1, -1, false), corner(bl, -1, -1, false)];
+        s.quad(face[0], face[1], face[2], face[3]);
+        for (let e = 0; e < 4; e++) s.quad(rim[e], rim[(e + 1) % 4], face[(e + 1) % 4], face[e]);
+      }
+    }
+    down += tall;
+  }
+
+  /* ---- its heart: a plain dark face behind the joints, down into the water ---- */
+  if (o.heart === undefined) return;
+  const dark = rgb(L.andesite[2]);
+  let before: number[] | null = null;
+  for (let i = 0; i < stops.length; i++) {
+    const p = stops[i];
+    if (i % 2 && i + 1 < stops.length) continue;
+    if (o.keep && !o.keep(p.x, p.z)) {
+      before = null;
+      continue;
+    }
+    const y = o.top(p) - o.cope * 0.4,
+      row = [s.at(p.x - p.nx * 0.03, y, p.z - p.nz * 0.03, p.nx, 0.2, p.nz, dark, 0.5), s.at(p.x + p.nx * 0.005, o.heart, p.z + p.nz * 0.005, p.nx, 0.2, p.nz, dark, 0.42)];
+    if (before) s.quad(before[0], before[1], row[1], row[0]);
+    before = row;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Rocks                                                                */
+/* ------------------------------------------------------------------ */
+/** A worn block standing on (or let into) the ground at (x, z): its half sizes, its turn, its own shape by `seed`. */
+export type Rock = { x: number; z: number; r: [number, number, number]; seed: number; turn?: number; tones?: string[]; y?: number };
+/**
+ * One boulder: a block of a dozen soft planes (the p-norm of its faces' distances, so its edges are worn
+ * round and nothing on it is a facet), only what stands above the ground, its lowest row let into it. As many
+ * corners round as its size asks.
+ */
+function boulder(s: Sheet, o: Rock) {
+  const roll = (n: number) => hash(o.seed * 7.7 + n * 3.3),
+    [rx, ry, rz] = o.r,
+    big = max(rx, rz),
+    round_ = max(9, min(19, round(8 + big * 15))),
+    rows = max(3, min(6, round(2.4 + ry * 6))),
+    turn = o.turn ?? roll(0) * 6.28,
+    [ct, st] = [cos(turn), sin(turn)],
+    planes: number[][] = [],
+    n = 13,
+    sharp = 9;
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (2 * (i + 0.35)) / n,
+      a = i * 2.39996 + roll(1) * 6.28,
+      w = sqrt(max(0, 1 - y * y)),
+      v = [w * cos(a) + 0.5 * (roll(10 + i) - 0.5), y + 0.42 * (roll(30 + i) - 0.5), w * sin(a) + 0.5 * (roll(50 + i) - 0.5)],
+      l = hypot(v[0], v[1], v[2]) || 1,
+      d = 0.8 + 0.2 * roll(70 + i) - (i === 0 ? 0.08 : 0);
+    planes.push([v[0] / l / d, v[1] / l / d, v[2] / l / d]);
+  }
+  const tones = (o.tones ?? L.andesite).map(rgb),
+    tone = tones[floor(roll(2) * tones.length) % tones.length],
+    k = 0.93 + 0.12 * roll(3),
+    floorY = o.y ?? groundAt(o.x, o.z),
+    middle = floorY + ry * 0.4,
+    skin: number[][] = [];
+  const corner = (theta: number, a: number, last: boolean) => {
+    const [dx, dy, dz] = [sin(theta) * cos(a), cos(theta), sin(theta) * sin(a)];
+    let [sum, gx, gy, gz] = [0, 0, 0, 0];
+    for (const p of planes) {
+      const t = dx * p[0] + dy * p[1] + dz * p[2];
+      if (t <= 0) continue;
+      const q = t ** (sharp - 1);
+      sum += q * t;
+      gx += q * p[0];
+      gy += q * p[1];
+      gz += q * p[2];
+    }
+    const r = sum ** (-1 / sharp),
+      [px, py, pz] = [dx * r * rx, dy * r * ry, dz * r * rz],
+      [nx, ny, nz] = [gx / rx, gy / ry, gz / rz],
+      x = o.x + px * ct + pz * st,
+      z = o.z - px * st + pz * ct,
+      y = last ? min(middle + py, groundAt(x, z) - 0.03) : middle + py,
+      l = hypot(nx, ny, nz) || 1,
+      wet = 1 - 0.18 * (1 - step(y, WATER, WATER + 0.14));
+    return s.at(x, y, z, nx * ct + nz * st, ny, -nx * st + nz * ct, tone, k * (0.9 + 0.14 * step(ny / l, -0.1, 0.8)) * (0.82 + 0.18 * step(y - floorY, -0.02, 0.3 * ry + 0.06)) * wet);
+  };
+  const top = corner(0, 0, false);
+  for (let j = 1; j <= rows; j++) {
+    const theta = (2.02 * j) / rows;
+    skin.push(Array.from({ length: round_ }, (_, i) => corner(theta, ((i + (j % 2) * 0.5) / round_) * 2 * PI, j === rows)));
+  }
+  for (let i = 0; i < round_; i++) s.face(top, skin[0][i], skin[0][(i + 1) % round_]);
+  for (let j = 0; j + 1 < rows; j++)
+    for (let i = 0; i < round_; i++) {
+      // (Each row stands half a corner on from the last: triangles, never a grid.)
+      const [p, q, i1] = [skin[j], skin[j + 1], (i + 1) % round_];
+      if (j % 2 === 0) {
+        s.face(p[i], p[i1], q[i1]);
+        s.face(p[i], q[i1], q[i]);
+      } else {
+        s.face(p[i], p[i1], q[i]);
+        s.face(p[i1], q[i1], q[i]);
+      }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* The island                                                           */
+/* ------------------------------------------------------------------ */
+/** The island in the town: what the scene shows and hides as one (as the tropic island's TropicIsland); `flood` bakes its shallows once its ground is laid. */
+export type CuyIsland = TropicIsland & { flood: () => Steps };
+
+export function createCuyLand(ctx: TownContext) {
+  const { material } = ctx;
+  /** What has been laid in one material, as a mesh of the island's ground. */
+  function put(g: T.Object3D, sheet: Sheet, kind: SurfaceKind, name: string, shadow = false) {
+    if (!sheet.idx.length) return undefined;
+    const m = new T.Mesh(sheet.geometry(), material('#ffffff', kind));
+    m.name = name;
+    m.castShadow = shadow;
     m.receiveShadow = true;
-    if (!o.shadow) m.userData.noShadow = true;
-    if (o.ground ?? !o.shadow) m.userData.ground = true;
-    if (o.name) m.name = o.name;
+    if (!shadow) m.userData.noShadow = true;
+    // (Its shades are in its colours: batch()'s contact band is a building's, 0.7 tall, and would grey a low wall whole.)
+    m.userData.ground = true;
     g.add(m);
     return m;
   }
-  /** A soft fitted stone w by h by d about its middle (28 triangles, a wide chamfer). */
-  const stoneBlock = (w: number, h: number, d: number) => prism([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], d, Math.min(0.045, 0.3 * Math.min(w, h, d)), -d / 2);
-  /** Stones along a line: each stands from `low` to `high` there, in courses, its outer face `face` off the line toward its left. */
-  function wall(g: T.Object3D, line: XZ[], o: { low: Field; high: Field; thick: number; out: number; pitch?: number; course?: number; seed: number; keep?: (x: number, z: number) => boolean; tones?: string[] }) {
-    const tones = o.tones ?? L.andesite,
-      piles: Piece[][] = tones.map(() => []);
-    const pitch = o.pitch ?? 0.46;
-    // Uneven courses: each course is laid at a pitch of its own, so its joints break the course's under it.
-    for (let c = 0; c < 3; c++) {
-      along(line, pitch * [1, 0.86, 1.1][c]).forEach((p, i) => {
-        if (o.keep && !o.keep(p.x, p.z)) return;
-        const lo = o.low(p.x, p.z),
-          hi = o.high(p.x, p.z),
-          tall = hi - lo;
-        if (tall < 0.05) return;
-        const n = tall > (o.course ?? 0.24) * 2.4 ? 3 : tall > (o.course ?? 0.24) * 1.25 ? 2 : 1;
-        if (c >= n) return;
-        const h0 = lo + (tall * c) / n,
-          h1 = lo + (tall * (c + 1)) / n,
-          j = (k: number) => hash(o.seed * 91.7 + c * 17.3 + i * 3.1 + k),
-          d = o.thick * (0.94 + 0.14 * j(1)),
-          w = p.len * (1.0 + 0.02 * j(2)),
-          // The line's left is the field's inside: `out` moves the stone's middle off the line that way.
-          nx = p.dz,
-          nz = -p.dx,
-          off = o.out + 0.022 * (j(3) - 0.5) - 0.012 * c;
-        piles[Math.floor(j(4) * tones.length) % tones.length].push({ geometry: stoneBlock(Math.round(w * 50) / 50, Math.round((h1 - h0) * 50) / 50 + 0.005, Math.round(d * 50) / 50), at: [p.x + nx * off, (h0 + h1) / 2, p.z + nz * off], rotation: [0, Math.atan2(-p.dz, p.dx) + (j(5) - 0.5) * 0.05, 0] });
-      });
-    }
-    piles.forEach((list, k) => kit.cluster(g, list, tones[k], 'stone'));
-  }
-  /** A plain upright face along a line, seen from both sides: the wall's heart behind its stones, so no gap ever shows through. */
-  function heart(g: T.Object3D, line: XZ[], low: Field, high: Field, back: number, hex: string) {
-    const pos: number[] = [],
-      nor: number[] = [],
-      col: number[] = [],
-      c = new T.Color(hex);
-    for (let i = 0; i + 1 < line.length; i++) {
-      const [a, b] = [line[i], line[i + 1]],
-        l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-        nx = (b[1] - a[1]) / l,
-        nz = -(b[0] - a[0]) / l,
-        P = (q: XZ, y: number) => [q[0] - nx * back, y, q[1] - nz * back],
-        [la, lb, ha, hb] = [low(...a), low(...b), high(...a), high(...b)];
-      if (ha - la < 0.02 && hb - lb < 0.02) continue;
-      const q = [P(a, la), P(b, lb), P(b, hb), P(a, ha)];
-      for (const [tri, s] of [[[0, 1, 2], -1], [[0, 2, 3], -1], [[0, 2, 1], 1], [[0, 3, 2], 1]] as [number[], number][])
-        for (const k of tri) {
-          pos.push(...q[k]);
-          nor.push(nx * -s * 0.35, 1, nz * -s * 0.35);
-          col.push(c.r, c.g, c.b);
-        }
-    }
-    const geo = new T.BufferGeometry();
-    geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
-    geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
-    put(g, geo, 'stone', { shadow: false, ground: true });
-  }
-  /** Boulders fused in one mesh: each [x, z, half sizes, seed, sunk]. */
-  function rocks(g: T.Object3D, list: { x: number; z: number; r: [number, number, number]; seed: number; y?: number; tones?: string[]; detail?: number }[], name: string) {
-    const parts = list.map((s) => {
-      const tones = (s.tones ?? L.andesite).map((t) => new T.Color(t)),
-        ground = s.y ?? groundAt(s.x, s.z),
-        h = (n: number) => hash(s.seed * 7.7 + n * 3.3),
-        shape = chisel(boulder(s.seed, 0.4 + 0.3 * h(1), s.detail ?? (Math.max(...s.r) > 0.52 ? 2 : 1)), [[h(2) - 0.5, 0.9, h(3) - 0.5, 0.66], [h(4) - 0.5, 0.2, h(5) - 0.5, 0.74]]),
-        m = new T.Matrix4().compose(new T.Vector3(s.x, ground + s.r[1] * 0.42, s.z), new T.Quaternion().setFromEuler(new T.Euler(0.2 * (h(6) - 0.5), h(7) * 6.28, 0.2 * (h(8) - 0.5), 'YXZ')), new T.Vector3(...s.r)),
-        plain = shape.applyMatrix4(m).toNonIndexed(),
-        p = plain.getAttribute('position'),
-        n = plain.getAttribute('normal'),
-        out = new Float32Array(p.count * 3),
-        tint = tones[Math.floor(h(9) * tones.length) % tones.length],
-        c = new T.Color();
-      for (let i = 0; i < p.count; i++) c.copy(tint).multiplyScalar((0.93 + 0.12 * h(10)) * (0.88 + 0.17 * step(n.getY(i), -0.1, 0.7)) * (1 - 0.2 * (1 - step(p.getY(i), WATER - 0.05, WATER + 0.12)))).toArray(out, i * 3);
-      plain.setAttribute('color', new T.BufferAttribute(out, 3));
-      return plain;
-    });
-    if (!parts.length) return;
-    put(g, mergeGeometries(parts)!, 'stone', { shadow: true, ground: false, name });
-  }
-  const hubPaving = C.union(0.8, C.plaza, C.forecourt, C.arrival);
-  const axisSide: Field = (x, z) => (x - C.PLAZA.x) * Math.cos(C.AXIS) - (z - C.PLAZA.z) * Math.sin(C.AXIS),
-    inland: Field = (x, z) => -C.coast(x, z).inland,
-    notWater: Field = (x, z) => -C.water(x, z) - 0.02,
-    // Which side of the moat: a jump, but only ever inside the water, where nothing is drawn.
-    sierra: Field = (x, z) => (C.inSierra(x, z) ? -1 : 1),
-    notSierra: Field = (x, z) => (C.inSierra(x, z) ? 1 : -1),
-    radius: Field = (x, z) => Math.hypot(x - C.PLAZA.x, z - C.PLAZA.z);
 
   /* ---- the grounds ---- */
-  function grounds(g: T.Object3D) {
-    const base = { height: C.low, cell: 0.42 };
-    put(g, tile({ ...base, fields: [inland, notWater, notSierra, C.hub], tone: colour(L.lawn[0], L.lawn[1]) }), 'grass', { name: 'cuy-hub' });
-    put(g, tile({ ...base, fields: [inland, notWater, notSierra, (x, z) => -C.hub(x, z), axisSide], tone: colour(L.desert[0], L.desert[1]) }), 'sand', { name: 'cuy-costa', dry: true });
-    put(g, tile({ ...base, fields: [inland, notWater, notSierra, (x, z) => -C.hub(x, z), (x, z) => -axisSide(x, z)], tone: forestFloor() }), 'grass', { name: 'cuy-selva' });
-    // Wind ripples on the desert: a few crescents, lighter where they face the sun and darker in their lee, dying out at their ends.
-    const strips = (hex: string, lift: number, shift: number) => {
-      const pos: number[] = [],
-        col: number[] = [],
-        c = new T.Color(hex);
-      // Each dune: its middle, how long its ripples run, how many, and their turn.
-      for (const [cx, cz, long, count, turn] of [[-2.7, 6.0, 2.5, 6, 0.3], [-5.35, 6.75, 1.7, 5, 0.55], [-10.35, -1.5, 1.5, 5, -0.95], [-9.9, 3.25, 1.2, 4, 0.7], [0.75, 6.75, 1.5, 4, 0.5]] as const)
-        for (let k = 0; k < count; k++) {
-          const v0 = (k - (count - 1) / 2) * 0.31 + shift,
-            half = (long / 2) * (1 - 0.32 * Math.abs((k - (count - 1) / 2) / count) - 0.2 * hash(k * 3.1 + cx)),
-            off = (hash(k * 7.7 + cz) - 0.5) * 0.5,
-            n = 14,
-            row = Array.from({ length: n + 1 }, (_, i) => {
-              const u = -half + (2 * half * i) / n,
-                v = v0 + 0.11 * Math.cos(u * 1.7 + cx + k * 0.35) + 0.04 * Math.sin(u * 3.9 + cz + k * 0.6),
-                w = 0.062 * Math.sin((Math.PI * i) / n) ** 0.7,
-                at = (d: number): XZ => [cx + (u + off) * Math.cos(turn) - (v + d) * Math.sin(turn), cz + (u + off) * Math.sin(turn) + (v + d) * Math.cos(turn)];
-              return [at(-w), at(w)];
-            });
-          for (let i = 0; i < n; i++) {
-            const q = [row[i][0], row[i][1], row[i + 1][1], row[i + 1][0]];
-            if (q.some(([x, z]) => C.coast(x, z).inland < 0.05 || C.pool(x, z) < 0.15 || C.costaWalk(x, z) < 0.08 || hubPaving(x, z) < 0.08 || C.channels(x, z) < 0.3 || C.hub(x, z) < 0.05 || axisSide(x, z) > -0.8)) continue;
-            for (const [x, z] of [q[0], q[1], q[2], q[0], q[2], q[3]]) {
-              pos.push(x, C.low(x, z) + lift, z);
-              col.push(c.r, c.g, c.b);
-            }
-          }
-        }
-      const geo = new T.BufferGeometry();
-      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('normal', new T.Float32BufferAttribute(pos.map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
-      geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
-      put(g, geo, 'sand', { dry: true });
-    };
-    strips('#cdb084', 0.007, 0.075);
-    strips('#f2e4c6', 0.01, 0);
-    const S = C.SIERRA,
-      rings: [number, number][] = [[0, S.r1], [S.r1, S.r2], [S.r2, S.r3], [S.r3, 99]];
-    rings.forEach(([a, b], k) =>
-      put(g, tile({ height: (x, z) => C.terrace(k, x, z), cell: k === 3 ? 0.26 : 0.36, fields: [inland, notWater, sierra, (x, z) => a - radius(x, z), (x, z) => radius(x, z) - b], tone: k === 3 ? colour(L.punaTop[0], L.punaTop[1]) : colour(L.puna[0], L.puna[1]) }), 'grass', { name: 'cuy-sierra-' + k }),
-    );
-    // The beds of the moat and the pool: pale and shallow, and the penguins' deeper blue.
-    const flat = (y: number) => () => y,
-      bed = new T.Color(L.bed),
-      deep = new T.Color(L.poolBed),
-      c = new T.Color();
-    put(g, tile({ height: flat(-0.34), flat: true, cell: 0.6, fields: [(x, z) => C.channels(x, z) - 0.25, (x, z) => C.coast(x, z).out - C.coast(x, z).reach - 0.6], tone: () => bed }), 'paint', { name: 'cuy-moat-bed' });
-    put(g, tile({ height: flat(-0.36), flat: true, cell: 0.5, fields: [(x, z) => C.pool(x, z) - 0.25, (x, z) => C.coast(x, z).out - C.coast(x, z).reach - 0.6], tone: (x, z) => c.copy(bed).lerp(deep, step(-C.pool(x, z), 0.1, 0.8)) }), 'paint', { name: 'cuy-pool-bed' });
+  // (They end a little inside the coast's own edge: the lip there is the beach's, one line all round.)
+  const inland: Field = (x, z) => 0.04 - C.coast(x, z).inland,
+    offWater = (d: number): Field => (x, z) => d - C.channels(x, z),
+    /** How far a point is down the arrival's axis from the plaza's middle. */
+    ahead: Field = (x, z) => (x - C.PLAZA.x) * sin(C.AXIS) + (z - C.PLAZA.z) * cos(C.AXIS),
+    /** Which side of that axis: negative to its west. */
+    axisSide: Field = (x, z) => (x - C.PLAZA.x) * cos(C.AXIS) - (z - C.PLAZA.z) * sin(C.AXIS),
+    /** The desert: outside the hub, west of the arrival. */
+    desert: Field = (x, z) => max(-C.hub(x, z), axisSide(x, z)),
+    /** What the house and the stone floors cover (but the arrival's last steps, which are laid square). */
+    covered: Field = (x, z) => min(C.house(x, z) + 0.15, max(C.paving(x, z) + 0.12, ahead(x, z) - 6.7)),
+    /** The hub's, the Costa's and the Selva's ground: the plan's, a little lower along the stone floors (whose kerbs stand proud of it) and under the boardwalk, so that nothing of it stands up through them. */
+    earth: Field = (x, z) => C.dome(x, z) - 0.05 * (1 - step(C.paving(x, z), -0.05, 0.25)) - (x > 2 ? 0.07 * (1 - step(C.selvaWalk(x, z), -0.25, -0.05)) : 0);
+  function* costaGround(sand: Sheet): Steps {
+    yield* ground(sand, { box: [-13.2, -4.6, 5.0, 10.4], cell: 0.55, keep: [inland, desert, offWater(0.06), (x, z) => 0.98 - C.pool(x, z)], under: covered, drop: C.inSierra, zones: [{ tone: mottled(L.desert) }], height: earth });
   }
-  /** The beach on every ray (the town's profile), its lip in the region's own ground, cut open where water runs out. */
-  function shore(g: T.Object3D) {
-    const m = 168,
-      widths = [0, 0.22, 0.32, 0.9, 1.4, 1.9, 2.2, 2.5, 2.85, 3.3, 3.9, 4.6, 5.3, 6.03, 7.2],
-      bedTone = new T.Color(L.bed),
-      bearing = (j: number) => C.cuy.bearingAround(j / m),
-      wet = new T.Color(palette.sandWet),
-      grid: number[][][] = [];
-    const tone = (w: number, j: number, r: C.Region, rocky: number) => {
-      let k = 1;
-      while (k < SHORE_PROFILE.length - 1 && SHORE_PROFILE[k].width < w) k++;
-      const a = SHORE_PROFILE[k - 1],
-        b = SHORE_PROFILE[k],
-        c = new T.Color(a.color).lerp(new T.Color(b.color), T.MathUtils.clamp((w - a.width) / (b.width - a.width || 1), 0, 1));
-      if (w < 0.3) c.set(r === 'costa' ? (w ? '#e0c897' : L.desert[0]) : r === 'selva' ? (w ? '#66803f' : L.forest[0]) : w ? '#97995a' : L.puna[0]);
-      if (w > 0.25 && w < 2.86) c.lerp(wet, 0.5 * rocky);
-      return c.multiplyScalar(0.97 + 0.03 * Math.sin(j * 0.47 + w * 2.1));
+  function* greenGround(grass: Sheet): Steps {
+    yield* ground(grass, {
+      box: [-9.0, -7.9, 13.3, 9.9],
+      cell: 0.55,
+      keep: [inland, (x, z) => -desert(x, z), offWater(0.06)],
+      under: covered,
+      drop: C.inSierra,
+      zones: [{ inside: C.disc(C.MEADOW.x, C.MEADOW.z, C.MEADOW.r + 0.03), tone: mottled(L.meadow) }, { inside: C.hub, tone: mottled(L.lawn) }, { tone: forestFloor() }],
+      height: earth,
+    });
+  }
+  /** The pool's bed a distance d under its edge: pale on the shelf, deep on the floor. */
+  const poolTone = (d: number): RGB => mix(rgb('#a8d8cf'), mix(rgb(L.bed), rgb(L.poolBed), 0.66), step(-d, 0.1, 0.45));
+  /** The penguins' pool: the desert going down to the water and on under it, in strips along the water's edge, and its bed. */
+  function* pool(sand: Sheet, stone: Sheet): Steps {
+    const gone = (x: number, z: number) => C.coast(x, z).inland < -1.3,
+      // (Off the coast it runs on under the beach.)
+      under = (x: number, z: number, h: number) => (C.coast(x, z).inland < 0 ? min(h, shoreHeight(max(0, C.shoreWidth(x, z))) - 0.04) : h),
+      line = followBoth(C.pool, C.poolPoint(-0.45, -1.25), { stride: 0.55, bend: 0.24, stop: gone }),
+      desertTone = mottled(L.desert),
+      [damp, wet] = [rgb('#d6ba86'), rgb(palette.sandWet)],
+      depths = [1.1, 0.8, 0.52, 0.27, 0.07, -0.1, -0.45];
+    yield;
+    const rows = line.map((p) => {
+      // (On its seaward side it ends where the beach takes over.)
+      let room = 1.1;
+      while (room > 0.1 && C.coast(p.x + p.nx * room, p.z + p.nz * room).inland < -0.3) room -= 0.12;
+      return depths.map((full, k) => {
+        const d = full > 0 ? min(full, room * (1 - k * 0.16)) : full,
+          x = p.x + p.nx * d,
+          z = p.z + p.nz * d,
+          h = under(x, z, C.poolShore(d, C.dome(x, z)) - (k ? 0 : 0.005)),
+          e = 0.05,
+          rise = d > 0 ? (C.poolShore(d + e, C.dome(x, z)) - C.poolShore(d - e, C.dome(x, z))) / (2 * e) : d > -0.2 ? 0.4 : 0,
+          tone = d > 0.5 ? desertTone(x, z) : d > 0 ? mix(mix(wet, damp, step(d, 0.05, 0.3)), desertTone(x, z), step(d, 0.3, 0.75)) : poolTone(d);
+        return sand.at(x, h, z, -p.nx * rise, 1, -p.nz * rise, tone, 1, d > 0 ? max(0, 2.89 - 1.6 * d) : 3);
+      });
+    });
+    sand.skin(rows);
+    yield;
+    stone.floor(line.filter((_, i) => i % 2 === 0).map((p): XZ => [p.x - p.nx * 0.36, p.z - p.nz * 0.36]), (x, z) => under(x, z, -0.336), poolTone(-1));
+  }
+
+  /* ---- the Sierra ---- */
+  /**
+   * The Sierra's ground, level by level, as rows round the plaza from bank to bank: the cuys' two terraces, the
+   * crest walk from wall to wall in broad flags, and the meadow over it, whose rows run with the shore where its
+   * bank comes down. A shade lies at every wall's foot.
+   */
+  function* sierra(grass: Sheet, stone: Sheet, sand: Sheet): Steps {
+    const S = C.SIERRA;
+    /** Where the bank's edge is at r, on a side. */
+    const bank = (side: 1 | -1, r: number) => {
+      let [a, b] = [0.2, 0.2];
+      for (;;) {
+        const d = C.channels(...C.polar(b, r));
+        if (d < 0.05 || abs(b) > 1.5) break;
+        [a, b] = [b, b + (side * max(d, 0.16)) / r];
+      }
+      for (let k = 0; k < 7; k++) {
+        const m = (a + b) / 2;
+        if (C.channels(...C.polar(m, r)) > 0.05) a = m;
+        else b = m;
+      }
+      return a;
     };
-    for (let j = 0; j < m; j++) {
-      const b = bearing(j),
-        rocky = C.cuy.rockiness(b);
-      grid.push(
-        widths.map((w) => {
+    /** One level: rows at radii `rs`, over n columns, each `shade` as light where the next level's wall stands over it; its front row goes down to the level before it. */
+    const level = (s: Sheet, k: number, rs: [number, number][], n: number, tone: Tone) => {
+      const rows = rs.map(([r, shade], row) => {
+        const [a, b] = [bank(-1, r), bank(1, r)];
+        return Array.from({ length: n + 1 }, (_, i) => {
+          const [x, z] = C.polar(a + ((b - a) * i) / n, r),
+            h = C.terrace(k, x, z),
+            over = shade < 1 ? step(C.terrace(k + 1, x, z) - h, 0, 0.25) : 0;
+          return s.at(x, h - (k < 2 && row === rs.length - 1 ? 0.03 : 0), z, ...slope((u, v) => C.terrace(k, u, v), x, z, h), tone(x, z), 1 - (1 - shade) * over);
+        });
+      });
+      s.skin(k ? [riser(s, k, rs[0][0], n, tone), ...rows] : rows);
+    };
+    /** The foot of a level's front edge, on the level before it: grass where no wall stands. */
+    const riser = (s: Sheet, k: number, r: number, n: number, tone: Tone) => {
+      const [a, b] = [bank(-1, r), bank(1, r)];
+      return Array.from({ length: n + 1 }, (_, i) => {
+        const [x, z] = C.polar(a + ((b - a) * i) / n, r),
+          below = C.terrace(k - 1, x, z),
+          f = step(C.terrace(k, x, z) - below, 0, 0.12);
+        return s.at(x, below - 0.03, z, (f * (C.PLAZA.x - x)) / r, 1 - 0.4 * f, (f * (C.PLAZA.z - z)) / r, tone(x, z), 1 - 0.15 * f);
+      });
+    };
+    const puna = mottled(L.puna);
+    level(grass, 0, [[4.84, 1], [5.4, 1], [6.02, 0.97], [6.24, 0.74], [6.42, 0.62]], 14, puna);
+    level(grass, 1, [[6.34, 1], [6.95, 1], [7.44, 0.97], [7.66, 0.74], [7.84, 0.62]], 16, puna);
+    yield;
+
+    /* the crest walk: two rows of broad flags between flush kerbs, each flag a shade of its own */
+    const [sett, kerb] = [rgb(L.sett), rgb(L.settDark)],
+      flag = (r0: number, r1: number, n: number, shift: number, c: RGB, spread: number, up = 0.02) => {
+        const lo = [bank(-1, r0), bank(-1, r1)],
+          hi = [bank(1, r0), bank(1, r1)],
+          at = (e: number, i: number) => lo[e] + ((hi[e] - lo[e]) * max(0, min(n, i + shift))) / n;
+        for (let i = shift ? -1 : 0; i < n; i++) {
+          const k = 1 - spread / 2 + spread * hash(i * 7.31 + r0 * 13.7),
+            q = ([[0, r0, i], [1, r1, i], [1, r1, i + 1], [0, r0, i + 1]] as const).map(([e, r, j]) => {
+              const [x, z] = C.polar(at(e, j), r),
+                h = C.terrace(2, x, z);
+              return stone.at(x, h + up, z, ...slope(C.hill, x, z, h), c, k * (r > 8.85 ? 1 - 0.24 * step(C.terrace(3, x, z) - h, 0, 0.25) : 1));
+            });
+          stone.quad(q[0], q[1], q[2], q[3]);
+        }
+      };
+    // (Under them one dark bed, so their joints are joints.)
+    level(stone, 2, [[7.75, 1], [9.02, 1]], 24, () => mix(kerb, sett, 0.3));
+    flag(7.76, 7.95, 24, 0, kerb, 0.08, 0.025);
+    flag(7.93, 8.39, 22, 0, sett, 0.085, 0.017);
+    flag(8.37, 8.79, 22, 0.5, sett, 0.085, 0.021);
+    flag(8.77, 9.0, 24, 0, kerb, 0.08, 0.025);
+    yield;
+
+    /* the meadow */
+    const from = S.r3 + 0.02,
+      edges = Array.from({ length: 16 }, (_, k) => [bank(-1, from + k * 0.25), bank(1, from + k * 0.25)]),
+      side = (e: 0 | 1, r: number) => {
+        const u = max(0, min(14.999, (r - from) / 0.25)),
+          k = floor(u);
+        return edges[k][e] + (edges[k + 1][e] - edges[k][e]) * (u - k);
+      },
+      /** Out from the plaza to the turf's edge. */
+      turf = (phi: number) => {
+        let r: number = S.r3;
+        for (let k = 0; k < 8; k++) r += C.coast(...C.polar(phi, r)).inland * 0.96;
+        return max(S.r3 + 0.05, r);
+      },
+      // (Its rows: two on the level, then down the bank, closest together over its brow; its columns closest at the two mouths.)
+      shares = [0, 0.12, 0.6, -1, -0.84, -0.67, -0.47, -0.22, 0],
+      n = 25,
+      across = (i: number) => i / n - 0.05 * sin((2 * PI * i) / n),
+      top = mottled(L.punaTop),
+      height: Field = (x, z) => C.terrace(3, x, z);
+    yield;
+    const rows = shares.map((share, k) =>
+      Array.from({ length: n + 1 }, (_, i) => {
+        let r = from,
+          phi = side(0, r) + (side(1, r) - side(0, r)) * across(i);
+        if (k)
+          for (let turn = 0; turn < 3; turn++) {
+            const far = turf(phi) - 0.04,
+              wide = far - from,
+              fall = min(1.35, wide * 0.8);
+            r = k === shares.length - 1 ? far : k > 2 ? far + fall * share : from + (wide - fall) * (k === 1 ? min(0.5, 0.3 / (wide - fall || 1)) : share);
+            phi = side(0, r) + (side(1, r) - side(0, r)) * across(i);
+          }
+        const [x, z] = C.polar(phi, r),
+          h = height(x, z);
+        return grass.at(x, h, z, ...slope(height, x, z, h, 0.55), mix(top(x, z), rgb('#a3a85f'), 0.3 * step(k, 3, 8)));
+      }),
+    );
+    grass.skin([riser(grass, 3, from, n, top), ...rows]);
+    yield;
+
+    /* the cuys' streets: earth on both their terraces, and the square's pale stone */
+    const street = (k: number, r: number, h: number, a: number, b: number, n: number) => {
+      const earth = rgb(L.earth),
+        cap = h / r,
+        ends = [0, 0.07, 0.29, 0.62, 1].map((t) => t * cap),
+        list = [...ends.map((t) => a + t), ...Array.from({ length: n - 1 }, (_, i) => a + cap + ((b - a - 2 * cap) * (i + 1)) / n), ...ends.map((t) => b - t).reverse()];
+      sand.skin(
+        list.map((phi) => {
+          const e = clamp01(min(phi - a, b - phi) / cap),
+            w = h * sqrt(1 - (1 - e) ** 2) + 0.004;
+          return [r - w, r + w].map((q) => {
+            const [x, z] = C.polar(phi, q);
+            return sand.at(x, C.terrace(k, x, z) + 0.016, z, 0, 1, 0, earth);
+          });
+        }),
+      );
+    };
+    const T0 = C.TOWN;
+    street(0, 5.19, 0.27, -0.46, 0.82, 12);
+    street(1, 6.64, 0.21, -0.3, 0.68, 10);
+    // The square: one slab, its edge a soft step off the earth.
+    const [sx, sz] = C.polar(T0.square.phi, T0.square.r),
+      turn = C.inward(T0.square.phi),
+      outline = (grow: number): XZ[] =>
+        Array.from({ length: 16 }, (_, i) => {
+          const q = floor(i / 4),
+            a = ((i % 4) / 3 + q) * (PI / 2),
+            [cx, cz] = [[1, 1], [-1, 1], [-1, -1], [1, -1]][q],
+            lx = cx * (0.75 - 0.14) + (0.14 + grow) * cos(a),
+            lz = cz * (0.6 - 0.14) + (0.14 + grow) * sin(a);
+          return [sx + lx * cos(turn) + lz * sin(turn), sz - lx * sin(turn) + lz * cos(turn)];
+        }),
+      pale = rgb(L.square),
+      y = S.lower + 0.03;
+    stone.floor(outline(-0.03), () => y, pale);
+    const rim = outline(0),
+      face = outline(-0.03);
+    stone.skin(
+      rim.map((p, i) => {
+        const [ox, oz] = [p[0] - face[i][0], p[1] - face[i][1]];
+        return [stone.at(face[i][0], y, face[i][1], ox * 6, 1, oz * 6, pale, 1.04), stone.at(p[0], y - 0.03, p[1], ox * 30, 0.6, oz * 30, pale, 0.8)];
+      }),
+      true,
+    );
+  }
+
+  /* ---- the beach ---- */
+  /**
+   * The beach on the island's rays, from just under the ground's edge out to the shelf's foot, one skin: at each
+   * corner its height, its colour and its place on the shore's profile are the plan's own (shoreWidth), so it
+   * turns into the channels' mouths and the pool's outlet and goes down into them. Its rays stand closer there.
+   */
+  function* beach(sand: Sheet): Steps {
+    const widths = [0, 0.2, 0.32, 1.1, 2.0, 2.5, 2.87, 3.3, 4.6, 7.2],
+      bearings: number[] = [];
+    for (let b = 0; b < 2 * PI; ) {
+      const r = C.cuy.reach(b),
+        lean = (C.cuy.reach(b + 0.01) - C.cuy.reach(b - 0.01)) / 0.02,
+        d = min(...[0.9, 0.2].map((back) => C.water(sin(b) * (r - back), cos(b) * (r - back))));
+      bearings.push(b);
+      b += (0.21 + 0.4 * step(d, 0.25, 1.1)) / hypot(r, lean);
+    }
+    yield;
+    // Its colours by width, on the open shore and by the rocks (damp all over: little of it is ever dry).
+    const profile = SHORE_PROFILE.map((p) => [p.width, rgb(p.color)] as const),
+      [wet, bed, lip] = [rgb(palette.sandWet), rgb(L.bed), rgb('#efd9a4')],
+      byWidth = (w: number): RGB => {
+        let k = 1;
+        while (k < profile.length - 1 && profile[k][0] < w) k++;
+        return mix(profile[k - 1][1], profile[k][1], clamp01((w - profile[k - 1][0]) / (profile[k][0] - profile[k - 1][0])));
+      },
+      turfs: Record<C.Region, { ground: Tone; edge: RGB }> = {
+        costa: { ground: mottled(L.desert), edge: rgb('#e0c897') },
+        hub: { ground: mottled(L.lawn), edge: rgb('#66803f') },
+        selva: { ground: forestFloor(), edge: rgb('#66803f') },
+        sierra: { ground: mottled(L.punaTop), edge: rgb('#97995a') },
+      },
+      rows: number[][] = [];
+    for (let j = 0; j < bearings.length; j++) {
+      const b = bearings[j],
+        rocky = C.cuy.rockiness(b),
+        [ex, ez] = C.cuy.shorePoint(b, -0.3),
+        region = C.region(ex - C.CUY.x, ez - C.CUY.z);
+      // It begins 0.3 in from the turf's edge, under the ground's own; on the bar between the pool and the sea, narrower than that, at the pool's edge.
+      const dry = (w: number) => {
+        const [x, z] = C.cuy.shorePoint(b, w);
+        return C.pool(x - C.CUY.x, z - C.CUY.z) > 0.04;
+      };
+      let first = (-0.3 * C.CUY.beach) / C.cuy.beach(b);
+      if (dry(widths[1])) while (!dry(first)) first += 0.05;
+      rows.push(
+        [first, ...widths.slice(1)].map((w) => {
           const [wx, wz] = C.cuy.shorePoint(b, w),
             x = wx - C.CUY.x,
             z = wz - C.CUY.z,
-            c = tone(w, j, C.region(x * 0.97, z * 0.97), rocky);
-          // (Past the waterline the shelf dips into a trough where the channels and the pool run out to sea.)
-          if (w >= 2.85 && w < 6.1) {
-            const dip = step(-C.water(x, z), -0.35, 0.3);
-            c.lerp(bedTone, dip * (1 - step(w, 3.8, 5.3)));
-            return [x, Math.min(shoreHeight(w), shoreHeight(w) + (-0.35 - shoreHeight(w)) * dip), z, c.r, c.g, c.b, w, -C.water(x, z)];
+            width = C.shoreWidth(x, z),
+            d = C.water(x, z),
+            // (How far it is in a trough: from the water's edge at the shore, over a wider and wider band off it.)
+            trough = w > 2 ? step(-d, -0.6 * step(w, 2.9, 4), 0.3 + 0.5 * step(w, 2.9, 4)) : step(-d, 0, 0.3),
+            // (The bar between the pool and the sea stands just clear of the water.)
+            y = width < 0 ? -0.02 : max(shoreHeight(width), d > 0.03 && w < 2.6 ? -0.02 : -1);
+          let c: RGB;
+          if (width < 0.3) c = width < 0.1 ? turfs[region].ground(x, z) : turfs[region].edge;
+          else {
+            c = byWidth(max(width, 0.32));
+            if (width < 0.4) c = lip;
+            if (width < 2.86) c = mix(c, wet, 0.5 * rocky);
+            // (The desert runs on into the beach: no lip, no line between them.)
+            if (region === 'costa') c = mix(turfs.costa.ground(x, z), c, step(w, 0.1, 1.7));
           }
-          return [x, w === 0 ? 0 : shoreHeight(w), z, c.r, c.g, c.b, w, -C.water(x, z)];
+          if (trough > 0) c = mix(c, C.pool(x, z) < C.channels(x, z) ? poolTone(d) : bed, trough * (1 - step(w, 3.4, 5.6)));
+          let n: [number, number, number] = [0, 1, 0];
+          if (abs(width - max(0, w)) > 0.05 && w < 6) {
+            const e = 0.06,
+              h = (u: number, v: number) => shoreHeight(max(0, C.shoreWidth(u, v)));
+            n = [((y - h(x + e, z)) / e) * 0.7, 1, ((y - h(x, z + e)) / e) * 0.7];
+          }
+          return sand.at(x, y, z, ...n, c, 0.97 + 0.03 * sin(j * 0.47 + w * 2.1), max(0, width));
         }),
       );
+      if (j % 24 === 23) yield;
     }
-    const pos: number[] = [],
-      col: number[] = [],
-      uv: number[] = [],
-      emit = (poly: number[][]) => {
-        const out: number[][] = [];
-        for (let i = 0; i < poly.length; i++) {
-          const a = poly[i],
-            b = poly[(i + 1) % poly.length];
-          if (a[7] <= 0) out.push(a);
-          if (a[7] <= 0 !== b[7] <= 0) out.push(a.map((v, q) => v + ((b[q] - v) * a[7]) / (a[7] - b[7])));
-        }
-        for (let k = 1; k + 1 < out.length; k++)
-          for (const v of [out[0], out[k], out[k + 1]]) {
-            pos.push(v[0], v[1], v[2]);
-            col.push(v[3], v[4], v[5]);
-            uv.push(v[6], 0);
-          }
-      };
-    for (let j = 0; j < m; j++)
-      for (let k = 0; k + 1 < widths.length; k++) {
-        // (Past the waterline the shelf runs on under the channels' mouths.)
-        const [a, b, c, d] = [grid[j][k], grid[(j + 1) % m][k], grid[(j + 1) % m][k + 1], grid[j][k + 1]].map((v) => (widths[k] >= 2.85 ? [...v.slice(0, 7), -1] : v));
-        emit([a, b, c]);
-        emit([a, c, d]);
-      }
-    const geometry = new T.BufferGeometry();
-    geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-    geometry.setAttribute('color', new T.Float32BufferAttribute(col, 3));
-    geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-    geometry.userData.longitudinalUV = true;
-    geometry.computeVertexNormals();
-    const n = geometry.getAttribute('normal');
-    for (let i = 0; i < n.count; i++) n.setXYZ(i, n.getX(i) * 0.2, 1, n.getZ(i) * 0.2);
-    geometry.normalizeNormals();
-    put(g, geometry, 'sand', { name: 'cuy-beach' });
+    sand.skin(rows, true);
+  }
+
+  /* ---- the moat's bed ---- */
+  const LAND_END = -0.62;
+  /** The moat's two banks as lines, from the west mouth to the east one, looking to the water. */
+  function* banks(): Steps<{ north: Stop[]; south: Stop[] }> {
+    const o = { stride: 0.6, bend: 0.16, stop: (x: number, z: number) => C.coast(x, z).inland < LAND_END },
+      line = (r: number) => {
+        const a = followBoth(C.channels, C.polar(0.2, r), o);
+        return flip(a[0].x < a[a.length - 1].x ? a : a.reverse());
+      },
+      north = line(C.BASIN.r1);
+    yield;
+    const south = line(C.BASIN.r0);
+    return { north, south };
   }
 
   /* ---- the walks ---- */
-  function walks(g: T.Object3D) {
-    const flat = (hex: string) => {
-      const c = new T.Color(hex);
-      return () => c;
-    };
-    const out = (f: Field): Field => (x, z) => -f(x, z);
-    const banded = (field: Field, others: Field[], height: Field, body: string, kerb: string, k: number, kind: SurfaceKind, lift: number, dry = false) => {
-      put(g, tile({ fields: [(x, z) => field(x, z) + k, ...others], height, tone: flat(body), cell: 0.3, lift }), kind, { dry });
-      put(g, tile({ fields: [field, (x, z) => -field(x, z) - k, ...others], height, tone: flat(kerb), cell: 0.3, lift }), 'stone', {});
-    };
-    // The plaza, the house's forecourt and the arrival: one pale stone floor with a flush kerb.
-    banded(hubPaving, [notWater, C.house, inlandBy(-0.15)].map((f, i) => (i === 1 ? out(f) : f)), C.low, L.plaza, L.kerb, 0.1, 'paving', 0.03);
-    // One darker ring of stone round the plaza, inside its rim.
-    {
-      const ring = new T.RingGeometry(1.94, 2.06, 72).rotateX(-Math.PI / 2).translate(C.PLAZA.x, C.PLAZA.y + 0.036, C.PLAZA.z).toNonIndexed(),
-        c = new T.Color(L.kerb);
-      ring.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: ring.getAttribute('position').count }, () => [c.r, c.g, c.b]).flat(), 3));
-      put(g, ring, 'stone', {});
-    }
-    // The Costa's: crushed shell between light stone kerbs.
-    banded(C.costaWalk, [notWater, notSierra, out(hubPaving)], C.low, L.shell, '#c9b592', 0.1, 'sand', 0.022, true);
-    // The Sierra's: grey setts.
-    banded(C.sierraWalk, [notWater, sierra], (x, z) => C.terrace(2, x, z), L.sett, L.settDark, 0.1, 'stone', 0.025);
-    // The forest floor's boardwalk stands on a dark strip (its planks are laid by the zoo).
-    put(g, tile({ fields: [(x, z) => C.selvaWalk(x, z) - 0.02, notWater, notSierra, out(hubPaving)], height: C.low, tone: flat('#5f4c33'), cell: 0.3, lift: 0.014 }), 'soil', {});
-    // The cuys' streets: earth, on both their terraces, and their square's pale stone.
-    const T0 = C.TOWN;
-    const street = (k: number, r0: number, r1: number, a: number, b: number): Field => (x, z) => {
-      const { phi, r } = C.toPolar(x, z),
-        dr = Math.abs(r - (r0 + r1) / 2) - (r1 - r0) / 2 + 0.2,
-        da = (Math.abs(phi - (a + b) / 2) - (b - a) / 2) * r + 0.2;
-      return Math.hypot(Math.max(dr, 0), Math.max(da, 0)) + Math.min(Math.max(dr, da), 0) - 0.2 + 0 * k;
-    };
-    const lower = C.union(0.25, street(0, T0.street[0] + 0.06, T0.street[1], -0.44, 0.8), street(0, 5.2, 6.4, T0.square.phi - 0.13, T0.square.phi + 0.16)),
-      upper = street(1, 6.42, 6.84, -0.28, 0.66);
-    put(g, tile({ fields: [lower, notWater, (x, z) => radius(x, z) - C.SIERRA.r1 + 0.02], height: (x, z) => C.terrace(0, x, z), tone: flat('#dcc6a0'), cell: 0.22, lift: 0.016, box: [-6, -7.5, 6, 0] }), 'sand', { dry: true });
-    put(g, tile({ fields: [upper, (x, z) => C.SIERRA.r1 + 0.02 - radius(x, z)], height: (x, z) => C.terrace(1, x, z), tone: flat('#dcc6a0'), cell: 0.22, lift: 0.016, box: [-6, -7.5, 6, 0] }), 'sand', { dry: true });
-    put(g, tile({ fields: [C.cuySquare, notWater], height: (x, z) => C.terrace(0, x, z), tone: flat('#d8cfbb'), cell: 0.2, lift: 0.026, box: [-6, -7.5, 6, 0] }), 'stone', {});
-    // The cuys' day meadow: a lusher green inside its low wall.
-    put(g, tile({ fields: [C.disc(C.MEADOW.x, C.MEADOW.z, C.MEADOW.r - 0.05), notWater, out(C.selvaWalk), out(hubPaving)], height: C.low, tone: colour('#8fb04c', '#9dbb58'), cell: 0.3, lift: 0.01 }), 'grass', {});
+  /** A flush kerb along an edge: a rounded nose that goes down into the ground, and a flat band `wide` in from it. */
+  function kerb(s: Sheet, line: Stop[], y: Field, wide: number, c: RGB, drop = 0.05) {
+    s.skin(
+      line.map((p, i) => {
+        const h = y(p.x - p.nx * 0.05, p.z - p.nz * 0.05),
+          k = 0.97 + 0.06 * hash(i * 3.7);
+        return [s.at(p.x + p.nx * 0.012, h - drop, p.z + p.nz * 0.012, p.nx, 0.25, p.nz, c, 0.72 * k), s.at(p.x, h + 0.004, p.z, p.nx * 0.7, 0.8, p.nz * 0.7, c, 1.04 * k), s.at(p.x - p.nx * wide, h + 0.001, p.z - p.nz * wide, 0, 1, 0, c, k)];
+      }),
+    );
   }
-  const inlandBy = (d: number): Field => (x, z) => d - C.coast(x, z).inland;
+  /** A walk's stops up to a bridge: the last of them on the land. */
+  const toBridge = (line: Stop[]) => line.filter((p) => C.channels(p.x, p.z) > 0.3);
+  /** A corner of a walk's last stop, on along it to the wall of the bank (whose coping lies over its end, whatever its angle). */
+  const trimmed = (q: Stop, before: Stop, p: Stop, off = 0.1): Stop => {
+    const l = hypot(p.x - before.x, p.z - before.z) || 1,
+      [dx, dz] = [(p.x - before.x) / l, (p.z - before.z) / l];
+    let { x, z } = q;
+    for (let k = 0; k < 12; k++) {
+      const d = C.channels(x, z) - off;
+      if (abs(d) < 0.01) break;
+      x += dx * d;
+      z += dz * d;
+    }
+    return { ...q, x, z };
+  };
+  function* walks(stone: Sheet, paving: Sheet, sand: Sheet): Steps {
+    /* the hub's stone floor: the plaza, the forecourt and the arrival, in one kerb */
+    const level: Field = (x, z) => C.dome(x, z) + 0.03,
+      end = C.ARRIVAL.deck0 + 0.02,
+      edge = follow(C.paving, C.onAxis(end, C.WALK.main), { way: -1, stride: 0.75, bend: 0.2, stop: (x, z) => ahead(x, z) > end }),
+      round = ahead(edge[1].x, edge[1].z) < end ? edge : follow(C.paving, C.onAxis(end, C.WALK.main), { way: 1, stride: 0.75, bend: 0.2, stop: (x, z) => ahead(x, z) > end }),
+      // (Its last lengths are straight, but the ground turns down to the jetty there: two stops more in each.)
+      line = round.flatMap((p, i) => {
+        const q = round[i + 1];
+        return q && min(ahead(p.x, p.z), ahead(q.x, q.z)) > 5.9 ? [0, 0.6, 0.85].map((f) => (ahead(p.x, p.z) < ahead(q.x, q.z) ? f : f && 1 - (f === 0.6 ? 0.85 : 0.6))).map((f): Stop => ({ x: p.x + (q.x - p.x) * f, z: p.z + (q.z - p.z) * f, nx: p.nx + (q.nx - p.nx) * f, nz: p.nz + (q.nz - p.nz) * f })) : [p];
+      }),
+      wide = 0.1;
+    kerb(stone, line, level, wide, rgb(L.kerb), 0.14);
+    yield;
+    const flat = 5.0,
+      half = C.WALK.main - wide + 0.02,
+      body: XZ[] = line.map((p): XZ => [p.x - p.nx * (wide - 0.02), p.z - p.nz * (wide - 0.02)]).filter(([x, z]) => ahead(x, z) < flat);
+    paving.floor([...body, ...[C.onAxis(flat, -half), C.onAxis(flat, half)].sort((a, b) => hypot(a[0] - body[body.length - 1][0], a[1] - body[body.length - 1][1]) - hypot(b[0] - body[body.length - 1][0], b[1] - body[body.length - 1][1]))], () => C.PLAZA.y + 0.022, rgb(L.plaza));
+    paving.skin(
+      [flat - 0.02, 5.4, 5.8, 6.2, 6.6, 6.9, end, end + 0.06].map((t) =>
+        [-half, half].map((side) => {
+          const [x, z] = C.onAxis(t, side);
+          return paving.at(x, level(...C.onAxis(min(t, end), side)) - (t > end ? 0.1 : 0.012), z, 0, 1, 0, rgb(L.plaza));
+        }),
+      ),
+    );
+    // One darker ring of stone inside the plaza's rim.
+    stone.skin(
+      Array.from({ length: 56 }, (_, i) => {
+        const a = (i / 56) * 2 * PI;
+        return [1.94, 2.06].map((r) => stone.at(C.PLAZA.x + r * cos(a), C.PLAZA.y + 0.034, C.PLAZA.z + r * sin(a), 0, 1, 0, rgb(L.kerb)));
+      }),
+      true,
+    );
+    yield;
+
+    /* the Costa's: crushed shell between light stone kerbs, wide where it looks over the pool */
+    const shell = rgb(L.shell),
+      kerbTone = rgb(L.shellKerb),
+      floorY: Field = (x, z) => C.low(x, z) + 0.012,
+      way = toBridge(stopsOf(C.LOOP.costa, 0.42).filter((p) => p.x < -5.9)),
+      reach = (p: Stop, side: 1 | -1) => {
+        let d = C.WALK.half - 0.02;
+        for (let k = 0; k < 10; k++) {
+          const f = C.costaWalk(p.x + p.nx * side * d, p.z + p.nz * side * d);
+          if (f > -0.006) break;
+          d -= f;
+        }
+        return d;
+      },
+      sides = ([1, -1] as const).map((side) =>
+        way.map((p, i): Stop => {
+          const d = reach(p, side),
+            q = { x: p.x + p.nx * side * d, z: p.z + p.nz * side * d, nx: p.nx * side, nz: p.nz * side };
+          return i === way.length - 1 ? trimmed(q, way[i - 1], p) : q;
+        }),
+      );
+    for (const s of sides) kerb(stone, s, floorY, 0.1, kerbTone, 0.06);
+    sand.skin(
+      way.map((_, i) =>
+        [0, 0.5, 1].map((f) => {
+          const [a, b] = [sides[0][i], sides[1][i]],
+            [ax, az, bx, bz] = [a.x - a.nx * 0.08, a.z - a.nz * 0.08, b.x - b.nx * 0.08, b.z - b.nz * 0.08],
+            [x, z] = [ax + (bx - ax) * f, az + (bz - az) * f];
+          return sand.at(x, floorY(x, z), z, 0, 1, 0, shell, f === 0.5 ? 1 : 0.965);
+        }),
+      ),
+    );
+    yield;
+
+    /* the forest's boardwalk stands on a dark strip (its planks are the zoo's) */
+    const under = rgb(L.boardUnder),
+      board = toBridge(stopsOf([...C.LOOP.selva].reverse(), 0.5).filter((p) => hypot(p.x - C.PLAZA.x, p.z - C.PLAZA.z) > C.PLAZA.r - 0.1));
+    stone.skin(
+      board.map((p, i) => {
+        const w = C.boardHalf(p.x, p.z) - 0.03;
+        return ([-1, 1] as const).flatMap((side) => {
+          const at = { x: p.x + p.nx * w * side, z: p.z + p.nz * w * side, nx: 0, nz: 0 },
+            { x, z } = i === board.length - 1 ? trimmed(at, board[i - 1], p, 0.17) : at,
+            y = C.dome(p.x, p.z) + 0.024,
+            edge = [stone.at(x + p.nx * 0.02 * side, y - 0.12, z + p.nz * 0.02 * side, p.nx * side, 0.4, p.nz * side, under, 0.7), stone.at(x, y, z, 0, 1, 0, under)];
+          return side < 0 ? edge : edge.reverse();
+        });
+      }),
+    );
+  }
   /** The plaza's inlay: stepped diamonds, one in another, on the arrival's axis. */
-  function inlay(g: T.Object3D) {
-    const s = 0.168,
-      rings: [number, number, string][] = [[9, 7, L.clay], [6, 4, L.teal], [2, -1, L.mustard]],
-      parts: T.BufferGeometry[] = [];
-    const c = new T.Color();
-    for (const [n, inner, hex] of rings) {
-      const pos: number[] = [],
-        col: number[] = [];
-      c.set(hex).lerp(new T.Color(L.plaza), 0.06);
+  function inlay(stone: Sheet) {
+    const s = 0.168;
+    for (const [n, inner, hex] of [[9, 7, L.clay], [6, 4, L.teal], [2, -1, L.mustard]] as const) {
+      const c = mix(rgb(hex), rgb(L.plaza), 0.06),
+        there = (i: number, j: number) => abs(i) + abs(j) <= n && abs(i) + abs(j) > inner;
       for (let i = -n; i <= n; i++)
         for (let j = -n; j <= n; j++) {
-          const d = Math.abs(i) + Math.abs(j);
-          if (d > n || d <= inner) continue;
-          // Merge the run of cells down the column.
-          let j1 = j;
-          while (j1 + 1 <= n && Math.abs(i) + Math.abs(j1 + 1) <= n && Math.abs(i) + Math.abs(j1 + 1) > inner) j1++;
-          const q = [[i - 0.5, j - 0.5], [i + 0.5, j - 0.5], [i + 0.5, j1 + 0.5], [i - 0.5, j1 + 0.5]].map(([a, b]) => C.axial(a * s, b * s));
-          for (const v of [q[0], q[1], q[2], q[0], q[2], q[3]]) {
-            pos.push(v[0], C.low(v[0], v[1]) + 0.042, v[1]);
-            c.toArray(col, col.length);
-          }
-          j = j1;
+          if (!there(i, j)) continue;
+          // (A run of squares down its column is one.)
+          const j0 = j;
+          while (j < n && there(i, j + 1)) j++;
+          const q = [[i - 0.5, j0 - 0.5], [i + 0.5, j0 - 0.5], [i + 0.5, j + 0.5], [i - 0.5, j + 0.5]].map(([a, b]) => {
+            const [x, z] = C.axial(a * s, b * s);
+            return stone.at(x, C.PLAZA.y + 0.04, z, 0, 1, 0, c);
+          });
+          stone.quad(q[0], q[1], q[2], q[3]);
         }
-      const geo = new T.BufferGeometry();
-      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('normal', new T.Float32BufferAttribute(pos.map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
-      geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
-      parts.push(geo);
     }
-    const m = put(g, mergeGeometries(parts)!, 'stone', { name: 'cuy-inlay' });
-    // Wound either way by the turn: make every face look up.
-    const p = m.geometry.getAttribute('position');
-    for (let i = 0; i < p.count; i += 3) {
-      const [ax, az, bx, bz, cx, cz] = [p.getX(i), p.getZ(i), p.getX(i + 1), p.getZ(i + 1), p.getX(i + 2), p.getZ(i + 2)];
-      if ((bz - az) * (cx - ax) - (bx - ax) * (cz - az) < 0) {
-        p.setXYZ(i + 1, cx, p.getY(i + 1), cz);
-        p.setXYZ(i + 2, bx, p.getY(i + 2), bz);
+  }
+  /** Wind ripples on the desert: low crescents in a few drifts, their crests catching the light and their lee sides in the shade, dying out at their ends. */
+  function* ripples(sand: Sheet): Steps {
+    const base = mottled(L.desert),
+      [crest, lee] = [rgb(L.ripple[0]), rgb(L.ripple[1])],
+      clear = (x: number, z: number) => C.coast(x, z).inland > 0.2 && C.pool(x, z) > 1.0 && C.costaWalk(x, z) > 0.12 && C.paving(x, z) > 0.12 && C.channels(x, z) > 0.4 && C.hub(x, z) > 0.05 && axisSide(x, z) < -0.85;
+    // Each drift: its middle, how long its ripples run, how many, and their turn.
+    for (const [cx, cz, long, count, turn] of [[-2.7, 6.0, 2.5, 6, 0.3], [-5.0, 6.6, 1.5, 4, 0.55], [-10.35, -1.5, 1.6, 5, -0.95], [-10.1, 2.9, 1.3, 4, 0.7], [0.75, 6.75, 1.5, 4, 0.5]] as const) {
+      for (let k = 0; k < count; k++) {
+        const v0 = (k - (count - 1) / 2) * 0.33,
+          half = (long / 2) * (1 - 0.32 * abs((k - (count - 1) / 2) / count) - 0.2 * hash(k * 3.1 + cx)),
+          off = (hash(k * 7.7 + cz) - 0.5) * 0.5,
+          n = 7;
+        let run: number[][] = [];
+        for (let i = 0; i <= n; i++) {
+          const u = -half + (2 * half * i) / n,
+            v = v0 + 0.11 * cos(u * 1.7 + cx + k * 0.35) + 0.04 * sin(u * 3.9 + cz + k * 0.6),
+            swell = sin((PI * i) / n) ** 0.7,
+            at = (d: number): XZ => [cx + (u + off) * cos(turn) - (v + d) * sin(turn), cz + (u + off) * sin(turn) + (v + d) * cos(turn)],
+            [mx, mz] = at(0);
+          if (!clear(mx, mz)) {
+            sand.skin(run);
+            run = [];
+            continue;
+          }
+          run.push(
+            ([[-0.13, 0.004, -0.3, 0], [0, 0.036, 0, 1], [0.06, 0.022, 1.1, 2], [0.14, 0.004, 0.35, 3]] as const).map(([d, h, lean, part]) => {
+              const [x, z] = at(d * swell),
+                ground = base(x, z),
+                c = part === 1 ? mix(ground, crest, 0.9 * swell) : part === 2 ? mix(ground, lee, swell) : ground;
+              return sand.at(x, C.dome(x, z) + 0.004 + (h - 0.004) * swell, z, -sin(turn) * lean, 1, cos(turn) * lean, c);
+            }),
+          );
+        }
+        sand.skin(run);
       }
+      yield;
     }
   }
 
   /* ---- walls and rocks ---- */
-  function walls(g: T.Object3D) {
+  function* walls(stone: Sheet, line: { north: Stop[]; south: Stop[] }): Steps {
     const S = C.SIERRA,
-      box: [number, number, number, number] = [-13.4, -12, 9.4, 3.6],
-      onLand = (x: number, z: number) => C.coast(x, z).inland > -0.55;
-    // The moat's banks: fitted stone from under the water to the ground's edge (the field's inside, the water, on the run's left).
-    for (const run of contour(C.channels, box, 0.24)) {
-      const kept = run.filter(([x, z]) => onLand(x, z));
-      heart(g, kept, () => -0.34, (x, z) => groundAt(x, z, 0.12) - 0.005, 0.03, '#8b8275');
-      wall(g, run, { low: () => -0.3, high: (x, z) => Math.max(0.05, groundAt(x, z, 0.16) + 0.035), thick: 0.24, out: -0.1, seed: 3, keep: onLand, pitch: 0.5 });
-    }
-    // The terraces' walls, dying out where the hill comes down to them.
-    const arc = (r: number, a: number, b: number): XZ[] => Array.from({ length: 40 }, (_, k) => C.polar(a + ((b - a) * k) / 39, r));
-    const gap = (phi: number, w: number, r: number) => (x: number, z: number) => Math.abs(C.toPolar(x, z).phi - phi) * r > w;
-    const [w0, w1] = [-0.56, 0.98];
-    const terraceWall = (r: number, k: number, seed: number, cope: number, keep?: (x: number, z: number) => boolean) => {
-      heart(g, arc(r, w0 - 0.1, w1 + 0.1).filter(([x, z]) => C.channels(x, z) > 0), (x, z) => C.terrace(k, x, z) - 0.04, (x, z) => C.terrace(k + 1, x, z) + 0.001, 0.0, '#a5a868');
-      wall(g, arc(r, w0, w1), {
-        low: (x, z) => C.terrace(k, x, z) - 0.04,
-        high: (x, z) => (C.terrace(k + 1, x, z) - C.terrace(k, x, z) > 0.04 ? C.terrace(k + 1, x, z) + cope : -1),
-        thick: 0.22,
-        out: 0,
+      onLand = (x: number, z: number) => C.coast(x, z).inland > LAND_END,
+      BED = -0.36,
+      // The ground a step behind the wall's line.
+      behind = (p: Stop) => max(0.05, groundAt(p.x - p.nx * 0.2, p.z - p.nz * 0.2) + 0.035);
+    // The moat's banks, from under the water to a coping flush with the ground; where the ground falls away to the beach their tops come down 1 in 3 at most, the Sierra's (which stands high over it) on a wing of wall that stands free.
+    const crowned = (stops: Stop[]): Stop[] => {
+        const list = even(stops, 0.2),
+          y = list.map(behind),
+          least = (i: number, j: number) => (y[i] = max(y[i], y[j] - hypot(list[i].x - list[j].x, list[i].z - list[j].z) / 3));
+        for (let i = 1; i < list.length; i++) least(i, i - 1);
+        for (let i = list.length - 2; i >= 0; i--) least(i, i + 1);
+        return list.map((p, i) => ({ ...p, y: y[i] }));
+      },
+      bank = { top: (p: Stop) => p.y ?? 0, foot: () => BED + 0.16, rear: (p: Stop) => groundAt(p.x - p.nx * 0.22, p.z - p.nz * 0.22), keep: onLand, heart: BED },
+      north = crowned(line.north),
+      [from, to] = [north.findIndex((p) => C.coast(p.x, p.z).inland > 0.12), north.findLastIndex((p) => C.coast(p.x, p.z).inland > 0.12)],
+      N = { ...bank, cope: 0.15, course: 0.2, pitch: 0.5, back: 0.2 };
+    fitted(stone, north.slice(from, to + 1), { ...N, seed: 3 });
+    fitted(stone, north.slice(0, from + 1), { ...N, seed: 4, free: true });
+    fitted(stone, north.slice(to), { ...N, seed: 6, free: true });
+    yield;
+    fitted(stone, crowned(line.south), { ...bank, cope: 0.13, course: 0.22, pitch: 0.54, back: 0.2, seed: 7 });
+    yield;
+    // The terraces' walls, dying out where the hill comes down to them; the upper terrace's stands a parapet's height over the crest walk.
+    const terrace = (r: number, k: number, seed: number, over: number, cope: number, keep?: (phi: number) => boolean) => {
+      const height = (p: Stop) => C.terrace(k + 1, p.x, p.z) - C.terrace(k, p.x, p.z);
+      fitted(stone, arc(r, -0.62, 1.04), {
+        top: (p) => C.terrace(k + 1, p.x, p.z) + over * step(height(p), 0.02, 0.12),
+        foot: (p) => C.terrace(k, p.x, p.z),
+        rear: (p) => C.terrace(k + 1, p.x, p.z),
+        cope,
+        course: 0.17,
+        pitch: 0.44,
+        back: 0.17,
         seed,
-        pitch: 0.42,
-        course: 0.2,
-        keep: (x, z) => onLand(x, z) && (!keep || keep(x, z)),
+        keep: (x, z) => {
+          const { phi } = C.toPolar(x, z);
+          return C.channels(x, z) > 0.1 && C.terrace(k + 1, x, z) - C.terrace(k, x, z) > 0.035 && (!keep || keep(phi));
+        },
       });
     };
-    terraceWall(S.r1, 0, 11, 0.03, gap(C.TOWN.ramp.phi, C.TOWN.ramp.w / 2 + 0.06, S.r1));
-    terraceWall(S.r2, 1, 17, 0.16);
-    terraceWall(S.r3, 2, 23, 0.05);
+    terrace(S.r1, 0, 11, 0.03, 0.13, (phi) => abs(phi - C.TOWN.ramp.phi) * S.r1 > C.TOWN.ramp.w / 2 + 0.1);
+    yield;
+    terrace(S.r2, 1, 17, 0.16, 0.15);
+    yield;
+    terrace(S.r3, 2, 23, 0.05, 0.14);
+    yield;
+    // The lookout's: a low round wall where the walk stands over the pool's beach.
+    const { at: A, r: R } = C.LOOKOUTS.pool,
+      round = Array.from({ length: 22 }, (_, i): Stop => {
+        const a = -0.55 + (2.9 * i) / 21;
+        return { x: A[0] + (R + 0.02) * cos(a + PI / 4), z: A[1] + (R + 0.02) * sin(a + PI / 4), nx: cos(a + PI / 4), nz: sin(a + PI / 4) };
+      });
+    fitted(stone, round, { top: (p) => C.dome(p.x, p.z) + 0.045, foot: (p) => C.poolShore(C.pool(p.x + p.nx * 0.1, p.z + p.nz * 0.1), C.dome(p.x, p.z)), cope: 0.12, course: 0.16, pitch: 0.4, back: 0.14, seed: 29, tones: L.warm, keep: (x, z) => C.dome(x, z) - C.poolShore(C.pool(x, z), C.dome(x, z)) > 0.03 });
   }
-  function stones(g: T.Object3D) {
-    const list: Parameters<typeof rocks>[1] = [];
-    const shoreRock = (bearing: number, width: number, r: [number, number, number], seed: number) => {
-      const [wx, wz] = C.cuy.shorePoint(bearing, width),
-        x = wx - C.CUY.x,
-        z = wz - C.CUY.z;
-      list.push({ x, z, r, seed, y: shoreHeight(Math.max(0, width)) });
-    };
-    // The Sierra's headland: big worn andesite, in three outcrops of different size.
-    for (const [b, w, s, seed] of [[-2.95, 1.2, 1, 3], [-2.86, 0.4, 1.35, 5], [-2.76, 1.3, 0.8, 7], [-2.68, 2.2, 0.45, 9], [-3.05, 2.3, 0.5, 11], [-2.42, 1.0, 0.9, 13], [-2.33, 1.9, 0.6, 15], [-2.52, 1.9, 0.4, 17], [-2.6, 0.2, 0.5, 18], [-3.12, 0.5, 0.62, 27], [3.1, 0.3, 0.42, 28], [2.95, 1.1, 0.95, 19], [3.04, 1.9, 0.55, 21], [2.86, 1.9, 0.5, 23], [2.78, 0.9, 0.5, 25]] as const)
-      shoreRock(b, w, [0.72 * s, 0.56 * s, 0.6 * s], seed);
-    // Either side of the channels' mouths, and lone ones on the sand.
-    for (const [b, w, s, seed] of [[-1.78, 1.5, 0.5, 31], [-1.72, 2.3, 0.32, 33], [-2.13, 1.3, 0.62, 35], [2.4, 1.6, 0.55, 37], [2.33, 2.4, 0.3, 39], [2.67, 1.6, 0.5, 41], [1.15, 1.7, 0.42, 43], [1.06, 2.5, 0.28, 45], [0.05, 1.5, 0.36, 47], [2.0, 1.6, 0.4, 49]] as const)
-      shoreRock(b, w, [0.74 * s, 0.5 * s, 0.6 * s], seed);
-    // The pool: warm pale rocks round its seaward side and its two ends, and one in the water for the penguins.
-    const warm = ['#c9b795', '#bba987', '#d3c3a3', '#b0a083'];
+  /** Every rock of the island, each where it does something: outcrops on the headland's shore, a foot for each end of the moat's walls, the bar between the pool and the sea, a few alone. */
+  function rockList(): Rock[] {
+    const list: Rock[] = [],
+      shoreRock = (bearing: number, width: number, s: number, seed: number, flat = 0.78) => {
+        const [wx, wz] = C.cuy.shorePoint(bearing, width);
+        list.push({ x: wx - C.CUY.x, z: wz - C.CUY.z, r: [0.74 * s, 0.74 * s * flat, 0.62 * s], seed });
+      };
+    // The headland: three outcrops of different size with open shore between them.
+    for (const [b, w, s, seed, flat] of [
+      [-2.79, 0.9, 1.22, 5, 0.86], [-2.695, 1.5, 0.78, 3, 0.7], [-2.86, 2.2, 0.6, 9, 0.7], [-2.75, 3.1, 0.36, 11, 0.7],
+      [3.06, 1.0, 0.92, 19, 0.8], [2.985, 2.1, 0.5, 21, 0.7],
+      [-2.33, 1.3, 0.72, 13, 0.75], [-2.275, 2.5, 0.36, 15, 0.7],
+    ] as const) shoreRock(b, w, s, seed, flat);
+    // Behind the forest, where its tall trees come down to the shore; and two alone on the long beach.
+    for (const [b, w, s, seed, flat] of [[1.93, 1.5, 0.72, 43, 0.72], [2.0, 2.6, 0.4, 45, 0.7], [1.12, 1.9, 0.44, 47, 0.7], [0.02, 1.7, 0.4, 49, 0.7]] as const) shoreRock(b, w, s, seed, flat);
+    // The pool: warm pale rocks round its seaward side and at its two ends, a flat one in the water for the penguins, a few on its beach.
     const P = C.poolPoint;
     for (const [a, o, s, seed, sq] of [
-      [-3.05, 0.5, 1.15, 51, 0.8], [-2.55, 1.35, 0.8, 53, 0.55], [-3.45, -0.35, 0.7, 55, 0.5], [-2.1, 1.75, 0.5, 57, 0.5], [-3.0, -0.85, 0.42, 58, 0.5],
-      [-0.95, 2.0, 1.1, 59, 0.62], [-0.2, 1.85, 0.62, 61, 0.45], [0.55, 1.9, 0.85, 63, 0.66], [1.05, 1.5, 0.42, 65, 0.5],
-      [2.75, 0.45, 1.0, 67, 0.7], [2.55, -0.45, 0.6, 69, 0.5], [3.1, 1.15, 0.5, 71, 0.5],
-      [-1.1, -1.42, 0.5, 76, 0.3], [-0.55, -1.5, 0.36, 77, 0.3], [1.3, -1.3, 0.55, 78, 0.32], [1.75, -1.55, 0.4, 79, 0.36], [-0.7, 0.6, 0.95, 73, 0.46], [-1.2, 0.95, 0.5, 74, 0.4], [-0.25, 0.25, 0.42, 75, 0.36],
+      [-3.05, 0.5, 1.15, 51, 0.86], [-2.5, 1.4, 0.82, 53, 0.62], [-3.5, -0.35, 0.62, 55, 0.62], [-1.86, 1.8, 0.46, 57, 0.6],
+      [-0.95, 2.0, 1.12, 59, 0.7], [-0.12, 1.92, 0.66, 61, 0.56], [0.68, 1.9, 0.92, 63, 0.76],
+      [2.86, 0.4, 1.05, 67, 0.78], [2.62, -0.52, 0.56, 69, 0.6], [3.3, 1.2, 0.5, 71, 0.6],
+      [-2.35, -1.45, 0.44, 76, 0.5], [1.5, -1.5, 0.52, 78, 0.55],
     ] as const) {
       const [x, z] = P(a, o);
-      list.push({ x, z, r: [0.66 * s, 0.6 * s * sq, 0.54 * s], seed, tones: warm, y: C.pool(x, z) < 0 ? -0.16 : Math.max(-0.02, groundAt(x, z) - 0.03) });
+      list.push({ x, z, r: [0.68 * s, 0.68 * s * sq, 0.56 * s], seed, tones: L.warm });
     }
-    // A few on the desert and the meadow.
-    for (const [x, z, s, seed] of [[-10.1, 3.35, 0.5, 81], [-9.65, 3.7, 0.3, 83], [-4.1, 7.85, 0.46, 85], [-1.7, 7.0, 0.3, 87], [-11.2, 2.6, 0.42, 89]] as const) list.push({ x, z, r: [0.7 * s, 0.5 * s, 0.6 * s], seed, tones: warm });
-    for (const [p, r, s, seed] of [[0.24, 10.6, 0.55, 91], [-0.34, 10.45, 0.5, 93], [0.7, 10.75, 0.6, 95]] as const) {
+    const [px, pz] = P(-0.7, 0.6);
+    list.push({ x: px, z: pz, r: [0.66, 0.3, 0.5], seed: 73, tones: L.warm, y: -0.03, turn: -C.POOL.turn });
+    // A few on the desert and in the meadow.
+    for (const [x, z, s, seed] of [[-10.1, 3.35, 0.5, 81], [-9.68, 3.68, 0.3, 83], [-4.1, 7.85, 0.46, 85], [-11.2, 2.6, 0.4, 89]] as const) list.push({ x, z, r: [0.7 * s, 0.5 * s, 0.6 * s], seed, tones: L.warm });
+    for (const [p, r, s, seed] of [[-0.34, 10.45, 0.5, 93], [0.7, 10.6, 0.56, 95]] as const) {
       const [x, z] = C.polar(p, r);
-      list.push({ x, z, r: [0.7 * s, 0.55 * s, 0.6 * s], seed });
+      list.push({ x, z, r: [0.7 * s, 0.56 * s, 0.6 * s], seed });
     }
-    rocks(g, list, 'cuy-rocks');
+    return list;
+  }
+  /** The boulders that close the four ends of the moat's walls, where the banks run out on the beach. */
+  const wallEnds = (line: { north: Stop[]; south: Stop[] }): Rock[] =>
+    ([[line.north, 0, 0.62, 31], [line.north, 1, 0.66, 35], [line.south, 0, 0.6, 37], [line.south, 1, 0.56, 41]] as const).flatMap(([l, e, s, seed]) => {
+      const p = l[e ? l.length - 1 : 0],
+        q = l[e ? l.length - 4 : 3],
+        d = hypot(p.x - q.x, p.z - q.z) || 1,
+        [tx, tz] = [(p.x - q.x) / d, (p.z - q.z) / d];
+      return [
+        { x: p.x + tx * 0.16 - p.nx * 0.26, z: p.z + tz * 0.16 - p.nz * 0.26, r: [0.72 * s, 0.6 * s, 0.6 * s] as [number, number, number], seed },
+        { x: p.x + tx * 0.62 - p.nx * 0.56, z: p.z + tz * 0.62 - p.nz * 0.56, r: [0.42 * s, 0.32 * s, 0.36 * s] as [number, number, number], seed: seed + 1 },
+      ];
+    });
+  function* rocks(stone: Sheet, list: Rock[]): Steps {
+    for (let i = 0; i < list.length; i++) {
+      boulder(stone, list[i]);
+      if (i % 6 === 5) yield;
+    }
+  }
+
+  /* ---- the sea at its shore ---- */
+  let surf: T.Material | undefined;
+  /**
+   * The tide line and the faint band beyond it, as the town's shores have them, but along the shore's own
+   * line: three runs that turn into each mouth with the beach and thin out there, none left loose.
+   */
+  function* foam(land: T.Group): Steps {
+    if (!surf) return;
+    const [p, c, idx]: [number[], number[], number[]] = [[], [], []],
+      tide: Field = (x, z) => C.shoreWidth(x, z) - 2.9,
+      up = (x: number, z: number) => C.water(x, z) < 0.25 && C.coast(x, z).shore < 0.9,
+      white = rgb('#eaf6f2'),
+      from = (b: number): XZ => {
+        const [x, z] = C.cuy.shorePoint(b, 2.9);
+        return [x - C.CUY.x, z - C.CUY.z];
+      };
+    for (const [bearing, salt] of [[PI, 3.1], [1.2, 7.7], [-1.3, 5.3]] as const) {
+      const run = followBoth(tide, from(bearing), { stride: 0.42, bend: 0.17, stop: up }),
+        way = [0];
+      for (let i = 1; i < run.length; i++) way.push(way[i - 1] + hypot(run[i].x - run[i - 1].x, run[i].z - run[i - 1].z));
+      const long = way[way.length - 1];
+      for (const [near, far, wobble, alpha, taper] of [[-0.08, 0.11, 1, 0.9, 1.5], [0.4, 0.55, 0, 0.45, 2.6]] as const) {
+        const start = p.length / 3;
+        run.forEach((q, i) => {
+          const u = way[i],
+            fade = step(min(u, long - u), 0, taper),
+            sway = wobble * fade * (0.055 * sin((u * 2 * PI) / 3.5 + salt) - 0.035 * sin((u * 2 * PI) / 2.9 + salt)),
+            // (The band beyond it stays outside the mouths, where the two shores' would cross.)
+            open = wobble ? 1 : step(C.water(q.x + q.nx * 0.5, q.z + q.nz * 0.5), -0.2, 2.3),
+            rocky = C.cuy.rockiness(Math.atan2(q.x, q.z)),
+            broken = noise2(u * 0.9 + salt, 2.3),
+            a = alpha * fade * open * (1 - 0.6 * rocky * (1 - step(broken, 0.2, 0.7))),
+            mid = (near + far) / 2 + sway,
+            half = ((far - near) / 2) * (0.35 + 0.65 * fade);
+          for (const d of [mid - half, mid + half]) {
+            p.push(q.x + q.nx * d + C.CUY.x, WATER + 0.006, q.z + q.nz * d + C.CUY.z);
+            c.push(white[0], white[1], white[2], a);
+          }
+          if (i) {
+            const b = start + i * 2;
+            idx.push(b - 2, b, b + 1, b - 2, b + 1, b - 1);
+          }
+        });
+      }
+      yield;
+    }
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.Float32BufferAttribute(p, 3));
+    geometry.setAttribute('normal', new T.Float32BufferAttribute(p.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    geometry.setAttribute('color', new T.Float32BufferAttribute(c, 4));
+    geometry.setIndex(idx);
+    const m = new T.Mesh(geometry, surf);
+    m.name = 'cuy-foam';
+    m.renderOrder = 3;
+    // (Drawn over the sea with the sea's own rules, in the world's frame: never batched.)
+    m.userData.keepSeparate = true;
+    land.add(m);
+  }
+
+  /** The island's ground into its own group (the world's frame), a part at a time; then its shallows into the masks. */
+  function* cuyGroundSteps(island: CuyIsland): Steps {
+    const g = new T.Group();
+    g.position.set(C.CUY.x, 0, C.CUY.z);
+    island.land.add(g);
+    const [grass, sand, stone, paving, built] = [new Sheet(), new Sheet(), new Sheet(), new Sheet(), new Sheet()];
+    // (The coast's own tables, worked out the first time they are asked.)
+    C.cuy.reach(0);
+    yield;
+    C.cuy.beach(0);
+    yield;
+    yield* costaGround(sand);
+    yield;
+    yield* greenGround(grass);
+    yield;
+    yield* sierra(grass, stone, sand);
+    yield;
+    yield* pool(sand, stone);
+    yield;
+    yield* beach(sand);
+    yield;
+    const line = yield* banks();
+    yield;
+    // The moat's bed, under the feet of its walls and out into its mouths.
+    stone.floor([...line.north.filter((_, i) => i % 2 === 0), ...line.south.filter((_, i) => i % 2 === 0).reverse()].map((p): XZ => [p.x - p.nx * 0.1, p.z - p.nz * 0.1]), () => -0.352, rgb(L.bed));
+    yield* walks(stone, paving, sand);
+    inlay(stone);
+    yield;
+    yield* ripples(sand);
+    yield* walls(built, line);
+    yield;
+    yield* rocks(built, [...rockList(), ...wallEnds(line)]);
+    yield;
+    put(g, grass, 'grass', 'cuy-green');
+    put(g, sand, 'sand', 'cuy-sand');
+    yield;
+    put(g, stone, 'stone', 'cuy-floors');
+    put(g, paving, 'paving', 'cuy-paving');
+    put(g, built, 'stone', 'cuy-stone', true);
+    yield;
+    yield* foam(island.land);
+    yield;
+    yield* island.flood();
   }
 
   /**
-   * The island's ground into `land` (its own group, the world's frame), its shallows into the masks, its foam
-   * already in the town's; returns what the scene shows and hides as one (as the tropic island's did).
+   * The island in the town, shown, before anything of it is built: its ground's group `land`, the ground masks
+   * its shallows go into, and the town's foam mesh, whose material its own tide line is drawn in. Hidden
+   * (setShown), it may be built later, out of sight, and nothing of it shows on the sea meanwhile.
    */
-  function cuyGround(land: T.Group, sea: { foam: T.Mesh; masks: T.DataTexture }): TropicIsland {
-    const g = new T.Group();
-    g.position.set(C.CUY.x, 0, C.CUY.z);
-    land.add(g);
-    grounds(g);
-    shore(g);
-    walks(g);
-    inlay(g);
-    walls(g);
-    stones(g);
-    const out = { p: [] as number[], c: [] as number[], i: [] as number[] },
-      wet = (x: number, z: number) => C.water(x - C.CUY.x, z - C.CUY.z);
-    tideRows(C.cuy, { waves: [[0.12, 21], [-0.08, 25]] }, out, (x, z) => step(wet(x, z), -0.05, 0.5));
-    const foamGeometry = new T.BufferGeometry();
-    foamGeometry.setAttribute('position', new T.Float32BufferAttribute(out.p, 3));
-    foamGeometry.setAttribute('color', new T.Float32BufferAttribute(out.c, 4));
-    foamGeometry.setIndex(out.i);
-    foamGeometry.computeVertexNormals();
-    const foam = new T.Mesh(foamGeometry, sea.foam.material);
-    foam.name = 'cuy-foam';
-    foam.renderOrder = 3;
-    foam.userData.keepSeparate = true;
-    land.add(foam);
-    const shallows = addShallows(sea.masks, C.cuy, { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } }, (x, z) => 1 - 0.3 * step(-C.pool(x - C.CUY.x, z - C.CUY.z), 0, 0.7)),
-      groups: T.Object3D[] = [land];
-    let shown = true;
+  function cuyHandle(land: T.Group, sea: { foam: T.Mesh; masks: T.DataTexture }): CuyIsland {
+    const groups: T.Object3D[] = [land];
+    let shown = true,
+      shallows: SeaRing | undefined;
+    surf = sea.foam.material as T.Material;
     return {
       land,
+      *flood() {
+        // Its own shallows: the sandy beach's ring round the coast; inland by the water's own depth, a shade deeper in the basin and the pool.
+        shallows = yield* addShallowsSteps(sea.masks, C.cuy, { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } }, (x, z, strength) => {
+          const [lx, lz] = [x - C.CUY.x, z - C.CUY.z],
+            d = C.water(lx, lz),
+            deep = C.pool(lx, lz) < C.channels(lx, lz) ? 0.62 : 0.8,
+            here = d < 0 ? 1 - step(C.coast(lx, lz).shore, 1.2, 3.4) : 0;
+          return 1 + (((1 + (deep - 1) * step(-d, 0.25, 1.0)) / strength) - 1) * here;
+        });
+        if (!shown) shallows.show(false);
+      },
       join: (...more) => {
         for (const m of more) {
           if (!groups.includes(m)) groups.push(m);
@@ -664,32 +1321,52 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
         if (on === shown) return;
         shown = on;
         for (const m of groups) m.visible = on;
-        shallows.show(on);
+        shallows?.show(on);
       },
       shown: () => shown,
     };
   }
-  return { cuyGround, wall, rocks, put, stoneBlock };
+  /** The island's ground, all at once. */
+  function cuyGround(land: T.Group, sea: { foam: T.Mesh; masks: T.DataTexture }): CuyIsland {
+    const island = cuyHandle(land, sea);
+    finish(cuyGroundSteps(island));
+    return island;
+  }
+
+  /** A low free wall of the island's fitted stone along a line of the zoo's: from `low` to `high`, `thick` through, its middle `out` to the line's left. */
+  function wall(g: T.Object3D, line: XZ[], o: { low: Field; high: Field; thick: number; out: number; pitch?: number; course?: number; seed: number; keep?: (x: number, z: number) => boolean; tones?: string[] }) {
+    const sheet = new Sheet(),
+      half = o.thick / 2,
+      stops = stopsOf(line, 0.25).map((p): Stop => ({ x: p.x - p.nx * (o.out - half + 0.03), z: p.z - p.nz * (o.out - half + 0.03), nx: p.nx, nz: p.nz }));
+    fitted(sheet, stops, { top: (p) => o.high(p.x, p.z), foot: (p) => o.low(p.x, p.z) + 0.03, cope: 0.14, course: o.course ?? 0.2, pitch: o.pitch ?? 0.46, back: o.thick - 0.06, seed: o.seed, keep: o.keep, tones: o.tones, free: true });
+    return put(g, sheet, 'stone', 'cuy-wall', true);
+  }
+  return { cuyHandle, cuyGroundSteps, cuyGround, wall };
 }
 export type CuyLand = ReturnType<typeof createCuyLand>;
 
-/** The ground a thing stands on (the island's frame): the land, or the beach off it; `off` samples a little inland of a bank. */
+/** The ground a thing stands on (the island's frame): the land, or the beach and the shelf off it; `off` samples a little inland of a bank. */
 export function groundAt(x: number, z: number, off = 0): number {
   if (off) {
     // Step away from the water along its own slope.
     const e = 0.02,
       gx = C.channels(x + e, z) - C.channels(x - e, z),
       gz = C.channels(x, z + e) - C.channels(x, z - e),
-      l = Math.hypot(gx, gz) || 1;
+      l = hypot(gx, gz) || 1;
     return groundAt(x + (gx / l) * off, z + (gz / l) * off);
   }
   const k = C.coast(x, z);
-  return k.inland >= 0 ? C.top(x, z) : shoreHeight(k.shore);
+  if (k.inland >= 0) return C.top(x, z);
+  return shoreHeight(max(0, k.shore > 6 ? k.shore : C.shoreWidth(x, z)));
 }
 /** The same at a world point (batch()'s contact shade). */
 export const worldGround = (x: number, z: number) => groundAt(x - C.CUY.x, z - C.CUY.z);
 
-/** The island as the camera frames it and as it can show on screen (as TROPIC_EXTENT and TROPIC_SEEN). */
-const ring = (o: number, y: number) => hullRing(C.cuy, o).map((p) => new T.Vector3(p.x, y, p.z));
-export const CUY_EXTENT = [...ring(0, WATER), ...ring(0, 4.6)];
+/** The island as the camera frames it, the jetty's head with it, and as it can show on screen (as TROPIC_EXTENT and TROPIC_SEEN). */
+const ring = (o: number, y: number) => hullRing(C.cuy, o).map((p) => new T.Vector3(p.x, y, p.z)),
+  head = [-1, 1].flatMap((side) => {
+    const [x, z] = C.onAxis(C.ARRIVAL.deck1 + 0.1, side * (C.ARRIVAL.half + 0.1));
+    return [WATER, 0.9].map((y) => new T.Vector3(C.CUY.x + x, y, C.CUY.z + z));
+  });
+export const CUY_EXTENT = [...ring(0, WATER), ...ring(0, 4.6), ...head];
 export const CUY_SEEN = [...CUY_EXTENT.map((p) => p.clone()), ...ring(4.6, WATER), ...ring(4.6, -0.48), ...ring(0.7, 4.6)];

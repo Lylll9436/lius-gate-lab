@@ -1,30 +1,14 @@
 import { seaIsland, type SeaCoast } from './town-plan';
 
-/** The zoo island's datum and coast (concept B's), a sea island of the plan's own kind. */
-export const CUY = { x: 56, z: 12.5, a: 12.7, b: 10.4, beach: 2.89, rocky: 0.85 };
-export const CUY_COAST: SeaCoast = {
-  waves: [[0.14, 2, 0.7], [0.12, 5, 1.9], [0.07, 7, 0.4]],
-  features: [
-    { name: 'costa', bearing: -1.12, swell: 1.05, width: 0.4, sand: 0.5 },
-    { name: 'pool point', bearing: -0.5, swell: 0.55, width: 0.2, sand: 0.2 },
-    { name: 'arrival bay', bearing: 0.36, swell: -1.0, width: 0.34, sand: 0.25 },
-    { name: 'selva', bearing: 1.62, swell: 0.75, width: 0.55, sand: 0.1 },
-    { name: 'selva south', bearing: 0.98, swell: 0.55, width: 0.2, sand: 0.3 },
-    { name: 'east mouth', bearing: 2.56, swell: -1.25, width: 0.27, sand: 0.05 },
-    { name: 'sierra', bearing: -2.92, swell: 1.25, width: 0.44, sand: 0 },
-    { name: 'west mouth', bearing: -1.98, swell: -1.35, width: 0.26, sand: 0.05 },
-  ],
-  loose: 0.3,
-  turf: [0.14, 4, 1.3],
-  sandy: 1.55,
-};
-export const CUY_ROCKY = [{ bearing: -2.86, half: 0.62, ease: 0.3 }, { bearing: -0.72, half: 0.3, ease: 0.3 }];
-export const cuy = seaIsland(CUY, CUY_COAST, CUY_ROCKY, 112);
-
 /* ------------------------------------------------------------------ */
-/* CUY island, concept B "Three Perus": the plan (a design sketch)      */
+/* The cuy island: CUY Lab's open zoo, off the east shore              */
 /* ------------------------------------------------------------------ */
 /*
+ * This is the island's plan: its coast, water, walks, terraces and the places of all that stands on it. It is
+ * the scene's (cuy-land lays its ground from it, cuy-zoo and cuy-house build on it) and never town-plan's, which
+ * loads with the page: town-plan only knows the island's site, typed out, and check-town holds that to this.
+ * Nothing here is worked out as it loads but lines through a few points; the coast's tables come when asked for.
+ *
  * Everything is in the island's own frame (origin its middle, +x east, +z south). One round plaza is the
  * hub. From it the three regions of Peru open as three sectors: COSTA (west: desert sand and a sea pool),
  * SIERRA (north: three stepped terraces round the plaza like a theatre, the cuys' town on the lower two and
@@ -36,12 +20,42 @@ export const cuy = seaIsland(CUY, CUY_COAST, CUY_ROCKY, 112);
  * Polar places are given round the plaza's middle: `phi` from the axis (straight on from the arrival, about
  * north-north-west), positive toward the east; `r` out from the plaza's middle.
  */
+
+/** The island's datum: its middle on the sea, the ellipse its coast is drawn on, and its beaches (town-plan's SeaDatum). */
+export const CUY = { x: 56, z: 12.5, a: 12.7, b: 10.4, beach: 2.89, rocky: 0.85 };
+/**
+ * Its coast (town-plan's SeaCoast): three soft lobes, one a region, and three bays between them, the two
+ * channels' mouths and the arrival's. `sierra shoulder` carries the turf out past the crest walk where it
+ * comes down to the east bridge, so the walk keeps a verge there.
+ */
+export const CUY_COAST: SeaCoast = {
+  waves: [[0.14, 2, 0.7], [0.12, 5, 1.9], [0.07, 7, 0.4]],
+  features: [
+    { name: 'costa', bearing: -1.12, swell: 1.05, width: 0.4, sand: 0.5 },
+    { name: 'pool point', bearing: -0.5, swell: 0.55, width: 0.2, sand: 0.2 },
+    { name: 'arrival bay', bearing: 0.36, swell: -1.0, width: 0.34, sand: 0.25 },
+    { name: 'selva', bearing: 1.62, swell: 0.75, width: 0.55, sand: 0.1 },
+    { name: 'selva south', bearing: 0.98, swell: 0.55, width: 0.2, sand: 0.3 },
+    { name: 'east mouth', bearing: 2.5, swell: -1.2, width: 0.24, sand: 0.05 },
+    { name: 'sierra shoulder', bearing: 2.7, swell: 0.5, width: 0.16, sand: 0 },
+    { name: 'sierra', bearing: -2.92, swell: 1.25, width: 0.44, sand: 0 },
+    { name: 'west mouth', bearing: -1.98, swell: -1.35, width: 0.26, sand: 0.05 },
+  ],
+  loose: 0.3,
+  turf: [0.14, 4, 1.3],
+  sandy: 1.55,
+};
+/** Its rocky stretches, where the beach is narrow: the Sierra's headland, the bar between the penguins' pool and the sea, and the back of the forest, whose tall trees stand down to the shore. */
+export const CUY_ROCKY = [{ bearing: -2.86, half: 0.62, ease: 0.3 }, { bearing: -0.72, half: 0.3, ease: 0.3 }, { bearing: 2.06, half: 0.3, ease: 0.35 }];
+/** The island as a sea island (town-plan's seaIsland): its shore's own functions, in world coordinates. */
+export const cuy = seaIsland(CUY, CUY_COAST, CUY_ROCKY, 112);
+
 export type XZ = [number, number];
 const { sin, cos, hypot, PI, max, min, abs, atan2, sqrt } = Math;
 const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
 export const ease = (t: number) => ((t = clamp01(t)), t * t * (3 - 2 * t));
-/** A ramp with soft ends, no steeper than about 1.25 times an even one. */
-const ramp = (t: number) => ((t = clamp01(t)), 0.5 * t + 0.5 * ease(t));
+/** A ramp with soft ends, nowhere steeper than 1.1 times an even one. */
+const ramp = (t: number) => ((t = clamp01(t)), 0.8 * t + 0.2 * ease(t));
 
 /* ---- the hub ---- */
 export const PLAZA = { x: 0.6, z: 0.6, r: 2.3, y: 0.3 };
@@ -145,10 +159,11 @@ export function spline(points: XZ[], step = 0.12): XZ[] {
 export const lengthOf = (line: XZ[]) => line.slice(1).reduce((s, p, i) => s + hypot(p[0] - line[i][0], p[1] - line[i][1]), 0);
 
 /* ---- the coast ---- */
-/** How far in from the turf's edge (positive on land), about: along the ray from the island's middle. */
+/** Where a point lies on its ray from the island's middle (seaIsland's `at`), and `inland`, how far in from the turf's edge along it (positive on land). */
 export function coast(x: number, z: number) {
-  const at = cuy.at(x + CUY.x, z + CUY.z);
-  return { ...at, inland: at.reach - at.beach - at.out };
+  const at = cuy.at(x + CUY.x, z + CUY.z) as ReturnType<typeof cuy.at> & { inland: number };
+  at.inland = at.reach - at.beach - at.out;
+  return at;
 }
 
 /* ---- water: the basin, its two channels, and the penguins' pool ---- */
@@ -184,7 +199,24 @@ export const POOL = { x: -7.75, z: 6.35, turn: 0.83 };
 const poolAt = (along: number, out: number): XZ => [POOL.x + along * cos(POOL.turn) - out * sin(POOL.turn), POOL.z + along * sin(POOL.turn) + out * cos(POOL.turn)];
 export const poolPoint = poolAt;
 export const pool = union(0.8, disc(...poolAt(-1.95, 0.1), 1.12), disc(...poolAt(-0.45, 0.2), 1.42), disc(...poolAt(1.35, 0.05), 1.15), disc(...poolAt(0.35, -0.85), 0.72), stroke([poolAt(1.7, 0.6), poolAt(2.55, 2.0), poolAt(3.0, 3.6)], [0.5, 0.42, 0.9]));
+/** All the island's inland water: the distance to its edge, negative in it. The cutter, the shore, the shallows, the foam, the floor and the checks read this one. */
 export const water: Field = (x, z) => min(channels(x, z), pool(x, z));
+/**
+ * The width on the town's shore profile (town-ground's SHORE_PROFILE: 2.89 at the waterline, 1.9 dry sand,
+ * past it the shelf) that the inland water's edge makes at a distance d from it: over about a unit the sand
+ * falls to the water, wet by it, and from the edge a trough goes down to the beds, all of it within `side`.
+ */
+export const bankWidth = (d: number, side = 0.5) => (d >= 0 ? 2.89 - 1.15 * d - 2 * max(0, d - 0.7) ** 2 : 2.89 + 3.3 * (1 - (1 - min(1, -d / side)) ** 2));
+/**
+ * The shore profile's width at a point of the beach or the shelf off it: the coast's own along its ray,
+ * opened into a trough where the channels and the pool run out to sea, with a soft corner either side, so the
+ * beach turns into each mouth as one shore; the trough's sides flatten as it runs out over the shelf.
+ */
+export function shoreWidth(x: number, z: number) {
+  const w = coast(x, z).shore,
+    d = water(x, z);
+  return d > 2.4 ? w : -blend(-w, -bankWidth(d, 0.5 + 0.6 * ease((w - 2.9) / 1.6)), 0.7);
+}
 
 /* ---- the walks ---- */
 export const WALK = { half: 0.5, main: 0.65 };
@@ -213,47 +245,80 @@ export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
 /* ---- the zoo's house ---- */
 export const HOUSE = { x: -4.5, z: 1.7, w: 4.2, d: 3.1 };
 export const house = box(HOUSE.x, HOUSE.z, HOUSE.w, HOUSE.d);
-/** Its forecourt: paving between the house, the plaza and the walk. */
-export const forecourt = union(0.3, box(-4.7, 3.84, 4.0, 1.2, 0, 0.12), stroke(LOOP.costa.filter((p) => p[0] > -4.3), 0.53), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
+/** Its forecourt: paving between the house, the plaza and the walk, ending square across the walk at the house's west corner. */
+export const forecourt = union(0.3, box(-5.0, 3.84, 3.4, 1.2, 0, 0.02), stroke([[-3.3, 3.84], [-0.6, 2.5]], 0.6), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
+/** The hub's stone floor: the plaza, the forecourt and the arrival, one outline with soft corners. */
+export const paving = union(0.8, plaza, forecourt, arrival);
 
 /* ---- relief ---- */
 /**
  * The Sierra: a hill across the moat, cut into terraces that turn round the plaza. Its crest (the loop walk's)
- * is `crest` up, falling to the channels' banks (`bank`) over `fall` radians either side; the cuys' two terraces
- * are cut into it (`lower` inside r1, `upper` between r1 and r2), and the alpacas' meadow stands `meadow` over it
- * past r3. A terrace's wall dies out where the hill comes down to its level, as cut terraces do.
+ * is `crest` up for `level` radians either side of `mid`, where the bench stands, and comes down to the channels'
+ * banks (`bank`, the lower terrace's own level) over `fall` radians on the east and `west` on the west: nowhere
+ * steeper than 1 in 6 along the walk (check-town), and level for the last step to each bridge. The cuys' two
+ * terraces are cut into it (`lower` inside r1, `upper` between r1 and r2), and the alpacas' meadow stands
+ * `meadow` over it past r3. A terrace's wall dies out where the hill comes down to its level, as cut terraces do.
  */
-export const SIERRA = { mid: 0.2, level: 0.24, fall: 0.5, bank: 0.34, crest: 1.2, lower: 0.48, upper: 0.84, meadow: 0.42, r1: 6.3, r2: 7.72, r3: 8.98 };
+export const SIERRA = { mid: 0.26, level: 0.13, fall: 0.565, west: 0.685, bank: 0.48, crest: 1.14, lower: 0.48, upper: 0.84, meadow: 0.42, r1: 6.3, r2: 7.72, r3: 8.98 };
 /** Whether a point is on the Sierra's side of the moat, softly irrelevant elsewhere: its sector between the channels. */
 export const inSierra = (x: number, z: number) => {
   const { phi, r } = toPolar(x, z);
   return r > 3.6 && phi > -0.7 && phi < 1.1;
 };
-const shoulder = (phi: number) => 1 - ramp((abs(phi - SIERRA.mid) - SIERRA.level) / SIERRA.fall);
-/** Eases the ground down to the turf's lip over the last `over` before it. */
-const lip = (x: number, z: number, over: number) => ease(coast(x, z).inland / over);
-export function hill(x: number, z: number) {
-  const { phi } = toPolar(x, z);
-  return SIERRA.bank + (SIERRA.crest - SIERRA.bank) * shoulder(phi);
-}
-/** The Sierra's ground on each of its levels (0 the lower terrace, 1 the upper, 2 the crest, 3 the meadow). */
+/** The crest's height on a bearing from the plaza (the loop walk's, on every radius). */
+export const crestAt = (phi: number) => SIERRA.bank + (SIERRA.crest - SIERRA.bank) * (1 - ramp((abs(phi - SIERRA.mid) - SIERRA.level) / (phi < SIERRA.mid ? SIERRA.west : SIERRA.fall)));
+export const hill = (x: number, z: number) => crestAt(toPolar(x, z).phi);
+/** How far the meadow's bank takes to come down to the turf's lip: most of a unit and a half, less where the crest walk runs near the coast. */
+const bankOver = (phi: number) => max(0.3, min(1.35, coast(...polar(phi, SIERRA.r3)).inland));
+/** The Sierra's ground on each of its levels (0 the lower terrace, 1 the upper, 2 the crest, 3 the meadow, which alone comes down to the shore). */
 export function terrace(level: number, x: number, z: number) {
   const S = SIERRA,
-    h = hill(x, z),
-    e = lip(x, z, 1.5);
-  if (level === 0) return min(h, S.lower) * e;
-  if (level === 1) return min(h, S.upper) * e;
-  if (level === 2) return h * e;
-  const { phi, r } = toPolar(x, z),
-    up = 1 - ease((abs(phi - S.mid) - 0.36) / 0.3);
-  return (h + S.meadow * up + 0.12 * up * ease((r - 9.4) / 1.4)) * lip(x, z, 1.15);
+    { phi, r } = toPolar(x, z),
+    h = crestAt(phi);
+  if (level < 3) return level === 0 ? min(h, S.lower) : level === 1 ? min(h, S.upper) : h;
+  const up = 1 - ease((abs(phi - 0.2) - 0.36) / 0.3),
+    inland = coast(x, z).inland;
+  return (h + S.meadow * up + 0.12 * up * ease((r - 9.4) / 1.4)) * (inland > 1.35 ? 1 : ease(inland / bankOver(phi)));
 }
 export const levelAt = (r: number) => (r < SIERRA.r1 ? 0 : r < SIERRA.r2 ? 1 : r < SIERRA.r3 ? 2 : 3);
-/** The hub's, the Costa's and the Selva's ground: a gentle dome, a dune on the desert, a rise under the forest. */
+const bump = (x: number, z: number, cx: number, cz: number, r: number, h: number) => {
+  const d = hypot(x - cx, z - cz) / r;
+  return d < 1 ? h * (1 - ease(d)) : 0;
+};
+/**
+ * The hub's, the Costa's and the Selva's ground but for the penguins' pool: a gentle dome that comes down to
+ * the turf's lip over 2.2, a dune or two on the desert, a rise under the forest. The walks keep their level
+ * where they run near the shore: the arrival eases down to the jetty's deck, the boardwalk is level to the
+ * east bridge.
+ */
+export function dome(x: number, z: number) {
+  const inland = coast(x, z).inland;
+  let h = PLAZA.y;
+  if (x < 0) h += bump(x, z, -10.4, 1.6, 2.2, 0.28) + bump(x, z, -3.4, 7.0, 2.0, 0.22);
+  else h += bump(x, z, 10.3, -3.3, 2.5, 0.3);
+  if (inland < 2.2) h *= ease(inland / 2.2);
+  // (Near the shore the two walks hold theirs, and the ground beside them comes to it over about a unit; past the arrival's paving it falls away under the jetty.)
+  if (x > 1 && z > 4) {
+    const out = hypot(x - PLAZA.x, z - PLAZA.z),
+      near = (1 - ease((arrival(x, z) - 0.05) / 0.9)) * (1 - ease((out - ARRIVAL.deck0 - 0.08) / 0.3));
+    if (near > 0) h += (ease(inland / 0.3) * (PLAZA.y - 0.09 * ease((out - 5) / 2)) - h) * near;
+  } else if (x > 2.5 && z < -1.5 && inland < 2.2 && inland > 0) h = max(h, ease(inland / 0.3) * PLAZA.y * (1 - ease((selvaWalk(x, z) - 0.15) / 1.1)));
+  return h;
+}
+/** How wide the pool's own beach is, from the water to the desert; and a circle that holds the pool with it. */
+export const POOL_BANK = 1.0;
+const POOL_ROUND = { x: -7.6, z: 6.7, r: 5.6 };
+/** The pool's own beach: its height a distance d from the water (negative under it) where the desert would stand at h; it goes down as sand does, on under the water to the pool's bed. */
+export const poolShore = (d: number, h: number) => (d > 0 ? -0.024 + (h + 0.024) * ease((d - 0.05) / (POOL_BANK - 0.05)) : -0.024 - 0.316 * (1 - (1 - min(1, -d / 0.5)) ** 2));
+/** The hub's, the Costa's and the Selva's ground: the dome, and the pool's beach let into it; only the lookout stays level to its rim, on a wall (cuy-land). */
 export function low(x: number, z: number) {
-  const e = lip(x, z, 2.2),
-    bump = (cx: number, cz: number, r: number, h: number) => h * (1 - ease(hypot(x - cx, z - cz) / r));
-  return (PLAZA.y + bump(-10.4, 1.6, 2.2, 0.28) + bump(-3.4, 7.0, 2.0, 0.22) + bump(9.6, -3.6, 3.2, 0.3)) * e;
+  const h = dome(x, z);
+  if (hypot(x - POOL_ROUND.x, z - POOL_ROUND.z) > POOL_ROUND.r) return h;
+  const d = pool(x, z);
+  if (d >= POOL_BANK) return h;
+  const shore = poolShore(d, h),
+    level = 1 - ease((costaWalk(x, z) - 0.02) / 0.22);
+  return level > 0 ? shore + (h - shore) * level : shore;
 }
 /** The ground at a point of the island (the terraces' tops, the rest's low dome; the beach's own profile is the shore's). */
 export function top(x: number, z: number) {
@@ -269,9 +334,24 @@ export function region(x: number, z: number): Region {
   if (hub(x, z) < 0) return 'hub';
   return phi < 0 ? 'costa' : 'selva';
 }
-/** The hub's own ground, inside the loop: the house's plot and the cuys' day meadow. */
+/** The cuys' day meadow, inside its low wall (whose middle runs 0.02 out from r). */
 export const MEADOW = { x: 4.05, z: -0.35, r: 1.75 };
-export const hub = union(0.9, box(-4.6, 0.6, 5.6, 4.6, 0, 1), disc(PLAZA.x - 0.2, PLAZA.z - 0.55, 2.5), disc(MEADOW.x, MEADOW.z, MEADOW.r + 0.25));
+/** How far a point lies off the Costa's walk's middle, negative on its inner side (the house's). */
+const offCosta: Field = (x, z) => {
+  const L = LOOP.costa;
+  let best = Infinity,
+    side = 1;
+  for (let i = 0; i + 1 < L.length; i += 4) {
+    const a = L[i],
+      b = L[min(L.length - 1, i + 4)],
+      s = segment(x, z, a, b);
+    if (s.d < best) [best, side] = [s.d, (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0])];
+  }
+  return side > 0 ? -best : best;
+};
+const hubEast = union(0.9, disc(PLAZA.x - 0.2, PLAZA.z - 0.55, 2.5), disc(MEADOW.x, MEADOW.z, MEADOW.r + 0.02));
+/** The hub's own ground, inside the loop: the house's lawn, out to the middle of the Costa's walk (which hides its edge), and the cuys' day meadow (whose wall hides its). */
+export const hub: Field = (x, z) => min(hubEast(x, z), x < 0.4 ? max(offCosta(x, z), x - 0.4, -4.4 - z) : Infinity);
 
 /* ---- the cuys' town ---- */
 export type CuyHouse = { phi: number; r: number; w: number; d: number; wall: number; roof: 'tile' | 'thatch'; tone: number; door: number; kind?: 'bell' | 'tall' };

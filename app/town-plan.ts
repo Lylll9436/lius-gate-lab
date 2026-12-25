@@ -343,6 +343,11 @@ export const TROPIC_COAST = {
   loose: 0.45,
   turf: [0.12, 4, 1.3] as [number, number, number],
 };
+/** A value worked out when it is first asked for, and once (a sea island's tables: importing its plan costs nothing until something reads it). */
+export function once<V>(work: () => V) {
+  let known: { value: V } | undefined;
+  return () => (known ??= { value: work() }).value;
+}
 /**
  * A smooth function of the bearing, tabulated at `steps` even bearings round from 0 with its slope
  * there, read back by cubic Hermite interpolation (C1: its value and slope run on smoothly; within a
@@ -353,14 +358,18 @@ export const TROPIC_COAST = {
 function rays(f: (bearing: number) => number, steps = 2048) {
   const step = TAU / steps,
     e = 1e-5,
-    values = new Float64Array(steps),
-    slopes = new Float64Array(steps);
-  for (let k = 0; k < steps; k++) {
-    values[k] = f(k * step);
-    slopes[k] = (f(k * step + e) - f(k * step - e)) / (2 * e);
-  }
+    table = once(() => {
+      const values = new Float64Array(steps),
+        slopes = new Float64Array(steps);
+      for (let k = 0; k < steps; k++) {
+        values[k] = f(k * step);
+        slopes[k] = (f(k * step + e) - f(k * step - e)) / (2 * e);
+      }
+      return { values, slopes };
+    });
   return (bearing: number) => {
-    const u = (((bearing / step) % steps) + steps) % steps,
+    const { values, slopes } = table(),
+      u = (((bearing / step) % steps) + steps) % steps,
       k = Math.floor(u) % steps,
       k1 = (k + 1) % steps,
       t = u - Math.floor(u),
@@ -408,9 +417,16 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
   /**
    * How far the waterline reaches from the middle along the direction (dx, dz) (a unit vector, world
    * x, z), in the island's own frame. Found on 720 rays, then on the waterline itself between the best
-   * one's neighbours (golden sections: exact to far under a millimetre).
+   * one's neighbours (golden sections: exact to far under a millimetre); each direction once.
    */
+  const supports = new Map<string, number>();
   function support(dx: number, dz: number) {
+    const key = dx + ',' + dz;
+    let far = supports.get(key);
+    if (far === undefined) supports.set(key, (far = farthest(dx, dz)));
+    return far;
+  }
+  function farthest(dx: number, dz: number) {
     const along = (b: number) => reach(b) * (Math.sin(b) * dx + Math.cos(b) * dz),
       n = 720,
       step = TAU / n;
@@ -428,7 +444,7 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
     return Math.max(along(best * step), along((lo + hi) / 2));
   }
   /** The waterline's box in the world. */
-  const span = { x0: P.x - support(-1, 0), x1: P.x + support(1, 0), z0: P.z - support(0, -1), z1: P.z + support(0, 1) };
+  const span = once(() => ({ x0: P.x - support(-1, 0), x1: P.x + support(1, 0), z0: P.z - support(0, -1), z1: P.z + support(0, 1) }));
   /** A world point in the island's own frame (x east, z south, from its middle). */
   const local = (x: number, z: number): XZ => [x - P.x, z - P.z];
   /** How rocky the shore is on a bearing: 1 on the rocky stretches, 0 on the sand. */
@@ -467,7 +483,7 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
     return [P.x + Math.sin(bearing) * out, P.z + Math.cos(bearing) * out];
   }
   /** The way round the waterline: 8192 rays at even bearings, clockwise seen from above from the east end, each with how far along it is (`round` the whole way). */
-  const arc = (() => {
+  const arcs = once(() => {
     const steps = 8192,
       bearings: number[] = [],
       along: number[] = [0];
@@ -482,10 +498,11 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
       [px, pz] = [x, z];
     }
     return { steps, bearings, along, round: along[steps] };
-  })();
+  });
   /** The bearing of the point a share `f` of the way round the waterline from the east end (clockwise), in (-pi, pi]. */
   function bearingAround(f: number) {
-    const d = (((f % 1) + 1) % 1) * arc.round;
+    const arc = arcs(),
+      d = (((f % 1) + 1) % 1) * arc.round;
     let lo = 0,
       hi = arc.steps;
     while (hi - lo > 1) {
@@ -509,7 +526,7 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
     return [nx / l, nz / l];
   }
   /** The shore's stations: `samples` bearings evenly along the waterline, clockwise from the east end. */
-  const bearings = Array.from({ length: samples }, (_, j) => bearingAround(j / samples));
+  const bearings = once(() => Array.from({ length: samples }, (_, j) => bearingAround(j / samples)));
   /** `count` points evenly along the waterline, each moved `offset` along its own outward normal, clockwise from the east end, with that normal. */
   function outline(offset = 0, count = 96) {
     return Array.from({ length: count }, (_, i) => {
@@ -520,7 +537,7 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
     });
   }
   /** The waterline as a fine closed line of 1440 points, in runs of 16 with the circle round each (`distance` looks only at the near ones). */
-  const { line, run, runs } = (() => {
+  const fine = once(() => {
     const points = 1440,
       run = 16,
       line = Array.from({ length: points }, (_, i): XZ => {
@@ -539,10 +556,11 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
         return { from, x, z, radius };
       });
     return { line, run, runs };
-  })();
+  });
   /** Signed distance from the waterline (negative on the island): the true distance to its fine line, the sign from the ray. */
   function distance(x: number, z: number) {
-    const n = line.length,
+    const { line, run, runs } = fine(),
+      n = line.length,
       { out, reach: r } = at(x, z);
     let best = Math.abs(out - r);
     for (const c of runs) {
@@ -552,18 +570,32 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
     return out <= r ? -best : best;
   }
   /** The turf's edge all round (where the lawn meets the beach), a fine closed line in the island's own frame, for `inland`. */
-  const turfLine = Array.from({ length: 1441 }, (_, k): XZ => {
-    const [x, z] = shorePoint(bearingAround(k / 1440), 0);
-    return [x - P.x, z - P.z];
-  });
+  const turfLine = once(() =>
+    Array.from({ length: 1441 }, (_, k): XZ => {
+      const [x, z] = shorePoint(bearingAround(k / 1440), 0);
+      return [x - P.x, z - P.z];
+    }),
+  );
   /** How far a point of the island's own frame is in from its turf's edge (negative off the lawn). */
   function inland(x: number, z: number) {
-    const d = polylineDistance(turfLine, x, z);
+    const d = polylineDistance(turfLine(), x, z);
     return at(x + P.x, z + P.z).lawn < 1 ? d : -d;
   }
   /** On the island, inside the `margin` level of `distance`. */
   const on = (x: number, z: number, margin = 0) => distance(x, z) <= margin;
-  return { datum: P, coast: C, rocks, samples, wobble, swell, reach, support, span, local, rockiness, sand, beach, at, shorePoint, bearingAround, round: arc.round, normal, bearings, outline, distance, inland, on };
+  return {
+    datum: P, coast: C, rocks, samples, wobble, swell, reach, support, local, rockiness, sand, beach, at, shorePoint, bearingAround, normal, outline, distance, inland, on,
+    // (Worked out when they are first asked for.)
+    get span() {
+      return span();
+    },
+    get round() {
+      return arcs().round;
+    },
+    get bearings() {
+      return bearings();
+    },
+  };
 }
 export type SeaIsland = ReturnType<typeof seaIsland>;
 /**

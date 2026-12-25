@@ -261,12 +261,21 @@ export const TROPIC_TIDE = { waves: [[0.12, 22], [-0.08, 26]] as [number, number
 /**
  * Bake a sea island's shallows into the masks' G, max-combined with what is there (the main island's
  * own ring reaches 7.5 off its coast, short of every neighbour's), only inside the grid (never its
- * border rows or columns); `tint` weakens them where water on the island should read deeper. It
+ * border rows or columns); `tint` weakens them where water on the island should read deeper (it is
+ * given how strong the shore is there, `strength` or the rocks' own). It
  * returns how to take them away and bring them back: show(false) writes the region's G as it was
  * before them and show(true) as it is with them, so an island's shallows go and come with it (its
  * land's setShown) and leave no ring on the sea.
  */
-export function addShallows(texture: T.DataTexture, isle: plan.SeaIsland, S: SeaShallows, tint?: (x: number, z: number) => number) {
+export function addShallows(texture: T.DataTexture, isle: plan.SeaIsland, S: SeaShallows, tint?: (x: number, z: number, strength: number) => number) {
+  const baking = addShallowsSteps(texture, isle, S, tint);
+  for (;;) {
+    const s = baking.next();
+    if (s.done) return s.value;
+  }
+}
+/** The same in steps, a few rows of the grid at a time; nothing of it is in the masks before the last. */
+export function* addShallowsSteps(texture: T.DataTexture, isle: plan.SeaIsland, S: SeaShallows, tint?: (x: number, z: number, strength: number) => number) {
   const N = MASK_SIZE,
     E = MASK_EXTENT,
     texel = (2 * E) / N,
@@ -280,35 +289,41 @@ export function addShallows(texture: T.DataTexture, isle: plan.SeaIsland, S: Sea
     width = i1 - i0 + 1,
     hidden = new Uint8Array(width * (j1 - j0 + 1)),
     shown = new Uint8Array(hidden.length),
-    at = (i: number, j: number) => (j * N + i) * 4 + 1;
-  for (let j = j0; j <= j1; j++)
+    each = (texel: (k: number, at: number, i: number, j: number) => void) => {
+      for (let j = j0, k = 0; j <= j1; j++) for (let i = i0; i <= i1; i++, k++) texel(k, (j * N + i) * 4 + 1, i, j);
+    };
+  for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const x = -E + (i + 0.5) * texel,
         z = -E + (j + 0.5) * texel,
         { bearing, shore } = isle.at(x, z),
         rocky = isle.rockiness(bearing),
         strength = S.strength + (S.rocky.strength - S.strength) * rocky,
-        out = S.width + (S.rocky.width - S.width) * rocky,
-        ring = Math.round(strength * (1 - T.MathUtils.smoothstep(shore, 2.6, P.beach + out)) * (tint ? tint(x, z) : 1) * 255),
-        k = (j - j0) * width + (i - i0);
-      hidden[k] = data[at(i, j)];
-      shown[k] = Math.max(hidden[k], ring);
-      data[at(i, j)] = shown[k];
+        out = S.width + (S.rocky.width - S.width) * rocky;
+      shown[(j - j0) * width + (i - i0)] = Math.round(strength * (1 - T.MathUtils.smoothstep(shore, 2.6, P.beach + out)) * (tint ? tint(x, z, strength) : 1) * 255);
     }
-  texture.needsUpdate = true;
+    if ((j - j0) % 12 === 11) yield;
+  }
+  each((k, at) => {
+    hidden[k] = data[at];
+    shown[k] = Math.max(hidden[k], shown[k]);
+  });
+  const show = (on: boolean) => {
+    const from = on ? shown : hidden;
+    each((k, at) => (data[at] = from[k]));
+    texture.needsUpdate = true;
+  };
+  show(true);
   return {
     /** The region's texels (i0..i1 along x, j0..j1 along z). */
     region: { i0, i1, j0, j1 },
-    show(on: boolean) {
-      const from = on ? shown : hidden;
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) data[at(i, j)] = from[(j - j0) * width + (i - i0)];
-      texture.needsUpdate = true;
-    },
+    show,
   };
 }
 /** The tropic island's, by the same rule. */
 export const addTropicShallows = (texture: T.DataTexture) => addShallows(texture, plan.tropicIsle, TROPIC_SHALLOWS);
-export type TropicShallows = ReturnType<typeof addTropicShallows>;
+export type SeaRing = ReturnType<typeof addShallows>;
+export type TropicShallows = SeaRing;
 type RectStamp = (cx: number, cz: number, w: number, d: number, ry: number, strength: number, margin: number) => void;
 type DiscStamp = (cx: number, cz: number, r: number, strength: number, feather: number) => void;
 /** Damp, darker sand under the harbour's beach details (stamped after the blur: each is only a texel or two wide). */
