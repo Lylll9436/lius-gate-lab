@@ -855,8 +855,8 @@ export function createBatch(ctx: TownContext) {
   /**
    * batch() in short steps, for a page that is being looked at: the same work in the same order (it is
    * what batch() runs, to its end), pausing after every few thousand vertices, so whoever drives it
-   * can hand the main thread back whenever its slice is up. Nothing in g changes until the last steps,
-   * which take the old meshes out and put the merged ones in. Run one batch to its end before the
+   * can hand the main thread back whenever its slice is up. Nothing in g changes until the last step,
+   * which takes the old meshes out and puts the merged ones in. Run one batch to its end before the
    * next: the panes' night lights are handed out in order.
    */
   function* batchSteps(g: T.Object3D, opts: BatchOptions = {}): Generator<void, void, void> {
@@ -1087,9 +1087,8 @@ export function createBatch(ctx: TownContext) {
       if (glass) light(piece, opts.windows ?? 'home', opts.place ?? g.name);
     }
 
-    // The old meshes out, the merged ones in, with their bounds (what three would work out at the first frame).
-    for (const { o } of pieces) o.removeFromParent();
-    if (due(pieces.length)) yield;
+    // The merged meshes, with their bounds (what three would work out at the first frame).
+    const merged: T.Mesh[] = [];
     for (const group of groups.values()) {
       const { position, normal, bake, uv, wash, lights, index } = group.out!,
         geometry = new T.BufferGeometry();
@@ -1106,9 +1105,12 @@ export function createBatch(ctx: TownContext) {
       const mesh = new MergedMesh(geometry, group.mat);
       mesh.castShadow = group.cast;
       mesh.receiveShadow = true;
-      g.add(mesh);
+      merged.push(mesh);
       if (due(group.vertices / 2)) yield;
     }
+    // The old meshes out and these in, all in the last step: a frame drawn between two steps shows g as it was.
+    for (const { o } of pieces) o.removeFromParent();
+    for (const mesh of merged) g.add(mesh);
   }
   /** Merges g's meshes by surface family, their contact, eave, corner and top-lit shading baked in (see the notes at the top). */
   function batch(g: T.Object3D, opts: BatchOptions = {}) {

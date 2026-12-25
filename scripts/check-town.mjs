@@ -913,7 +913,7 @@ assert(/\.\.\.homeTagPins\(root\)/.test(await fs.readFile(path.join(root, 'app/c
 // batchSteps() is batch() in short steps, for a page that is being looked at: taken a step at a time,
 // two builds of the same places in turn (a step of one, a step or two of the other), it merges the archive
 // and a home into the same meshes, to the last bit, with the same night lights in their panes; and what
-// it merges stands as it was till the end.
+// it merges stands as it was till the last step, which swaps it whole.
 {
   const { createBatch } = await load('town-batch'),
     { createKit } = await load('town-kit'),
@@ -946,7 +946,7 @@ assert(/\.\.\.homeTagPins\(root\)/.test(await fs.readFile(path.join(root, 'app/c
       r.done = !!r.steps.next().done;
       if (r.done) continue;
       r.pauses++;
-      if (r.pauses < 10) assert.deepEqual(r.g.children, r.before, `Batched in steps, ${id} changes before its new meshes are ready.`);
+      assert(r.g.children.length === r.before.length && r.g.children.every((o, k) => o === r.before[k]), `Batched in steps, ${id} changes before its last step.`);
     }
     for (const r of running) assert(r.pauses >= 15, `Batched in steps, ${id} pauses only ${r.pauses} times.`);
   }
