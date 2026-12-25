@@ -500,6 +500,12 @@ export const sites: Record<BuildingId, Site> = {
     d: 2 * Math.max(TROPIC.z - TROPIC_SPAN.z0, TROPIC_SPAN.z1 - TROPIC.z),
     height: TROPIC_BUILDING.top,
   },
+  // The cuy island, on the sea off the east shore (not onIsland): the model's root at the island's
+  // middle, as the tropic island's, so the zoo is built in the island's own frame, front due south; w
+  // and d are the box about its middle that holds its waterline, height the top of its house. STUB
+  // numbers, typed out: the land's own (its middle, its coast's span, its house's top) take their
+  // place when it is built.
+  'cuy-island': { id: 'cuy-island', x: 57, z: 4, rotation: 0, w: 27.5, d: 23.4, height: 5 },
   'research-studio': { id: 'research-studio', x: 10.2, z: -5, rotation: -Math.PI / 2, w: 5.6, d: 5.2, height: 5 },
   'city-archive': { id: 'city-archive', x: 9.4, z: 9.2, rotation: -Math.PI / 2, w: 6.2, d: 4.8, height: 4.2 },
   // On the airport's island (onAirport, not onIsland): the Departures Hall (x -1.6..2.6, centred on
@@ -541,6 +547,8 @@ export const chapterBearings: Record<string, number> = {
   // The tropic island's own file (City mode only, as the sky island's), from the gate's bearing as
   // well: the building's south front 35 degrees off, on the camera's left.
   'tropic-island': Math.PI / 4 - 0.18,
+  // The cuy island's own file (City mode only, too), from the same bearing.
+  'cuy-island': Math.PI / 4 - 0.18,
 };
 /** The buildings whose fronts each chapter is about (checked against the bearings above). */
 export const chapterSubjects: Record<string, BuildingId[]> = {
@@ -552,6 +560,7 @@ export const chapterSubjects: Record<string, BuildingId[]> = {
   airport: ['airport'],
   'sky-island': ['sky-island'],
   'tropic-island': ['tropic-island'],
+  'cuy-island': ['cuy-island'],
 };
 export const park = { x: -9.6, z: 9.2, w: 8.4, d: 5.4 };
 export const reservedPlot = { x: 21, z: -7.5, w: 5, d: 5 };
@@ -573,13 +582,14 @@ export const cottages: { n: number; x: number; z: number; rotation: number; colo
 ];
 /**
  * Where the planting was first laid out round: the seven sites before the residence (and the
- * airport, out at sea, the sky island, over it, and the tropic island, off the south shore), and
- * every cottage's spot with the north cottage's among them. The tree and heather rules keep reading
- * these, and the trees on ground built on since (residencePlot) are dropped afterwards, by id, so
- * new building never moves, adds or re-species another tree (as the paddock's tree was dropped).
+ * airport, out at sea, the sky island, over it, and the tropic island and the cuy island, off the
+ * south and east shores), and every cottage's spot with the north cottage's among them. The tree
+ * and heather rules keep reading these, and the trees on ground built on since (residencePlot) are
+ * dropped afterwards, by id, so new building never moves, adds or re-species another tree (as the
+ * paddock's tree was dropped).
  */
 const PLANTED = {
-  sites: () => siteList.filter((s) => s.id !== 'visiting-phd' && s.id !== 'airport' && s.id !== 'sky-island' && s.id !== 'tropic-island'),
+  sites: () => siteList.filter((s) => s.id !== 'visiting-phd' && s.id !== 'airport' && s.id !== 'sky-island' && s.id !== 'tropic-island' && s.id !== 'cuy-island'),
   cottages: [[-24.6, -10.6], ...cottages.map((c): XZ => [c.x, c.z])] as XZ[],
 };
 /**

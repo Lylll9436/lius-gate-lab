@@ -36,18 +36,22 @@ export const readingChapters = [
 ];
 /**
  * Places with a City file of their own but no chapter on the reading page, each with the chapter
- * that hosts it: the sky island and the tropic island, the town's neighbours, are filed under About
- * (the Town Hall's), whose Neighbours cards are their reading addresses. A hosted place lights its
- * host's chip in the masthead in City mode, and a reading address for it reads its host chapter;
- * City mode still faces it from its own bearing (facingChapter).
+ * that hosts it: the sky island, the tropic island and the cuy island, the town's neighbours, are
+ * filed under About (the Town Hall's), whose Neighbours cards are their reading addresses. A hosted
+ * place lights its host's chip in the masthead in City mode, and a reading address for it reads its
+ * host chapter; City mode still faces it from its own bearing (facingChapter).
  */
-const HOSTED: Partial<Record<BuildingId, ContentId>> = { 'sky-island': 'town-hall', 'tropic-island': 'town-hall' };
+const HOSTED: Partial<Record<BuildingId, ContentId>> = {
+  'sky-island': 'town-hall',
+  'tropic-island': 'town-hall',
+  'cuy-island': 'town-hall',
+};
 /** The chapter that hosts an address's place, if it is a hosted one. */
 const hostOf = (id: ContentId) => HOSTED[id.replace(/^place:/, '') as BuildingId];
 /**
- * The mode a place picked on the model opens in: the mode it was picked in, but a hosted place (the
- * sky island, the tropic island) opens its City file from the reading page too. It has no chapter
- * of its own, so on the page the pick would only scroll to its host chapter.
+ * The mode a place picked on the model opens in: the mode it was picked in, but a hosted place (a
+ * neighbour island) opens its City file from the reading page too. It has no chapter of its own, so
+ * on the page the pick would only scroll to its host chapter.
  */
 export const modeForPick = (mode: BrowseMode, id: ContentId): BrowseMode =>
   mode === 'reading' && hostOf(id) ? 'city' : mode;

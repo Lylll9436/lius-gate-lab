@@ -378,39 +378,106 @@ assert.equal(
   'Pure operations must not mutate original catalog.',
 );
 // Neighbours: researchers beside the town who are not part of Liu’s Gate, with their groups. There are
-// two, each on an island of their own: Alison Heppenstall and her group UIA on the sky island, and
-// Filip Biljecki and his group UAL on the tropic island. A collection of its own, never people, so
-// nothing counts them as members, leavers, residents or someone with a home (the site's own code is
-// checked for that below). Their fields are checked strictly, each fault in words of its own.
+// three, each on an island of their own: Alison Heppenstall and her group UIA on the sky island, Filip
+// Biljecki and his group UAL on the tropic island, and Matias Quintana and his group CUY Lab on the cuy
+// island. A collection of its own, never people, so nothing counts them as members, leavers, residents
+// or someone with a home (the site's own code is checked for that below). Their fields are checked
+// strictly, each fault in words of its own.
 //
 // The checks on the neighbours' rules, the islands' City files, About's Neighbours cards and what
 // the site does with a neighbour run on fixtures: each record as it was reviewed, published
-// (scripts/fixtures/alison-heppenstall.json, scripts/fixtures/filip-biljecki.json), set into the
-// test catalogues in place of the real neighbours. So they hold whatever content/lab.json says of
-// them: taking a profile down, as MAINTENANCE describes it (the record set to draft, or removed),
-// changes nothing here. What content/lab.json holds is checked as it is (the live neighbours, after
-// the copy scan below): a valid catalogue, every published neighbour within the wording rules, and
-// an island with none published its own file and no card.
-const alison = JSON.parse(await fs.readFile(path.join(root, 'scripts/fixtures/alison-heppenstall.json'), 'utf8')),
-  filip = JSON.parse(await fs.readFile(path.join(root, 'scripts/fixtures/filip-biljecki.json'), 'utf8')),
+// (scripts/fixtures/, a file for each), set into the test catalogues in place of the real neighbours.
+// So they hold whatever content/lab.json says of them: taking a profile down, as MAINTENANCE describes
+// it (the record set to draft, or removed), changes nothing here. What content/lab.json holds is
+// checked as it is (the live neighbours, after the copy scan below): a valid catalogue, every published
+// neighbour within the wording rules, and an island with none published its own file and no card.
+const fixture = async (name) => JSON.parse(await fs.readFile(path.join(root, 'scripts/fixtures', name), 'utf8')),
+  alison = await fixture('alison-heppenstall.json'),
+  filip = await fixture('filip-biljecki.json'),
+  matias = await fixture('matias-quintana.json');
+/**
+ * Each neighbour's fixture, in their order, with the place whose file shows them and the facts of it:
+ * their group's website and their own pages (the sources' own addresses), their group's names, their
+ * place in it (`lead`, as its site states it), the one tie the sources state (`tied`, of the connection
+ * line; `tie` says it in words) and, where it is settled, their role and affiliation.
+ */
+const neighbourFixtures = [
+  {
+    n: alison,
+    file: 'scripts/fixtures/alison-heppenstall.json',
+    place: 'sky-island',
+    facts: {
+      site: 'https://urban-ai.uk/',
+      links: ['https://www.gla.ac.uk/schools/socialpolitical/staff/alisonheppenstall/'],
+      names: ['UIA', 'Urban Intelligence & Analytics'],
+      lead: { en: 'Alison Heppenstall is one of its Group Leaders.', zh: 'Alison Heppenstall 是 UIA 的团队负责人（Group Leader）之一。' },
+      tie: 'Pengyuan Liu is listed as an Associate',
+      tied: ({ en, zh }) => en.includes('Pengyuan Liu') && /\bAssociates?\b/.test(en) && zh.includes('刘鹏远') && zh.includes('Associate'),
+    },
+  },
+  {
+    n: filip,
+    file: 'scripts/fixtures/filip-biljecki.json',
+    place: 'tropic-island',
+    facts: {
+      site: 'https://ual.sg/',
+      links: ['https://ual.sg/author/filip-biljecki/'],
+      names: ['UAL', 'Urban Analytics Lab'],
+      role: { en: 'ASSOCIATE PROFESSOR', zh: '副教授' },
+      affiliation: {
+        en: 'Department of Architecture, College of Design and Engineering, National University of Singapore',
+        zh: '新加坡国立大学设计与工程学院 · 建筑系',
+      },
+      lead: { en: 'UAL was established by Filip Biljecki, who directs it.', zh: 'UAL 由 Filip Biljecki 创立并领导。' },
+      tie: 'Pengyuan Liu is listed among its alumni, as a Research Fellow',
+      tied: ({ en, zh }) =>
+        en.includes('Pengyuan Liu') &&
+        /\balumni\b/.test(en) &&
+        en.includes('Research Fellow') &&
+        zh.includes('刘鹏远') &&
+        zh.includes('Alumni') &&
+        zh.includes('Research Fellow'),
+    },
+  },
+  {
+    n: matias,
+    file: 'scripts/fixtures/matias-quintana.json',
+    place: 'cuy-island',
+    facts: {
+      site: 'https://cuylab.org/',
+      links: ['https://cuylab.org/members/matias-quintana.html', 'https://matiasquintana.com/'],
+      names: ['CUY Lab', 'Computational Urban Systems Lab'],
+      // (He joins in January 2027: his role, here and in both records, is the owner's to update then.)
+      role: { en: 'INCOMING ASSISTANT PROFESSOR', zh: '候任助理教授' },
+      affiliation: {
+        en: 'College of Integrative Studies, Singapore Management University',
+        zh: '新加坡管理大学 · College of Integrative Studies',
+      },
+      lead: { en: 'CUY Lab was established by Matias Quintana, who directs it.', zh: 'CUY Lab 由 Matias Quintana 创立并领导。' },
+      tie: 'UAL’s people page lists both him and Pengyuan Liu (among its alumni) as Research Fellows, and that he gave a presentation at Glasgow in February 2026, and no work of the two together',
+      tied: ({ en, zh }) =>
+        ['UAL’s people page', 'Matias', 'Pengyuan Liu', 'alumni', 'February 2026', 'University of Glasgow'].every((w) => en.includes(w)) &&
+        en.match(/Research Fellow\b/g)?.length === 2 &&
+        ['UAL 官网的人员页', 'Matias', '刘鹏远', 'Alumni', '2026 年 2 月', '格拉斯哥大学'].every((w) => zh.includes(w)) &&
+        zh.match(/Research Fellow\b/g)?.length === 2 &&
+        !/collaborat|co-?author|\bjoint|\btogether\b/i.test(en) &&
+        !/合作|合著|共同|一起/.test(zh),
+    },
+  },
+];
+const fixtures = neighbourFixtures.map(({ n }) => n),
   /** The real catalogue with her record, the fixture, as its one neighbour. */
   withHer = { ...catalog, neighbours: [alison] },
-  /** The real catalogue with his record, the fixture, as its one neighbour. */
-  withHim = { ...catalog, neighbours: [filip] },
-  /** The real catalogue with both fixtures as its neighbours, in their order: hers, then his. */
-  withThem = { ...catalog, neighbours: [alison, filip] },
+  /** The real catalogue with every fixture as its neighbours, in their order: Alison's, Filip's, Matias's. */
+  withThem = { ...catalog, neighbours: fixtures },
   herAt = 'neighbours[0]';
-/** Each neighbour's fixture, in their order, with the place whose file shows them. */
-const neighbourFixtures = [
-  { n: alison, file: 'scripts/fixtures/alison-heppenstall.json', place: 'sky-island' },
-  { n: filip, file: 'scripts/fixtures/filip-biljecki.json', place: 'tropic-island' },
-];
-assert.deepEqual(validateCatalog(withHer), [], 'scripts/fixtures/alison-heppenstall.json is not a valid neighbour.');
-assert.deepEqual(validateCatalog(withHim), [], 'scripts/fixtures/filip-biljecki.json is not a valid neighbour.');
-// Two places, two published neighbours: each place's file shows one.
-assert.deepEqual(validateCatalog(withThem), [], 'The two neighbours, one published on each island, are refused together.');
-assert.deepEqual([alison.order, filip.order], [0, 1], 'The neighbours’ order is not hers, then his.');
+// Three places, three published neighbours: each place's file shows one.
+assert.deepEqual(validateCatalog(withThem), [], 'The neighbours, one published on each island, are refused together.');
+assert.deepEqual(neighbourFixtures.map(({ place }) => place), [...neighbourPlaces], 'The islands that may hold a neighbour each have one, in their order.');
+assert.deepEqual(fixtures.map((n) => n.order), fixtures.map((_, i) => i), 'The neighbours’ order is not Alison, Filip, Matias.');
+assert.deepEqual(fixtures.map((n) => n.id), ['alison-heppenstall', 'filip-biljecki', 'matias-quintana']);
 for (const { n, file, place } of neighbourFixtures) {
+  assert.deepEqual(validateCatalog({ ...catalog, neighbours: [n] }), [], file + ' is not a valid neighbour.');
   assert.deepEqual(
     Object.keys(n).sort(),
     ['id', 'title', 'summary', 'visibility', 'order', 'role', 'affiliation', 'photo', 'buildingId', 'group', 'sections', 'links'].sort(),
@@ -420,77 +487,70 @@ for (const { n, file, place } of neighbourFixtures) {
   assert.deepEqual(n.sections.map((s) => s.heading), [{ en: 'Background', zh: '经历' }, { en: 'Research', zh: '研究' }], file + '’s sections are not Background and Research.');
   assert.deepEqual(Object.keys(n.group).sort(), ['name', 'fullName', 'intro', 'lead', 'summary', 'connection', 'site'].sort());
 }
-assert.equal(alison.id, 'alison-heppenstall');
-assert.equal(filip.id, 'filip-biljecki');
 // The facts and the wording rules for each record: the fixture and, while content/lab.json holds that
-// record (published or a draft), that one too. No photo: the site shows none of either. Their ways
-// off the site are the sources' own addresses: the group's website and their own page. Neither has a
+// record (published or a draft), that one too. No photo: the site shows none of any of them. Their ways
+// off the site are the sources' own addresses: the group's website and their own pages. None has a
 // Chinese name, so theirs stays in Latin script in the Chinese copy, and each group keeps its own
 // name. The one tie the sources state, and nothing stronger: Pengyuan Liu is listed as an Associate
-// of UIA, and among UAL's alumni as a Research Fellow; the connection lines say so. That nothing
+// of UIA, and among UAL's alumni as a Research Fellow; Matias Quintana is on that same page as a
+// Research Fellow, and gave a presentation at Glasgow; the connection lines say so. That nothing
 // stronger is said, that their names and their groups' are never written in Chinese characters, and
 // that Liu’s Gate is never called a lab or a group are checked in every sentence of their copy,
 // whatever its field (the copy scan, below).
-for (const { n, file } of neighbourFixtures)
-  for (const it of [n, ...catalog.neighbours.filter((live) => live.id === n.id)]) {
-    const which = it === n ? file : 'content/lab.json';
-    assert.equal(it.photo, null, it.id + '’s record (' + which + ') has a photo: the site shows none of them.');
-    assert(it.title.zh === it.title.en && !/[㐀-鿿]/.test(it.title.zh), it.id + '’s name stays in Latin script in Chinese (' + which + ').');
-    assert.deepEqual(
-      [it.group.name.zh, it.group.fullName.zh],
-      [it.group.name.en, it.group.fullName.en],
-      it.group.name.en + ' keeps its own name in Chinese (' + which + ').',
-    );
-    const tie = it.group.connection;
-    if (it.id === alison.id) {
-      assert.equal(it.group.site.url, 'https://urban-ai.uk/', 'UIA’s website (' + which + ') is not https://urban-ai.uk/.');
-      assert.deepEqual(it.links.map((l) => l.url), ['https://www.gla.ac.uk/schools/socialpolitical/staff/alisonheppenstall/'], 'Her staff page (' + which + ') has moved.');
-      assert.deepEqual([it.group.name.en, it.group.fullName.en], ['UIA', 'Urban Intelligence & Analytics'], 'UIA’s names (' + which + ').');
-      assert(
-        tie.en.includes('Pengyuan Liu') && /\bAssociates?\b/.test(tie.en) && tie.zh.includes('刘鹏远') && tie.zh.includes('Associate'),
-        'The tie to UIA is that Pengyuan Liu is listed as an Associate (' + which + ').',
-      );
-      assert.deepEqual(
-        it.group.lead,
-        { en: 'Alison Heppenstall is one of its Group Leaders.', zh: 'Alison Heppenstall 是 UIA 的团队负责人（Group Leader）之一。' },
-        'Her place in UIA (' + which + ') is not one of its Group Leaders, as UIA writes it.',
-      );
-    } else {
-      assert.equal(it.group.site.url, 'https://ual.sg/', 'UAL’s website (' + which + ') is not https://ual.sg/.');
-      assert.deepEqual(it.links.map((l) => l.url), ['https://ual.sg/author/filip-biljecki/'], 'His page on UAL’s website (' + which + ') has moved.');
-      assert.deepEqual([it.group.name.en, it.group.fullName.en], ['UAL', 'Urban Analytics Lab'], 'UAL’s names (' + which + ').');
-      assert.deepEqual([it.role, it.title.en], [{ en: 'ASSOCIATE PROFESSOR', zh: '副教授' }, 'Filip Biljecki'], 'His role (' + which + ').');
-      assert.deepEqual(
-        it.affiliation,
-        {
-          en: 'Department of Architecture, College of Design and Engineering, National University of Singapore',
-          zh: '新加坡国立大学设计与工程学院 · 建筑系',
-        },
-        'His affiliation (' + which + ').',
-      );
-      assert(
-        tie.en.includes('Pengyuan Liu') &&
-          /\balumni\b/.test(tie.en) &&
-          tie.en.includes('Research Fellow') &&
-          tie.zh.includes('刘鹏远') &&
-          tie.zh.includes('Alumni') &&
-          tie.zh.includes('Research Fellow'),
-        'The tie to UAL is that Pengyuan Liu is listed among its alumni, as a Research Fellow (' + which + ').',
-      );
-      assert.deepEqual(
-        it.group.lead,
-        { en: 'UAL was established by Filip Biljecki, who directs it.', zh: 'UAL 由 Filip Biljecki 创立并领导。' },
-        'His place in UAL (' + which + ') is not that he established it and directs it, as UAL writes it.',
-      );
-    }
-  }
+/** What of a neighbour's facts a record gets wrong, each in words of its own; `which` names the record's file. */
+const factFaults = (it, facts, which) => {
+  const [name] = facts.names,
+    same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  return [
+    [it.photo === null, it.id + '’s record (' + which + ') has a photo: the site shows none of them.'],
+    [it.title.zh === it.title.en && !/[㐀-鿿]/.test(it.title.zh), it.id + '’s name stays in Latin script in Chinese (' + which + ').'],
+    [same([it.group.name.zh, it.group.fullName.zh], [it.group.name.en, it.group.fullName.en]), name + ' keeps its own name in Chinese (' + which + ').'],
+    [same([it.group.name.en, it.group.fullName.en], facts.names), name + '’s names (' + which + ') are not ' + facts.names.join(' and ') + '.'],
+    [it.group.site.url === facts.site, name + '’s website (' + which + ') is not ' + facts.site + '.'],
+    [same(it.links.map((l) => l.url), facts.links), it.id + '’s own pages (' + which + ') are not ' + facts.links.join(' and ') + '.'],
+    [!facts.role || same(it.role, facts.role), it.id + '’s role (' + which + ') is not ' + facts.role?.en + '.'],
+    [!facts.affiliation || same(it.affiliation, facts.affiliation), it.id + '’s affiliation (' + which + ') is not ' + facts.affiliation?.en + '.'],
+    [facts.tied(it.group.connection), 'The tie to ' + name + ' (' + which + ') is that ' + facts.tie + '.'],
+    [same(it.group.lead, facts.lead), it.id + '’s place in ' + name + ' (' + which + ') is not as its site states it: ' + facts.lead.en],
+  ]
+    .filter(([ok]) => !ok)
+    .map(([, fault]) => fault);
+};
+for (const { n, file, facts } of neighbourFixtures) {
+  assert.deepEqual(factFaults(n, facts, file), [], 'A fixture gets a fact wrong.');
+  for (const live of catalog.neighbours.filter((l) => l.id === n.id))
+    assert.deepEqual(factFaults(live, facts, 'content/lab.json'), [], 'content/lab.json gets a fact of a neighbour wrong.');
+}
+// The facts are read, each on its own: a record with one of them changed has that one fault.
+for (const [why, i, edit, fault] of [
+  ['a photo', 2, (n) => (n.photo = '/people/matias-quintana.jpg'), /has a photo/],
+  ['a Chinese name', 2, (n) => (n.title.zh = '马蒂亚斯'), /stays in Latin script/],
+  ['a translated group', 2, (n) => (n.group.fullName.zh = '计算城市系统'), /keeps its own name in Chinese/],
+  ['another name for the group', 2, (n) => (n.group.name = { en: 'CUY', zh: 'CUY' }), /names .* are not CUY Lab and Computational Urban Systems Lab/],
+  ['another website', 2, (n) => (n.group.site.url = 'https://matiasquintana.com/'), /website .* is not https:\/\/cuylab\.org\//],
+  ['his own site left out', 2, (n) => n.links.pop(), /own pages .* are not/],
+  ['a role he does not hold yet', 2, (n) => (n.role.en = 'ASSISTANT PROFESSOR'), /role .* is not INCOMING ASSISTANT PROFESSOR/],
+  ['another college', 2, (n) => (n.affiliation.en = 'Singapore Management University'), /affiliation .* is not College of Integrative Studies/],
+  ['the talk left out', 2, (n) => (n.group.connection.en = n.group.connection.en.split('. ')[0] + '.'), /The tie to CUY Lab/],
+  ['work the two did not do together', 2, (n) => (n.group.connection.en += ' The two collaborate.'), /The tie to CUY Lab/],
+  ['work the two did not do together, in Chinese', 2, (n) => (n.group.connection.zh += '两人合作研究城市。'), /The tie to CUY Lab/],
+  ['another lead', 2, (n) => (n.group.lead.en = 'Matias Quintana works at CUY Lab.'), /place in CUY Lab/],
+  ['a tie that is not to UAL’s alumni', 1, (n) => (n.group.connection.en = 'Pengyuan Liu worked at UAL as a Research Fellow.'), /The tie to UAL/],
+  ['no Associate', 0, (n) => (n.group.connection.zh = '刘鹏远与 UIA 有联系。'), /The tie to UIA/],
+]) {
+  const { n, facts } = neighbourFixtures[i],
+    changed = structuredClone(n);
+  edit(changed);
+  const faults = factFaults(changed, facts, 'a test record');
+  assert(faults.length === 1 && fault.test(faults[0]), 'A record with ' + why + ' does not get its one fact wrong: ' + JSON.stringify(faults));
+}
 /** The real catalogue with her record (the fixture) as its one neighbour, changed by `edit`. */
 const editedNeighbour = (edit) => {
   const cat = structuredClone(withHer);
   edit(cat.neighbours[0]);
   return cat;
 };
-const placeRule = herAt + '.buildingId must be the place whose file shows them: sky-island or tropic-island.';
+const placeRule = (at) => at + '.buildingId must be the place whose file shows them: sky-island, tropic-island or cuy-island.';
 for (const [why, edit, message] of [
   // The four faults likeliest in an edit, each named in words of its own.
   ['a missing zh', (n) => delete n.group.summary.zh, herAt + '.group.summary.zh is missing: supply en and zh.'],
@@ -550,37 +610,40 @@ for (const [why, edit, message] of [
   ['Chinese in the lead’s English', (n) => (n.group.lead.en = 'Alison Heppenstall 是 UIA 的团队负责人之一。'), herAt + '.group.lead.en contains Chinese: English text must have none.'],
   ['no website', (n) => delete n.group.site, herAt + '.group.site must be a link with a label and an HTTPS url.'],
   ['no links', (n) => delete n.links, herAt + '.links must be an array.'],
-  ['a place that is not a neighbour’s', (n) => (n.buildingId = 'town-hall'), placeRule],
-  ['a member’s home', (n) => (n.buildingId = 'pengyuan-liu'), placeRule],
-  ['the airport, also on an island of its own', (n) => (n.buildingId = 'airport'), placeRule],
-  ['no place', (n) => (n.buildingId = null), placeRule],
+  ['a place that is not a neighbour’s', (n) => (n.buildingId = 'town-hall'), placeRule(herAt)],
+  ['a member’s home', (n) => (n.buildingId = 'pengyuan-liu'), placeRule(herAt)],
+  ['the airport, also on an island of its own', (n) => (n.buildingId = 'airport'), placeRule(herAt)],
+  ['no place', (n) => (n.buildingId = null), placeRule(herAt)],
   ['an unknown visibility', (n) => (n.visibility = 'public'), herAt + '.visibility is invalid.'],
   ['an order that is not a number', (n) => (n.order = '0'), herAt + '.order must be a number.'],
   ['a photo from off the site', (n) => (n.photo = 'https://example.org/portrait.jpg'), herAt + '.photo must be null or an image under /people/ or /media/.'],
   ['an id that is not a slug', (n) => (n.id = 'Alison Heppenstall'), herAt + ': id must be a unique stable slug.'],
 ])
   assert.deepEqual(validateCatalog(editedNeighbour(edit)), [message], 'A neighbour with ' + why + ' fails with its own message.');
-// The same rules hold his record, the second neighbour: his own faults are named at his index, and
-// UAL's names stay in Latin script in Chinese as UIA's do.
-{
-  const hisAt = 'neighbours[1]',
-    editedHis = (edit) => {
+// The same rules hold every record after hers: each one's own faults are named at its index, and its
+// group's names stay in Latin script in Chinese as UIA's do.
+for (const [i, { n: record, place }] of neighbourFixtures.entries()) {
+  if (!i) continue;
+  const at = 'neighbours[' + i + ']',
+    edited = (edit) => {
       const cat = structuredClone(withThem);
-      edit(cat.neighbours[1]);
+      edit(cat.neighbours[i]);
       return validateCatalog(cat);
-    };
+    },
+    plain = (url) => url.replace('https://', 'http://');
   for (const [why, edit, message] of [
-    ['an untranslated lead', (n) => (n.group.lead.zh = n.group.lead.en), hisAt + '.group.lead.zh has no Chinese: translate it.'],
-    ['an untranslated summary', (n) => (n.summary.zh = n.summary.en), hisAt + '.summary.zh has no Chinese: translate it.'],
-    ['his page not on HTTPS', (n) => (n.links[0].url = 'http://ual.sg/author/filip-biljecki/'), hisAt + '.links[0].url must be an HTTPS address.'],
-    ['UAL’s website not on HTTPS', (n) => (n.group.site.url = 'http://ual.sg/'), hisAt + '.group.site.url must be an HTTPS address.'],
-    ['a place that is not a neighbour’s', (n) => (n.buildingId = 'research-studio'), hisAt + '.buildingId must be the place whose file shows them: sky-island or tropic-island.'],
+    ['an untranslated lead', (n) => (n.group.lead.zh = n.group.lead.en), at + '.group.lead.zh has no Chinese: translate it.'],
+    ['an untranslated summary', (n) => (n.summary.zh = n.summary.en), at + '.summary.zh has no Chinese: translate it.'],
+    ['an untranslated affiliation', (n) => (n.affiliation.zh = n.affiliation.en), at + '.affiliation.zh has no Chinese: translate it.'],
+    ['its last page not on HTTPS', (n) => (n.links.at(-1).url = plain(n.links.at(-1).url)), at + '.links[' + (record.links.length - 1) + '].url must be an HTTPS address.'],
+    ['its group’s website not on HTTPS', (n) => (n.group.site.url = plain(n.group.site.url)), at + '.group.site.url must be an HTTPS address.'],
+    ['a place that is not a neighbour’s', (n) => (n.buildingId = 'research-studio'), placeRule(at)],
   ])
-    assert.deepEqual(editedHis(edit), [message], 'His record with ' + why + ' fails with its own message.');
+    assert.deepEqual(edited(edit), [message], 'The record on ' + place + ' with ' + why + ' fails with its own message.');
 }
 // A neighbour is not a person: their id may not be in people too, and no event, project, output or
 // note may name them among its people (their People buttons open members' files).
-for (const [i, n] of [alison, filip].entries())
+for (const [i, n] of fixtures.entries())
   assert.deepEqual(
     validateCatalog({
       ...withThem,
@@ -588,7 +651,7 @@ for (const [i, n] of [alison, filip].entries())
     }),
     ['neighbours[' + i + ']: ' + n.id + ' is in people too. A neighbour is not a member: keep them in neighbours only.'],
   );
-for (const n of [alison, filip])
+for (const n of fixtures)
   for (const { collection, row } of [
     { collection: 'events', row: { ...event, id: 'test-island-visit' } },
     { collection: 'research', row: { ...research, id: 'test-island-study' } },
@@ -601,12 +664,12 @@ for (const n of [alison, filip])
       'A ' + collection + ' record cannot name a neighbour among its people.',
     );
 // Nor is the Gate's work filed at a neighbour's place: each island's file and camera are its
-// neighbour's, so a project, an output or a note there would read as UIA's or UAL's. Every other
+// neighbour's, so a project, an output or a note there would read as their group's. Every other
 // place takes them, as before.
 for (const [collection, row] of Object.entries({ research, outputs: outputRecord, notes: noteRecord })) {
   const at = collection + '[' + next[collection].findIndex((r) => r.id === row.id) + ']',
     filedAt = (place) => ({ ...next, [collection]: next[collection].map((r) => (r.id === row.id ? { ...r, buildingId: place } : r)) });
-  for (const place of ['sky-island', 'tropic-island'])
+  for (const { place } of neighbourFixtures)
     assert.deepEqual(
       validateCatalog(filedAt(place)),
       [at + '.buildingId: ' + place + ' is a neighbour’s place; file the Gate’s work at one of its own.'],
@@ -620,19 +683,20 @@ const testNeighbour = {
   ...structuredClone(alison),
   id: 'test-neighbour',
   title: { en: 'Test Neighbour', zh: '测试近邻' },
-  order: 2,
+  order: fixtures.length,
 };
-assert.deepEqual(validateCatalog({ ...withHer, neighbours: [alison, testNeighbour] }), [
+for (const { place } of neighbourFixtures) {
+  const second = (visibility) => validateCatalog({ ...withThem, neighbours: [...fixtures, { ...testNeighbour, buildingId: place, visibility }] });
+  assert.deepEqual(second('published'), ['neighbours[' + fixtures.length + ']: ' + place + ' already has a published neighbour; a place’s file shows one.']);
+  assert.deepEqual(second('draft'), [], 'A draft cannot wait beside the neighbour on ' + place + '.');
+}
+// (Moved onto another's island, a neighbour is a second one there.)
+assert.deepEqual(validateCatalog({ ...withThem, neighbours: [alison, { ...filip, buildingId: 'sky-island' }, matias] }), [
   'neighbours[1]: sky-island already has a published neighbour; a place’s file shows one.',
 ]);
-assert.deepEqual(validateCatalog({ ...withThem, neighbours: [alison, filip, { ...testNeighbour, buildingId: 'tropic-island' }] }), [
+assert.deepEqual(validateCatalog({ ...withThem, neighbours: [alison, filip, { ...matias, buildingId: 'tropic-island' }] }), [
   'neighbours[2]: tropic-island already has a published neighbour; a place’s file shows one.',
 ]);
-assert.deepEqual(validateCatalog({ ...withThem, neighbours: [alison, { ...filip, buildingId: 'sky-island' }] }), [
-  'neighbours[1]: sky-island already has a published neighbour; a place’s file shows one.',
-]);
-assert.deepEqual(validateCatalog({ ...withHer, neighbours: [alison, { ...testNeighbour, visibility: 'draft' }] }), []);
-assert.deepEqual(validateCatalog({ ...withThem, neighbours: [alison, filip, { ...testNeighbour, buildingId: 'tropic-island', visibility: 'draft' }] }), []);
 assert.deepEqual(validateCatalog({ ...withHer, neighbours: [alison, { ...alison, visibility: 'draft' }] }), [
   'neighbours[1]: id must be a unique stable slug.',
 ]);
@@ -641,8 +705,12 @@ assert.deepEqual(validateCatalog({ ...withHer, neighbours: [alison, { ...alison,
   const added = upsertRecord(withHer, 'neighbours', { ...testNeighbour, visibility: 'draft' });
   assert.deepEqual(added.neighbours.map((n) => n.id), [alison.id, 'test-neighbour']);
   assert.deepEqual(removeRecord(added, 'neighbours', 'test-neighbour'), withHer);
-  assert.deepEqual(upsertRecord(withHer, 'neighbours', filip), withThem, 'The command does not add his record beside hers.');
-  assert.deepEqual(removeRecord(withThem, 'neighbours', filip.id), withHer);
+  assert.deepEqual(
+    [filip, matias].reduce((cat, n) => upsertRecord(cat, 'neighbours', n), withHer),
+    withThem,
+    'The command does not add their records beside hers, in turn.',
+  );
+  assert.deepEqual([matias, filip].reduce((cat, n) => removeRecord(cat, 'neighbours', n.id), withThem), withHer);
   assert.throws(() => upsertRecord(withHer, 'neighbours', { ...alison, properties: [] }), /unknown field "properties"/);
   assert.throws(() => removeRecord(withHer, 'neighbours', 'missing'), /Record not found: neighbours\/missing/);
 }
@@ -657,12 +725,12 @@ assert.deepEqual(validateCatalog({ ...withHer, neighbours: [alison, { ...alison,
     upsertRecord(withThem, 'neighbours', example)
       .neighbours.filter((n) => n.visibility === 'published')
       .map((n) => n.id),
-    [alison.id, filip.id],
+    fixtures.map((n) => n.id),
   );
   upsertRecord(catalog, 'neighbours', example);
 }
-// The site's own code is compiled over the test catalogue, both records (the fixtures) its neighbours.
-next = { ...next, neighbours: [alison, filip] };
+// The site's own code is compiled over the test catalogue, the three records (the fixtures) its neighbours.
+next = { ...next, neighbours: fixtures };
 await fs.writeFile(path.join(output, 'lab.json'), JSON.stringify(next));
 for (const name of [
   'public-asset',
@@ -769,17 +837,18 @@ const data = await import(
 );
 const { buildings } = data;
 // The catalogue's list of places is the town's (city-data's BuildingId), and a neighbour's place is
-// one of them: the sky island, whose file shows her, and the tropic island, whose file shows him.
-// Each says where it lies, for its Neighbours card's heading, in the words of its own category; no
-// other place does.
+// one of them: the sky island, whose file shows Alison, the tropic island, whose file shows Filip, and
+// the cuy island, whose file shows Matias. Each says where it lies, for its Neighbours card's heading,
+// in the words of its own category; no other place does.
 assert.deepEqual([...buildingIds].sort(), buildings.map((b) => b.id).sort(), 'content-schema’s buildingIds are not the town’s places.');
 assert(neighbourPlaces.length && neighbourPlaces.every((p) => buildingIds.includes(p)), 'A neighbour’s place is not one of buildingIds.');
-assert.deepEqual([...neighbourPlaces], ['sky-island', 'tropic-island']);
+assert.deepEqual([...neighbourPlaces], ['sky-island', 'tropic-island', 'cuy-island']);
 assert.deepEqual(
   buildings.filter((b) => b.where).map((b) => [b.id, b.where]),
   [
     ['sky-island', { en: 'Above the town', zh: '小城上空' }],
     ['tropic-island', { en: 'Off the south shore', zh: '南岸外海上' }],
+    ['cuy-island', { en: 'Off the east shore', zh: '东岸外海上' }],
   ],
   'Each neighbour’s place says where it lies, and no other place does.',
 );
@@ -945,6 +1014,32 @@ for (const b of buildings) {
   ])
     assert(!text.toLowerCase().includes(word), 'The tropic island\u2019s About this building describes the old SDE4 again ("' + word + '"): ' + text);
 }
+// The cuy island's copy says what stands there (its three landscapes of Peru, the cuys' town, their
+// bridge and the zoo's house) and counts nothing else: how many houses, cuys or lamps there are is the
+// model's to change, and a number here would then be wrong.
+{
+  const { summary, architecture } = buildings.find((b) => b.id === 'cuy-island'),
+    /** The counts in a text, but for its three landscapes. */
+    counts = (text) =>
+      text
+        .replace(/\bthree landscapes\b|三种风光/gi, ' ')
+        .match(/\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozens?|pairs?)\b|[二两三四五六七八九十百]+\s*(?:座|栋|间|只|头|匹|棵|盏|层|条|道|种|处|排|群)/gi) ?? [];
+  for (const [text, found] of [
+    ['Three landscapes of Peru, and a town of nine houses.', 1],
+    ['A desert with 6 penguins and two alpacas.', 2],
+    ['岛上有三种风光，小镇里有九栋小屋、十二只豚鼠。', 2],
+    ['Its three landscapes meet at one plaza.', 0],
+    ['一座小岛，岛上有三种风光。', 0],
+  ])
+    assert.equal(counts(text).length, found, 'The count rule reads: ' + text);
+  for (const text of [summary.en, summary.zh, architecture.en, architecture.zh])
+    assert.deepEqual(counts(text), [], 'The cuy island\u2019s copy counts what the model may change: ' + text);
+  for (const [text, words] of [
+    [architecture.en, ['three landscapes of Peru', 'town', 'bridge', 'house']],
+    [architecture.zh, ['秘鲁的三种风光', '小镇', '木桥', '小楼']],
+  ])
+    for (const word of words) assert(text.includes(word), 'The cuy island\u2019s About this building leaves out "' + word + '": ' + text);
+}
 // One role label for the PhD members; only the supervisor differs (owner's decision), and the
 // visiting PhD researchers who stay in the Visiting PhD Residence, whose label says so.
 const roleFor = (p) =>
@@ -1003,23 +1098,25 @@ async function siteOver(name, testCatalog) {
 }
 // The neighbours on the site: those published, in their order, and the one a place's file shows
 // (neighbourFor). Never people: the site's own code, compiled over the test catalogue (which holds
-// both records), finds no neighbour among the people, the members, those who have left, anyone's
+// every record), finds no neighbour among the people, the members, those who have left, anyone's
 // residents, the homes, their name tags and portraits, the People cards, the departures board, an
 // event's People or the news. The supervisor's email is still the supervisor's, and no address
 // opens a neighbour: they have none, and each island's file shows its neighbour's record.
 {
   const { personPhotos } = await import(pathToFileURL(path.join(output, 'people-photos.mjs')).href);
-  const theirIds = [alison.id, filip.id],
-    theirNames = [alison.title.en, filip.title.en],
+  const theirIds = fixtures.map((n) => n.id),
+    theirNames = fixtures.map((n) => n.title.en),
+    /** Whether a text has any of their first names (0: Alison, Filip, Matias) or surnames (1: Heppenstall, Biljecki, Quintana) in it. */
+    named = (part, text) => theirNames.some((name) => text.includes(name.split(' ')[part])),
     theirs = (p) => [p.id, p.title?.en, p.name?.en].some((v) => theirIds.some((id) => v === id || v === 'person:' + id) || theirNames.includes(v)),
     published = next.neighbours
       .filter((n) => n.visibility === 'published')
       .sort((a, b) => a.order - b.order)
       .map((n) => n.id);
-  assert.deepEqual(published, [alison.id, filip.id]);
+  assert.deepEqual(published, theirIds);
   assert.deepEqual(records.neighbourRecords.map((n) => n.id), published);
-  assert.equal(records.neighbourFor('sky-island')?.id, alison.id, 'The sky island’s file has her record to show.');
-  assert.equal(records.neighbourFor('tropic-island')?.id, filip.id, 'The tropic island’s file has his record to show.');
+  for (const { n, place } of neighbourFixtures) assert.equal(records.neighbourFor(place)?.id, n.id, 'The file of ' + place + ' has no record of ' + n.id + ' to show.');
+  assert(['Alison', 'Qin · Filip', 'Matias'].every((t) => named(0, t)) && theirNames.every((t) => named(1, t)) && !named(1, 'Cuy Island'), 'The rule on the neighbours’ names misses one.');
   for (const place of [...buildings.map((b) => b.id).filter((id) => !neighbourPlaces.includes(id)), 'people', 'corner-park', 'overview'])
     assert.equal(records.neighbourFor(place), undefined, 'Only the islands have a neighbour, not ' + place + '.');
   for (const [what, list] of [
@@ -1035,7 +1132,7 @@ async function siteOver(name, testCatalog) {
   ])
     assert(!list.some(theirs), 'A neighbour is among ' + what + '.');
   for (const locale of ['en', 'zh'])
-    assert(!nav.homeTags(locale, TODAY).some((t) => /Alison|Filip/.test(t.label)), 'A name tag names a neighbour.');
+    assert(!nav.homeTags(locale, TODAY).some((t) => named(0, t.label)), 'A name tag names a neighbour.');
   assert(!Object.keys(personPhotos).some((id) => theirIds.some((n) => id.includes(n))), 'A neighbour has a portrait slot.');
   assert(!nav.tourStops.some((stop) => theirIds.some((n) => stop.includes(n))), 'The tour stops at a neighbour.');
   assert.equal(
@@ -1061,31 +1158,29 @@ async function siteOver(name, testCatalog) {
           element: React.createElement(LabContent, { id, locale, onOpen() {}, reading }),
         })),
       ])
-        assert(!/Heppenstall|Biljecki/.test(renderToStaticMarkup(element)), what + ' (' + locale + ') shows a neighbour.');
+        assert(!named(1, renderToStaticMarkup(element)), what + ' (' + locale + ') shows a neighbour.');
   // A neighbour in draft is not shown: the site lists none and their place's file has none to show.
   // With a draft beside them, each place's file shows its own, the one published.
   const drafted = (await siteOver('neighbour-draft', { ...next, neighbours: next.neighbours.map((n) => ({ ...n, visibility: 'draft' })) })).records;
-  assert.deepEqual([drafted.neighbourRecords, drafted.neighbourFor('sky-island'), drafted.neighbourFor('tropic-island')], [[], undefined, undefined]);
+  assert.deepEqual([drafted.neighbourRecords, ...neighbourFixtures.map(({ place }) => drafted.neighbourFor(place))], [[], ...fixtures.map(() => undefined)]);
   const beside = (
     await siteOver('neighbour-beside', {
       ...next,
       neighbours: [
         { ...testNeighbour, visibility: 'draft', order: -1 },
         ...next.neighbours,
-        { ...testNeighbour, id: 'test-neighbour-south', buildingId: 'tropic-island', visibility: 'draft', order: -2 },
+        ...neighbourFixtures.slice(1).map(({ place }, i) => ({ ...testNeighbour, id: 'test-neighbour-' + place, buildingId: place, visibility: 'draft', order: -2 - i })),
       ],
     })
   ).records;
-  assert.deepEqual(
-    [beside.neighbourRecords.map((n) => n.id), beside.neighbourFor('sky-island')?.id, beside.neighbourFor('tropic-island')?.id],
-    [published, alison.id, filip.id],
-  );
+  assert.deepEqual([beside.neighbourRecords.map((n) => n.id), ...neighbourFixtures.map(({ place }) => beside.neighbourFor(place)?.id)], [published, ...theirIds]);
 }
 /**
- * The two neighbours' islands, in the Directory's order, with what each shows of its neighbour and of
+ * The neighbours' islands, in the Directory's order, with what each shows of its neighbour and of
  * itself: its name, its category while its neighbour's record is published (their name and their
- * group's) and its own while none is, its style (the building's), its glyph, its group's website,
- * the heading of its Neighbours card in About, and its sentence in the Gate's Layout.
+ * group's) and its own while none is, its style (the building's), its glyph (its kind, what it is and
+ * the icon drawn), its group's website, the heading of its Neighbours card in About, and its sentence
+ * in the Gate's Layout.
  */
 const islands = [
   {
@@ -1099,7 +1194,7 @@ const islands = [
       summary: { en: 'A small island that floats above the town, with a red-brick villa on its lawn.', zh: '漂浮在小城上空的一座小岛，草坪上立着一栋红砖别墅。' },
     },
     style: { en: 'Red-brick villa', zh: '红砖别墅' },
-    glyph: ['sky', 'the cloud'],
+    glyph: ['sky', 'the cloud', 'lucide-cloud'],
     site: { url: 'https://urban-ai.uk/', host: 'urban-ai.uk', label: { en: 'UIA website', zh: 'UIA 官网' } },
     /** Anything of her or UIA's, which the island's own file never shows. */
     theirs: /heppenstall|uia|urban-ai/i,
@@ -1120,14 +1215,40 @@ const islands = [
       },
     },
     style: { en: 'Tropical campus building', zh: '热带校园建筑' },
-    glyph: ['tropic', 'the palm'],
+    glyph: ['tropic', 'the palm', 'lucide-tree-palm'],
     site: { url: 'https://ual.sg/', host: 'ual.sg', label: { en: 'UAL website', zh: 'UAL 官网' } },
     /** Anything of his or UAL's, which the island's own file never shows. */
     theirs: /biljecki|\bual\b|ual\.sg|urban analytics/i,
     heading: { en: 'Neighbours · Off the south shore', zh: '近邻 · 南岸外海上' },
     layout: { en: 'A tropical island with a flat-roofed campus building lies off the south shore.', zh: '南岸外的海上则有一座带平顶校园建筑的热带之岛。' },
   },
+  {
+    n: matias,
+    place: 'cuy-island',
+    surname: /quintana/i,
+    name: { en: 'Cuy Island', zh: '豚鼠之岛' },
+    category: { en: 'MATIAS QUINTANA · CUY LAB', zh: 'Matias Quintana · CUY Lab' },
+    own: {
+      category: { en: 'OFF THE EAST SHORE', zh: '东岸外海上' },
+      summary: {
+        en: 'A small island on the sea off the east shore, laid out as an open zoo: three landscapes of Peru, and a town of their own for the guinea pigs.',
+        zh: '东岸外海面上的一座小岛，也是一座开放式动物园：岛上有秘鲁的三种风光，还有一座豚鼠自己的小镇。',
+      },
+    },
+    style: { en: 'Open zoo', zh: '开放式动物园' },
+    glyph: ['zoo', 'the paw print', 'lucide-paw-print'],
+    site: { url: 'https://cuylab.org/', host: 'cuylab.org', label: { en: 'CUY Lab website', zh: 'CUY Lab 官网' } },
+    /** Anything of his or CUY Lab's, which the island's own file never shows (its own name is the cuys', not theirs). */
+    theirs: /quintana|cuy ?lab|computational urban/i,
+    heading: { en: 'Neighbours · Off the east shore', zh: '近邻 · 东岸外海上' },
+    layout: { en: 'An open zoo stands on an island of its own off the east shore.', zh: '东岸外的海上还有一座豚鼠之岛，岛上是一座开放式动物园。' },
+  },
 ];
+assert.deepEqual(
+  islands.map(({ n, place }) => [n, place]),
+  neighbourFixtures.map(({ n, place }) => [n, place]),
+  'The islands’ table is not the neighbours’ fixtures, in their order.',
+);
 /** A place's Neighbours card in rendered markup ('' if it has none). */
 const cardOf = (html, place) => html.match(new RegExp('<section class="neighbours" id="read-' + place + '"[\\s\\S]*?</section>'))?.[0] ?? '';
 /** Rendered markup without a place's Neighbours card. */
@@ -1138,20 +1259,21 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
     locale === 'zh'
       ? island.site.label.zh + '：' + island.site.host + '，在新标签页打开'
       : island.site.label.en + ': ' + island.site.host + ', opens in a new tab';
-// Each island's City file (#city/sky-island, #city/tropic-island). The island keeps its name; while
-// its neighbour's record is published its category names them and their group, as a home's names its
-// resident's role (the file's eyebrow, the Directory, the hover label), and its file is theirs, in
-// this order: their name (for screen readers only), their role and affiliation, their short profile,
-// their group (its full name, then the way out to its website, its address on the button and read
-// aloud, then what it does and the one tie), their own page, their full profile folded away, the
-// building, and the places next to it. No photo of them, nor a monogram in its place. In the
-// Directory and the tour the sky island comes after the Visiting PhD Residence, the tropic island
-// after it, and the airport after that.
+// Each island's City file (#city/sky-island, #city/tropic-island, #city/cuy-island). The island keeps
+// its name; while its neighbour's record is published its category names them and their group, as a
+// home's names its resident's role (the file's eyebrow, the Directory, the hover label), and its file
+// is theirs, in this order: their name (for screen readers only), their role and affiliation, their
+// short profile, their group (its full name, then the way out to its website, its address on the
+// button and read aloud, then what it does and the one tie), their own pages, their full profile
+// folded away, the building, and the places next to it. No photo of them, nor a monogram in its place.
+// In the Directory and the tour the islands come one after another in this order, after the Visiting
+// PhD Residence and before the airport.
 {
   const at = (id) => buildings.findIndex((b) => b.id === id);
-  assert.deepEqual([at('sky-island'), nav.tourStops.indexOf('sky-island')], [at('visiting-phd') + 1, 6], 'The sky island is the 7th place in the Directory and the tour.');
-  assert.deepEqual([at('tropic-island'), nav.tourStops.indexOf('tropic-island')], [at('sky-island') + 1, 7], 'The tropic island is the 8th place in the Directory and the tour, after the sky island.');
-  assert.equal(at('airport'), at('tropic-island') + 1, 'The airport does not come after the tropic island.');
+  for (const [i, { place }] of islands.entries())
+    assert.deepEqual([at(place), nav.tourStops.indexOf(place)], [at('visiting-phd') + 1 + i, 6 + i], 'The island ' + place + ' is not place ' + (7 + i) + ' in the Directory and the tour.');
+  assert.equal(at('airport'), at(islands.at(-1).place) + 1, 'The airport does not come after the islands.');
+  assert.equal(new Set(islands.map(({ glyph }) => glyph[0])).size, islands.length, 'Two islands share a glyph.');
   for (const island of islands) {
     const { n, place } = island,
       building = buildings.find((b) => b.id === place),
@@ -1178,7 +1300,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         siteButton(island, locale),
         group.summary[locale],
         group.connection[locale],
-        n.links[0].label[locale],
+        ...n.links.map((l) => l.label[locale]),
         locale === 'zh' ? '完整简介' : 'Full profile',
         ...n.sections.flatMap((s) => [s.heading[locale], s.body[locale]]),
         locale === 'zh' ? '这栋建筑' : 'About this building',
@@ -1202,8 +1324,10 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         button[0].attrs.href === island.site.url && opensSafely(button[0].attrs) && button[0].attrs['aria-label'] === siteAria(island, locale),
         'The button of ' + place + ' (' + locale + ') does not go to ' + island.site.url + ' in a new tab, safely, read aloud as: ' + siteAria(island, locale),
       );
-      const own = elements.find((e) => e.name === 'a' && e.attrs.href === n.links[0].url);
-      assert(own && opensSafely(own.attrs), n.id + '’s own page does not open a new tab safely.');
+      for (const { url } of n.links) {
+        const own = elements.find((e) => e.name === 'a' && e.attrs.href === url);
+        assert(own && opensSafely(own.attrs), n.id + '’s own page ' + url + ' does not open a new tab safely.');
+      }
       assert.deepEqual(unsafeOutbound(html), [], 'A link off the file of ' + place + ' is unsafe.');
       // Their full profile is folded away, a disclosure as on a person's card (its state is the browser's).
       const profile = elements.findIndex((e) => e.name === 'details' && e.classes.includes('neighbour-profile'));
@@ -1224,7 +1348,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
           decoded(html.slice(name.end, html.indexOf('</span>', name.end))) === n.title[locale] + (locale === 'zh' ? '，' : ', '),
         'The file of ' + place + ' (' + locale + ') does not name ' + n.id + ' at the start of its body, for a screen reader.',
       );
-      // Neither island's file shows the other's neighbour.
+      // No island's file shows another's neighbour.
       for (const other of islands)
         if (other !== island) assert(!other.surname.test(textsOf(html).join('\n')), 'The file of ' + place + ' (' + locale + ') names ' + other.n.id + '.');
     }
@@ -1246,7 +1370,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
   }
   // Were a record not published, its island would be the island's own again: its category and
   // summary, the building and the places next to it, and nothing of its neighbour's or their group's;
-  // and About would keep the other's card only. With neither published, About has no card.
+  // and About would keep the others' cards only. With none published, About has no card.
   const none = await siteOver('neighbour-none', { ...next, neighbours: next.neighbours.map((n) => ({ ...n, visibility: 'draft' })) });
   for (const island of islands) {
     const one = await siteOver('neighbour-' + island.place + '-down', {
@@ -1262,7 +1386,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
           lead = elementsOf(markup).find((e) => e.name === 'p' && e.classes.includes('record-lead'));
         assert(lead && textIn(markup, lead) === bare.summary[locale] && html.includes(bare.architecture[locale]), 'The empty file of ' + island.place + ' is not its own.');
         assert(!island.theirs.test(html), 'The empty file of ' + island.place + ' still shows ' + island.n.id + ' or their group.');
-        // Nor would About keep their Neighbours card; the other's stays while the other is published.
+        // Nor would About keep their Neighbours card; the others' stay while the others are published.
         const about = renderToStaticMarkup(React.createElement(site.content.LabContent, { id: 'town-hall', locale, onOpen() {}, reading: true }));
         assert(!cardOf(about, island.place) && !island.surname.test(about), 'About keeps the Neighbours card of ' + island.place + ' with its neighbour not published.');
         const others = islands.filter((other) => other !== island).map((other) => other.place);
@@ -1279,14 +1403,14 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
 }
 // The reading page's one way to each neighbour: a compact Neighbours card at the end of About (the
 // Town Hall's chapter), after its own sections and before the building's note, one for each in their
-// order (hers, then his). Each card's heading says where its island lies; it holds the group in one
-// line (its intro, a text of its own, never cut from the summary) and the neighbour's place in it
-// (the group's lead, a text of its own too: her as one of UIA's Group Leaders, UAL as established
-// and directed by him), the one tie, and two ways on: the group's website (read aloud with its
-// address and the new tab) and the island in the city. Each card is its island's reading address,
-// so the island's "Read on the page" lands there, its heading taking the focus. The Town Hall's City
-// file has no card. The Gate's chapter (About this site) names both islands in its Layout, before
-// the causeway's closing sentence.
+// order (Alison's, Filip's, Matias's). Each card's heading says where its island lies, beside its
+// island's glyph; it holds the group in one line (its intro, a text of its own, never cut from the
+// summary) and the neighbour's place in it (the group's lead, a text of its own too: her as one of
+// UIA's Group Leaders, UAL and CUY Lab each as established and directed by its founder), the one tie,
+// and two ways on: the group's website (read aloud with its address and the new tab) and the island in
+// the city. Each card is its island's reading address, so the island's "Read on the page" lands there,
+// its heading taking the focus. The Town Hall's City file has no card. The Gate's chapter (About this
+// site) names every island in its Layout, before the causeway's closing sentence.
 {
   const hall = buildings.find((b) => b.id === 'town-hall');
   /** An element tree's elements that match, function components named in `open` called to see theirs (none of them use hooks). */
@@ -1328,8 +1452,8 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
       elementsOf(chapter)
         .filter((e) => e.name === 'section' && e.classes.includes('neighbours'))
         .map((e) => e.attrs.id),
-      ['read-sky-island', 'read-tropic-island'],
-      'About (' + locale + ') does not end with the two Neighbours cards, hers and then his.',
+      islands.map(({ place }) => 'read-' + place),
+      'About (' + locale + ') does not end with the Neighbours cards, one for each neighbour in their order.',
     );
     for (const island of islands) {
       const { n, place } = island,
@@ -1356,6 +1480,8 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
           elementsOf(chapter).filter((e) => e.attrs.id === 'read-' + place).length === 1,
         'The card of ' + place + ' is not its reading address, its heading is not "' + island.heading[locale] + '", or it cannot take the focus.',
       );
+      const drawn = cardElements[cardElements.indexOf(heading) + 1];
+      assert(drawn?.name === 'svg' && drawn.classes.includes(island.glyph[2]), 'The heading of ' + place + '’s card does not begin with ' + island.glyph[1] + '.');
       const site = cardElements.filter((e) => e.name === 'a' && e.classes.includes('button-primary') && e.classes.includes('site-link'));
       assert.equal(site.length, 1);
       assert(
@@ -1368,32 +1494,35 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         (zh ? '在小城里打开：' : 'Open in the city: ') + building.name[locale] + ' · ' + building.style[locale],
         'The card’s Open in the city for ' + place + ' does not say what it opens.',
       );
-      // Neither card names the other's neighbour.
+      // No card names another's neighbour.
       for (const other of islands)
         if (other !== island) assert(!other.surname.test(textsOf(card).join('\n')), 'The Neighbours card of ' + place + ' names ' + other.n.id + '.');
     }
     assert.deepEqual(
-      [textIn(cardOf(chapter, 'sky-island'), elementsOf(cardOf(chapter, 'sky-island'))[1]), textIn(cardOf(chapter, 'tropic-island'), elementsOf(cardOf(chapter, 'tropic-island'))[1])],
-      zh ? ['近邻 · 小城上空', '近邻 · 南岸外海上'] : ['Neighbours · Above the town', 'Neighbours · Off the south shore'],
+      islands.map(({ place }) => textIn(cardOf(chapter, place), elementsOf(cardOf(chapter, place))[1])),
+      zh
+        ? ['近邻 · 小城上空', '近邻 · 南岸外海上', '近邻 · 东岸外海上']
+        : ['Neighbours · Above the town', 'Neighbours · Off the south shore', 'Neighbours · Off the east shore'],
     );
     // They open their islands in the city, from the chapter the page renders, in their order.
     const opened = [],
       tree = LabContent({ id: 'town-hall', locale, onOpen() {}, reading: true, onExplore: (id) => opened.push(id) });
     for (const button of find(tree, (e) => e.type === 'button' && e.props.className === 'link-action', ['NeighboursCard'])) button.props.onClick();
-    assert.deepEqual(opened, ['sky-island', 'tropic-island'], 'The cards’ Open in the city does not open each island in the city.');
+    assert.deepEqual(opened, islands.map(({ place }) => place), 'The cards’ Open in the city does not open each island in the city.');
     const explore = () => {},
       pageTree = Chapters.type({ locale, onOpen() {}, onVisit() {}, onHoverBuilding() {}, onExplore: explore });
     assert(
       find(pageTree, (e) => e.type === LabContent && e.props.id === 'town-hall').every((e) => e.props.onExplore === explore),
       'The reading page does not hand About the way to open a place in the city.',
     );
-    // The Town Hall's City file has no card, and the Gate's Layout names both islands, the sky island
-    // first, before its closing sentence on the causeway.
+    // The Town Hall's City file has no card, and the Gate's Layout names every island, in their order,
+    // before its closing sentence on the causeway.
     assert(!renderToStaticMarkup(React.createElement(LabContent, { id: 'town-hall', locale, onOpen() {} })).includes('class="neighbours"'), 'The Town Hall’s City file has a Neighbours card.');
     const layout = buildings.find((b) => b.id === 'lius-gate').sections.find((s) => s.heading.en === 'Layout').body[locale];
+    const said = [...islands.map((island) => island.layout[locale]), zh ? '市政厅背后，一条小路和一道堤道' : 'Behind the Town Hall, a lane and a causeway'].map((sentence) => layout.indexOf(sentence));
     assert(
-      layout.includes(islands[0].layout[locale]) && layout.indexOf(islands[1].layout[locale]) > layout.indexOf(islands[0].layout[locale]),
-      'The Gate’s Layout does not name the sky island, then the tropic island.',
+      said.every((found, i) => found >= 0 && (!i || found > said[i - 1])),
+      'The Gate’s Layout (' + locale + ') does not name the islands in their order, before the causeway: ' + layout,
     );
   }
   // An abbreviation in a group's line never cuts it short: each card shows the intro as the record
@@ -1414,7 +1543,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
 }
 // A neighbour's name is shown on their island's own surfaces and in their Neighbours card in About
 // only, never as a person. No other place's file, no record's, no other part of the page (the other
-// neighbour's card included) and not the footer names them, in either language or mode (in what a
+// neighbours' cards included) and not the footer names them, in either language or mode (in what a
 // visitor reads or hears: her staff page's address, in her island's file, has her name in it).
 {
   const names = (html, island) => island.surname.test(textsOf(html).join('\n'));
@@ -2040,8 +2169,7 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
   assert(chapterMeta.length <= 7, 'The masthead was measured with seven chapter chips: measure it again in a browser at 961-1040 px.');
   // Still seven: each neighbour's island has a City file and a card in About, but no chapter or chip.
   assert.equal(chapterMeta.length, 7);
-  for (const place of ['sky-island', 'tropic-island'])
-    assert(!chapterMeta.some((c) => c.id === place), 'The ' + place + ' has a masthead chip.');
+  for (const { place } of islands) assert(!chapterMeta.some((c) => c.id === place), 'The ' + place + ' has a masthead chip.');
 }
 // Up to 960 px the reading page scrolls under the masthead, and its text ran into the bare
 // wordmark: there the wordmark sits on the buttons' glass, a pill of their height. The glass is a
@@ -2560,26 +2688,27 @@ assert(
 // Chinese. Site copy is every piece of text in the site's code (string literals, template text and
 // JSX text, but not module paths, object keys such as the old 'lab-life' address, or URLs such as
 // the repository's), the page's own HTML, and the neighbours' text in content/lab.json: the site
-// writes that copy about Alison Heppenstall and UIA (a group, by its own word) and Filip Biljecki and
-// UAL (a lab, by its own name), so it is site copy too. Two sources are not site copy and are not
-// scanned: the catalogue's validation messages in content-schema.ts, which only maintainers see (a
-// catalogue that fails them is never published), and the rest of content/lab.json, whose records
-// are people's own words: a bio may name a lab someone worked in.
+// writes that copy about Alison Heppenstall and UIA (a group, by its own word), Filip Biljecki and
+// UAL, and Matias Quintana and CUY Lab (labs, by their own names), so it is site copy too. Two sources
+// are not site copy and are not scanned: the catalogue's validation messages in content-schema.ts,
+// which only maintainers see (a catalogue that fails them is never published), and the rest of
+// content/lab.json, whose records are people's own words: a bio may name a lab someone worked in.
 {
   const lab = (text) => {
     const words = text.replace(/\b(?:https?:\/\/|mailto:)\S+/g, ' ');
     return /\blab(?:s|oratory|oratories)?\b/i.test(words) || /实验室/.test(words);
   };
   /**
-   * The scan of the neighbours' copy. One neighbour's group has a lab word in its own name: UAL's,
-   * "Urban Analytics Lab". That name, exactly as UAL writes it (case and all), is struck out of the
-   * neighbours' copy before the scan reads it, and only there: the site's own code and index.html
-   * are scanned whole, Chinese 实验室 is never allowed (UAL's name stays in Latin script in Chinese),
-   * any other lab word in the copy is still caught, and a sentence that names Liu’s Gate may not hold
-   * the name at all (the wording rules read it unstruck). The exemption is the name, never the
-   * group's fullName field: a maintainer cannot unlock the word by naming a group "… Lab".
+   * The scan of the neighbours' copy. Two neighbours' groups have a lab word in their own names: UAL's
+   * full name, "Urban Analytics Lab", and both of CUY Lab's, "CUY Lab" and "Computational Urban Systems
+   * Lab". Those names, exactly as written here (case and all), are struck out of the neighbours' copy
+   * before the scan reads it, and only there: the site's own code and index.html are scanned whole,
+   * Chinese 实验室 is never allowed (the names stay in Latin script in Chinese), any other lab word in
+   * the copy is still caught, and a sentence that names Liu’s Gate may not hold such a name at all (the
+   * wording rules read it unstruck). The exemption is the names, never the group's name or fullName
+   * field: a maintainer cannot unlock the word by naming a group "… Lab".
    */
-  const neighbourLab = (text) => lab(text.replace(/\bUrban Analytics Lab\b/g, ' '));
+  const neighbourLab = (text) => lab(text.replace(/\b(?:Urban Analytics Lab|Computational Urban Systems Lab|CUY Lab)\b/g, ' '));
   /** The text a source file carries. */
   const copyIn = (file, source) => {
     const found = [],
@@ -2606,8 +2735,8 @@ assert(
     visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind));
     return found;
   };
-  // The scan sees what it should: these are caught, and these are not. UAL's name is caught in the
-  // site's own code: the exemption is the neighbours' copy's alone.
+  // The scan sees what it should: these are caught, and these are not. UAL's name and CUY Lab's are
+  // caught in the site's own code: the exemption is the neighbours' copy's alone.
   for (const [source, caught] of [
     ["const t = 'Our lab at Glasgow';", true],
     ['const t = <p>The Liu Lab</p>;', true],
@@ -2615,6 +2744,9 @@ assert(
     ["const t = '刘家门实验室';", true],
     ["const t = 'Urban Analytics Lab';", true],
     ['const t = <p>UAL · Urban Analytics Lab</p>;', true],
+    ["const t = { name: 'CUY Lab' };", true],
+    ['const t = <p>Computational Urban Systems Lab</p>;', true],
+    ["const t = { id: 'cuy-island', model: 'zoo' };", false],
     ["const t = { label: 'Available', 'lab-life': 'corner-park' };", false],
     ["const t = 'https://github.com/Lylll9436/lius-gate-lab';", false],
     ["import raw from '../content/lab.json';", false],
@@ -2631,8 +2763,9 @@ assert(
   const page = (await fs.readFile(path.join(root, 'index.html'), 'utf8')).replace(/\s(?:src|href)="[^"]*"/g, '');
   assert(!lab(page), 'index.html calls Liu’s Gate a lab.');
   assert(texts > 1000, 'The copy scan read the site’s text (' + texts + ' pieces).');
-  // The neighbours' scan lets UAL's own name through, written as UAL writes it, and nothing else: any
-  // other spelling of it, any other lab word beside it, 实验室, and Liu’s Gate called a lab are caught.
+  // The neighbours' scan lets UAL's own name and CUY Lab's two through, written as they are, and
+  // nothing else: any other spelling of them, any other lab word beside them, 实验室, and Liu’s Gate
+  // called a lab are caught.
   for (const [text, caught] of [
     ['UAL · Urban Analytics Lab', false],
     ['UAL（Urban Analytics Lab）的创立者和首席研究员。', false],
@@ -2647,9 +2780,26 @@ assert(
     ['Liu’s Gate Lab', true],
     ['Liu’s Gate is a lab at the University of Glasgow.', true],
     ['Like the Urban Analytics Lab, Liu’s Gate is a lab.', true],
+    ['CUY Lab · Computational Urban Systems Lab', false],
+    ['CUY Lab（Computational Urban Systems Lab）的创立者和负责人。', false],
+    ['CUY Lab website: cuylab.org, opens in a new tab', false],
+    ['CUY Lab’s people', false],
+    ['CUY Lab is a lab at the Singapore Management University.', true],
+    ['cuy lab', true],
+    ['CUY LAB', true],
+    ['CUY Labs', true],
+    ['The CUY Laboratory', true],
+    ['The Cuy Lab', true],
+    ['Computational Urban Systems (CUY) Lab', true],
+    ['Computational Urban Systems Laboratory', true],
+    ['Urban Systems Lab', true],
+    ['Future Cities Lab', true],
+    ['CUY 实验室', true],
+    ['豚鼠实验室', true],
+    ['Like CUY Lab, Liu’s Gate is a lab.', true],
   ])
     assert.equal(neighbourLab(text), caught, 'The neighbours’ lab scan reads: ' + text);
-  assert(lab('UAL · Urban Analytics Lab'), 'The site’s own scan lets UAL’s name through.');
+  for (const name of ['UAL · Urban Analytics Lab', 'CUY Lab', 'Computational Urban Systems Lab']) assert(lab(name), 'The site’s own scan lets a neighbour’s name through: ' + name);
   /** The neighbours' copy in a catalogue: every text in en and zh they hold (their URLs are not text). */
   const neighbourCopy = (cat) => {
     const found = [];
@@ -2663,7 +2813,7 @@ assert(
     return found;
   };
   // The scan reads the neighbours' copy, so a lab word anywhere in it is caught, and still leaves a
-  // member's bio alone. It reads every neighbour in content/lab.json, a draft too, and both records.
+  // member's bio alone. It reads every neighbour in content/lab.json, a draft too, and every fixture.
   const scanned = (edit, words, i = 0) => {
     const cat = structuredClone(withThem);
     edit(cat, cat.neighbours[i]);
@@ -2677,30 +2827,39 @@ assert(
   assert(scanned((cat, n) => (n.group.summary.zh += '刘家门也是一个实验室。'), '刘家门也是一个实验室', 1), 'The scan misses 实验室 in his copy.');
   assert(scanned((cat, n) => (n.group.intro.en = 'UAL is a lab at NUS.'), 'UAL is a lab', 1), 'The scan misses a lab word beside UAL’s name.');
   assert(scanned((cat, n) => (n.group.fullName.en = 'Urban Analytics Laboratory'), 'Urban Analytics Laboratory', 1), 'The scan lets another spelling of UAL’s name through.');
-  const herTexts = neighbourCopy(withHer),
-    hisTexts = neighbourCopy(withHim),
+  // And so in Matias's: CUY Lab's two names pass, and every other lab word is caught.
+  assert(scanned((cat, n) => (n.summary.en += ' Liu’s Gate is a lab too.'), 'Liu’s Gate is a lab', 2), 'The scan misses Liu’s Gate called a lab in the copy on CUY Lab.');
+  assert(scanned((cat, n) => (n.group.summary.zh += 'CUY 实验室'), 'CUY 实验室', 2), 'The scan misses 实验室 in the copy on CUY Lab.');
+  assert(scanned((cat, n) => (n.group.intro.en = 'CUY Lab is a lab at SMU.'), 'CUY Lab is a lab', 2), 'The scan misses a lab word beside CUY Lab’s name.');
+  assert(scanned((cat, n) => (n.group.name.en = 'CUY LAB'), 'CUY LAB', 2), 'The scan lets another spelling of CUY Lab’s name through.');
+  assert(scanned((cat, n) => (n.sections[0].body.en += ' He worked at the Future Cities Lab.'), 'Future Cities Lab', 2), 'The scan lets a third name with a lab word in it through.');
+  /** Each fixture's copy, in their order. */
+  const theirTexts = fixtures.map((n) => neighbourCopy({ neighbours: [n] })),
     neighbourTexts = neighbourCopy(catalog);
-  assert(herTexts.length >= 18 && hisTexts.length >= 18, 'The copy scan read their text (' + herTexts.length + ' and ' + hisTexts.length + ' pieces).');
+  assert(theirTexts.every((texts) => texts.length >= 18), 'The copy scan read their text (' + theirTexts.map((texts) => texts.length).join(', ') + ' pieces).');
   assert(neighbourTexts.length >= 18 * catalog.neighbours.length, 'The copy scan read the neighbours’ text (' + neighbourTexts.length + ' pieces).');
-  // His copy names UAL in full, which the site's own scan would refuse: the exemption is what lets it
-  // through, and nothing else in it needs one.
-  assert(hisTexts.some(lab) && hisTexts.filter(lab).every((t) => t.includes('Urban Analytics Lab')), 'His copy holds a lab word that is not UAL’s name.');
-  for (const text of herTexts) assert(!neighbourLab(text), 'scripts/fixtures/alison-heppenstall.json uses a lab word: ' + text);
-  for (const text of hisTexts) assert(!neighbourLab(text), 'scripts/fixtures/filip-biljecki.json uses a lab word: ' + text);
+  // The copy on UAL and on CUY Lab names them in full, which the site's own scan would refuse: the
+  // exemption is what lets it through, and nothing else in it needs one. The copy on UIA needs none.
+  for (const [i, names] of [[0, []], [1, ['Urban Analytics Lab']], [2, ['CUY Lab', 'Computational Urban Systems Lab']]]) {
+    const held = theirTexts[i].filter(lab);
+    assert(names.every((name) => held.some((t) => t.includes(name))) && held.every((t) => names.some((name) => t.includes(name))), neighbourFixtures[i].file + ' holds a lab word that is not its group’s own name.');
+  }
+  for (const [i, { file }] of neighbourFixtures.entries()) for (const text of theirTexts[i]) assert(!neighbourLab(text), file + ' uses a lab word: ' + text);
   for (const text of neighbourTexts) assert(!neighbourLab(text), 'content/lab.json’s neighbours use a lab word: ' + text);
   // The wording rules, read in every sentence of the neighbours' copy, whatever its field:
   // - Liu’s Gate is never called a lab or a group: no sentence that names it calls anything one.
-  //   UIA, a group by its own word, UAL, a lab by its own name, and the universities' research
-  //   groups are named in sentences of their own.
+  //   UIA, a group by its own word, UAL and CUY Lab, labs by their own names, and the universities'
+  //   research groups are named in sentences of their own.
   // - Nor is it one by its supervisor's name: no "Pengyuan Liu’s research group", "the Liu group"
   //   or 刘鹏远老师的课题组, in any sentence.
   // - The one tie the sources state for each group, and nothing stronger: Pengyuan Liu is listed as
-  //   an Associate of UIA, and among UAL's alumni as a Research Fellow. No sentence that names the
+  //   an Associate of UIA, and among UAL's alumni as a Research Fellow (with Matias Quintana of CUY Lab
+  //   on that same page; no source states a tie to CUY Lab itself). No sentence that names the
   //   Gate or a Liu (Liu, 刘) says part of, belongs to, member, co-supervises or affiliated (属于,
   //   隶属, 成员, 共同指导, 联合指导): so in Chinese he is on UAL's Alumni list (名列 … Alumni 名单), never a 前成员.
   // - Their names and their groups' stay in Latin script: no text writes them in Chinese characters.
-  //   A heuristic: the usual transliterations of Alison, Heppenstall, Filip and Biljecki, and UIA's
-  //   and UAL's names translated.
+  //   A heuristic: the usual transliterations of Alison, Heppenstall, Filip, Biljecki, Matias and
+  //   Quintana, and UIA's, UAL's and CUY Lab's names translated.
   const sentences = (texts) => texts.flatMap((t) => t.split(/(?<=[.!?。！？])\s*/)).filter(Boolean);
   const namesTheGate = (s) => /Liu[’']s Gate|LIU[’']S GATE|刘家门/.test(s);
   const namesALiu = (s) => /\bLiu\b/i.test(s) || /刘/.test(s);
@@ -2711,7 +2870,8 @@ assert(
   const strongerTie = (s) =>
     /\b(?:part of|belongs? to|member(?:s|ship)?|co-?supervis\w*|affiliat\w*)\b/i.test(s) || /属于|隶属|成员|共同指导|联合指导/.test(s);
   const namesInChinese = (s) =>
-    /[艾爱](?:莉|利|丽)森|[赫海](?:彭|本|朋|普)斯(?:托|通|塔|特|顿)尔|城市智能(?:与|和|及)?分析|菲(?:利|力|立)(?:普|浦|蒲)|比尔?(?:列|耶|利|莱)(?:茨|奇|契|采)?基|城市分析(?:实验室|研究室|研究组|课题组|小组|团队)/.test(s);
+    /[艾爱](?:莉|利|丽)森|[赫海](?:彭|本|朋|普)斯(?:托|通|塔|特|顿)尔|城市智能(?:与|和|及)?分析|菲(?:利|力|立)(?:普|浦|蒲)|比尔?(?:列|耶|利|莱)(?:茨|奇|契|采)?基|城市分析(?:实验室|研究室|研究组|课题组|小组|团队)/.test(s) ||
+    /[马玛](?:蒂|提|迪|帝)亚斯|(?:金|昆|奎|基|坤)因?塔(?:纳|那|娜)|计算城市系统|城市计算系统|豚鼠(?:实验室|研究室|研究组|课题组|小组|团队)/.test(s);
   /** What the copy says that the wording rules forbid: each sentence, with the rule it breaks. */
   const wordingFaults = (texts) =>
     sentences(texts).flatMap((s) => [
@@ -2748,21 +2908,30 @@ assert(
     ['菲利普·比列茨基是新加坡国立大学副教授。', true],
     ['UAL 由比列茨基创立。', true],
     ['UAL（城市分析实验室）用数据感知城市。', true],
+    // Matias's: CUY Lab's name beside Liu’s Gate is a lab, a tie to it is stated nowhere, and his name
+    // and CUY Lab's are not translated.
+    ['Liu’s Gate works with CUY Lab.', true],
+    ['CUY Lab 与刘家门合作。', true],
+    ['Pengyuan Liu is a member of CUY Lab.', true],
+    ['刘家门隶属于 CUY Lab。', true],
+    ['Matias Quintana works with the Liu group.', true],
+    ['马蒂亚斯·金塔纳是候任助理教授。', true],
+    ['CUY Lab 由昆塔纳创立。', true],
+    ['CUY Lab（计算城市系统）关注人的体验。', true],
+    ['豚鼠研究组开发软件和数据集。', true],
     ['UIA is a group. Pengyuan Liu, the supervisor of Liu’s Gate, is an Associate.', false],
-    [alison.group.connection.en, false],
-    [alison.group.connection.zh, false],
-    [filip.group.connection.en, false],
-    [filip.group.connection.zh, false],
-    [filip.group.lead.en, false],
-    [filip.group.lead.zh, false],
+    ...fixtures.flatMap(({ group }) => [group.connection, group.lead]).flatMap(({ en, zh }) => [[en, false], [zh, false]]),
     ['UIA 是一个研究团队。', false],
     ['UAL describes itself as “A GeoAI research group at the National University of Singapore”.', false],
     ['At Glasgow she is listed in two research groups, Urban Analytics and Just Cities & Societies.', false],
     ['Alison Heppenstall 是 UIA（Urban Intelligence & Analytics）的团队负责人之一。', false],
     ['Filip Biljecki 是 UAL（Urban Analytics Lab）的创立者。', false],
+    ['Matias Quintana 是 CUY Lab（Computational Urban Systems Lab）的创立者。', false],
+    ['CUY Lab describes itself as “a research group at the Singapore Management University”.', false],
+    ['cuy 在西班牙语里是豚鼠的意思，岛叫豚鼠之岛。', false],
   ])
     assert.equal(wordingFaults([text]).length > 0, caught, 'The wording rules read: ' + text);
-  // And the rules see every field: a fault set in any of either's texts is caught.
+  // And the rules see every field: a fault set in any of their texts is caught.
   for (const [where, i, edit] of [
     ['her summary', 0, (n) => (n.summary.en += ' She works with the Liu group.')],
     ['her Background', 0, (n) => (n.sections[0].body.en += ' Liu’s Gate is part of UIA.')],
@@ -2781,14 +2950,25 @@ assert(
     ['UAL’s tie', 1, (n) => (n.group.connection.en = 'Pengyuan Liu, the supervisor of Liu’s Gate, is listed among the Urban Analytics Lab’s alumni.')],
     ['his role', 1, (n) => (n.role.zh = '比列茨基副教授')],
     ['his page’s label', 1, (n) => (n.links[0].label.zh = '菲利普的 UAL 官网个人主页')],
+    ['Matias’s summary', 2, (n) => (n.summary.zh += '他与刘鹏远联合指导博士生。')],
+    ['Matias’s Background', 2, (n) => (n.sections[0].body.en += ' Pengyuan Liu is a former member of UAL.')],
+    ['Matias’s Research', 2, (n) => (n.sections[1].body.zh += '刘鹏远老师的课题组也研究城市。')],
+    ['CUY Lab’s summary', 2, (n) => (n.group.summary.en += ' Liu’s Gate is affiliated with it.')],
+    ['CUY Lab’s one-line introduction', 2, (n) => (n.group.intro.zh += '计算城市系统是它的研究方向。')],
+    ['his place in CUY Lab', 2, (n) => (n.group.lead.zh = 'CUY Lab 由金塔纳创立并领导。')],
+    ['CUY Lab’s tie', 2, (n) => (n.group.connection.en += ' Liu’s Gate works with CUY Lab.')],
+    ['CUY Lab’s tie in Chinese', 2, (n) => (n.group.connection.zh += '刘家门也研究 CUY Lab 关注的问题。')],
+    ['Matias’s role', 2, (n) => (n.role.zh = '马蒂亚斯，候任助理教授')],
+    ['Matias’s own site’s label', 2, (n) => (n.links[1].label.zh = '马提亚斯的个人网站')],
   ]) {
     const cat = structuredClone(withThem);
     edit(cat.neighbours[i]);
     assert.equal(wordingFaults(neighbourCopy(cat)).length, 1, 'The wording rules miss a fault in ' + where + '.');
   }
-  assert(sentences(herTexts).some(namesTheGate) && sentences(hisTexts).some(namesTheGate), 'Their copy names Liu’s Gate (the connection lines).');
-  assert.deepEqual(wordingFaults(herTexts), [], 'scripts/fixtures/alison-heppenstall.json breaks a wording rule.');
-  assert.deepEqual(wordingFaults(hisTexts), [], 'scripts/fixtures/filip-biljecki.json breaks a wording rule.');
+  for (const [i, { file }] of neighbourFixtures.entries()) {
+    assert(sentences(theirTexts[i]).some(namesTheGate), file + ' does not name Liu’s Gate (the connection line).');
+    assert.deepEqual(wordingFaults(theirTexts[i]), [], file + ' breaks a wording rule.');
+  }
   // So does the draft example a maintainer starts from.
   const exampleTexts = neighbourCopy({ neighbours: [JSON.parse(await fs.readFile(path.join(root, 'content/examples/neighbour.json'), 'utf8'))] });
   assert(exampleTexts.length >= 18 && !exampleTexts.some(neighbourLab), 'content/examples/neighbour.json uses a lab word.');
@@ -2797,7 +2977,9 @@ assert(
   // category, summary, the building's text and where it lies), the Gate's Layout sentence on it, and
   // every text a visitor reads or hears in its file and in its Neighbours card in About (the copy
   // that sits beside the Gate's own and names it), the record's and the page's alike, in both
-  // languages. A fault in what the file or the card shows is caught there.
+  // languages. A fault in what the file or the card shows is caught there. (An island's English
+  // eyebrow sets the two names in capitals, "MATIAS QUINTANA · CUY LAB": the lab scan reads that one
+  // line, whole, as the record writes the names, and catches the capitals anywhere else.)
   const shownOf = (island, labContent) =>
     ['en', 'zh'].flatMap((locale) => [
       ...textsOf(renderToStaticMarkup(React.createElement(labContent, { id: island.place, locale, onOpen() {} }))),
@@ -2813,13 +2995,17 @@ assert(
       ];
     assert(sentences(siteCopy).filter(namesTheGate).length >= 4, 'The file of ' + island.place + ' and its card name Liu’s Gate (the connection line).');
     assert.deepEqual(wordingFaults(siteCopy), [], 'The place ' + island.place + ', its file or its Neighbours card breaks a wording rule.');
-    assert(!siteCopy.some(neighbourLab), 'The place ' + island.place + ', its file or its Neighbours card uses a lab word.');
+    const { title, group } = island.n,
+      written = title.en + ' · ' + group.name.en;
+    assert.equal(building.category.en, written.toUpperCase());
+    assert(!siteCopy.map((t) => (t === building.category.en ? written : t)).some(neighbourLab), 'The place ' + island.place + ', its file or its Neighbours card uses a lab word.');
   }
   const planted = await siteOver('neighbour-wording', {
     ...next,
     neighbours: next.neighbours.map((n) => ({
       ...n,
-      group: { ...n.group, connection: { en: 'Liu’s Gate is part of ' + n.group.name.en + '.', zh: '刘家门隶属于 ' + n.group.name.zh + '。' } },
+      // (One fault a sentence: their group is not named in it, as CUY Lab's own name would be a second.)
+      group: { ...n.group, connection: { en: 'Liu’s Gate is part of it.', zh: '刘家门隶属于它。' } },
     })),
   });
   for (const island of islands)
@@ -2975,5 +3161,5 @@ assert.equal(
   assert.doesNotMatch(result.stdout, /Catalog valid/);
 }
 console.log(
-  'Content checks passed: persistent CRUD with backups, references, invalid dates/links, member/research/event/output/note rendering, visitor-facing empty chapters, role labels, the Visiting PhD Residence empty and shared by two test visitors, departures on fixed UTC days (a member who left, a visitor gone home as Returned, a 2099 leaver, a home that empties and fills again, malformed blocks refused), those who have left filed at the airport (chapter, camera, place and file) while the home a founding member left is still faced from People, the Departures chapter as chapter 03 and its board (newest first, rows that fold out on the page or open a file in the city, read aloud as sentences, the empty board’s row to be announced and its note), nobody at the Gate on ' + DAY + ' gone by then so the live site unchanged, checks that hold whatever real departures are entered, the About this site chapter, readable dates, Gate’s News order, 12-month window and rendering, Join us subject lines, full profiles and email addresses on the reading-view person cards, v1 migration and v2 files from before the neighbours, a misspelt or stray collection refused by name, no Chinese characters or punctuation in English text, properties, bilingual routes and scene targets, the neighbours (Alison Heppenstall and UIA on the sky island, Filip Biljecki and UAL on the tropic island: a collection of their own with strict fields, each fault in its own message, one published neighbour a place, HTTPS links only, Chinese text translated save the names, never a person, member, resident or address anywhere on the site, a draft kept back, edited by the command; checked on fixtures of their records, so that either profile can be taken down, a draft or removed, with the checks still passing, and content/lab.json’s own neighbours checked as they are: each published one within the wording rules, an island with none its own again), the facts from both sites (no photo, their names and their groups’ in Latin script in Chinese, the sources’ own addresses, each group’s lead as it writes it), the wording rules in every sentence of their copy (no tie stronger than the sources state, Associate of UIA and among UAL’s alumni as a Research Fellow, their names and their groups’ never in Chinese characters, Liu’s Gate never a lab or a group, by its name or its supervisor’s), each island’s City file (their category, role, profile, group and its button, their own page, their full profile folded away, the building; the island’s own again with no record) and About’s two Neighbours cards in their order (each heading saying where its island lies, the group in one line, the record’s own intro, never cut at an abbreviation, followed by the group’s lead, the tie, its two ways on, the island’s reading address), each name nowhere else on the page, the same wording rules over the files’ and the cards’ copy, the Gate’s work never filed at a neighbour’s place, every link off the site opening a new tab with rel noopener noreferrer (attributes parsed, the tokens in either order), still seven chapter chips, and site copy, the neighbours’ included, that never calls Liu’s Gate a lab (UAL’s own name, Urban Analytics Lab, let through in the neighbours’ copy only).',
+  'Content checks passed: persistent CRUD with backups, references, invalid dates/links, member/research/event/output/note rendering, visitor-facing empty chapters, role labels, the Visiting PhD Residence empty and shared by two test visitors, departures on fixed UTC days (a member who left, a visitor gone home as Returned, a 2099 leaver, a home that empties and fills again, malformed blocks refused), those who have left filed at the airport (chapter, camera, place and file) while the home a founding member left is still faced from People, the Departures chapter as chapter 03 and its board (newest first, rows that fold out on the page or open a file in the city, read aloud as sentences, the empty board’s row to be announced and its note), nobody at the Gate on ' + DAY + ' gone by then so the live site unchanged, checks that hold whatever real departures are entered, the About this site chapter, readable dates, Gate’s News order, 12-month window and rendering, Join us subject lines, full profiles and email addresses on the reading-view person cards, v1 migration and v2 files from before the neighbours, a misspelt or stray collection refused by name, no Chinese characters or punctuation in English text, properties, bilingual routes and scene targets, the neighbours (Alison Heppenstall and UIA on the sky island, Filip Biljecki and UAL on the tropic island, Matias Quintana and CUY Lab on the cuy island: a collection of their own with strict fields, each fault in its own message, one published neighbour a place, HTTPS links only, Chinese text translated save the names, never a person, member, resident or address anywhere on the site, a draft kept back, edited by the command; checked on fixtures of their records, so that either profile can be taken down, a draft or removed, with the checks still passing, and content/lab.json’s own neighbours checked as they are: each published one within the wording rules, an island with none its own again), the facts from their sites (no photo, their names and their groups’ in Latin script in Chinese, the sources’ own addresses, each group’s lead as it writes it, each fact read on its own), the wording rules in every sentence of their copy (no tie stronger than the sources state, Associate of UIA, among UAL’s alumni as a Research Fellow and on that page with Matias Quintana, their names and their groups’ never in Chinese characters, Liu’s Gate never a lab or a group, by its name or its supervisor’s), each island’s City file (their category, role, profile, group and its button, their own pages, their full profile folded away, the building; the island’s own again with no record), the cuy island’s copy counting nothing the model may change, and About’s Neighbours cards, one for each in their order (each heading saying where its island lies, the group in one line, the record’s own intro, never cut at an abbreviation, followed by the group’s lead, the tie, its two ways on, the island’s reading address), each name nowhere else on the page, the same wording rules over the files’ and the cards’ copy, the Gate’s work never filed at a neighbour’s place, every link off the site opening a new tab with rel noopener noreferrer (attributes parsed, the tokens in either order), still seven chapter chips, and site copy, the neighbours’ included, that never calls Liu’s Gate a lab (UAL’s own name, Urban Analytics Lab, and CUY Lab’s, Computational Urban Systems Lab, let through in the neighbours’ copy only).',
 );

@@ -175,9 +175,9 @@ export function CityStage({
       )}
       <div className="map-labels">
         {buildings.map((item) => {
-          // The airport and the two islands stand in no district: their labels end at their category.
-          // Each name carries its place's glyph, as in the Directory (the sky island's is a cloud,
-          // the tropic island's a palm).
+          // The airport and the neighbours' islands stand in no district: their labels end at their
+          // category. Each name carries its place's glyph, as in the Directory (the sky island's is a
+          // cloud, the tropic island's a palm, the cuy island's a paw print).
           const district = districts.find((d) => d.buildings.includes(item.id));
           return (
             <div

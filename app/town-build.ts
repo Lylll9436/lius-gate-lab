@@ -208,6 +208,20 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     parkHit.add(hit);
   }
 
+  /**
+   * STUB: a plain stand-in for the cuy island's zoo, a slab of lawn as wide as its site and a few boxes
+   * about where its house, the cuys' town and its trees will stand, so that the place answers the page
+   * (its file, its label, its tour stop) before it is built. The zoo's own land and buildings replace
+   * it whole; nothing else reads it.
+   */
+  function zooStub(shell: T.Group, site: plan.Site) {
+    box(shell, 0, 0.1, 0, site.w - 4, 0.6, site.d - 4, palette.grass, 'grass', { bevel: 0.2 });
+    box(shell, -4.5, 1.7, 1.5, 5, 2.6, 4, palette.blonde, 'stone');
+    box(shell, -4.5, 3.3, 1.5, 5.6, 0.6, 4.6, palette.pantile, 'pantile');
+    box(shell, 0.5, 0.9, -5, 7, 1, 2.4, palette.pantile, 'pantile');
+    box(shell, 7.5, 1.9, 0, 3, 3, 6, palette.canopy[0], 'foliage');
+  }
+
   /* ---------------------------------------------------------------- */
   /* Assembly                                                          */
   /* ---------------------------------------------------------------- */
@@ -337,6 +351,7 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     // The tropic island's building, SDE4, in the island's own frame (its root is at the island's
     // middle), its podium's top 0.12 over the island's level terrace (SDE4_AT).
     else if (b.model === 'tropic') sde4 = buildSde4(shell);
+    else if (b.model === 'zoo') zooStub(shell, site);
     else buildTerrace(shell, site, b.variant ?? 'villa', b.id === 'pengyuan-liu' ? 0 : b.id === 'yunlong-liu' ? 1 : 2);
     models.set(b.id, { root, shell, fade: [], center: new T.Vector3(site.x, 0, site.z) });
   }

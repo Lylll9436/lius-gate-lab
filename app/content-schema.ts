@@ -72,11 +72,11 @@ export type NoteRecord = RecordBase & {
 export type OutboundLink = { label: Localized; url: string };
 /**
  * A neighbour's group, as its own site describes it (UIA, for Alison Heppenstall; UAL, for Filip
- * Biljecki). It may be called a group or a lab, its own words; Liu’s Gate never is: it is a 师门,
- * never a lab or a research group.
+ * Biljecki; CUY Lab, for Matias Quintana). It may be called a group or a lab, its own words; Liu’s
+ * Gate never is: it is a 师门, never a lab or a research group.
  */
 export type NeighbourGroup = {
-  /** Its short name as it writes it, the same in both languages: UIA, UAL. */
+  /** Its short name as it writes it, the same in both languages: UIA, UAL, CUY Lab. */
   name: Localized;
   /** Its full name as it writes it, kept in English in the Chinese copy too. */
   fullName: Localized;
@@ -100,17 +100,18 @@ export type NeighbourGroup = {
 };
 /**
  * A neighbour of the town: a researcher beside it who is not part of Liu’s Gate, with their group
- * (Alison Heppenstall and UIA, on the sky island; Filip Biljecki and UAL, on the tropic island).
- * Not a person: never a member, a leaver, a resident or someone with a home, and no address of
- * their own (getRecord does not know neighbours). Their place's file shows them (lab-records'
- * neighbourFor). Their links are HTTPS only, and there are no properties.
+ * (Alison Heppenstall and UIA, on the sky island; Filip Biljecki and UAL, on the tropic island;
+ * Matias Quintana and CUY Lab, on the cuy island). Not a person: never a member, a leaver, a
+ * resident or someone with a home, and no address of their own (getRecord does not know
+ * neighbours). Their place's file shows them (lab-records' neighbourFor). Their links are HTTPS
+ * only, and there are no properties.
  */
 export type NeighbourRecord = Omit<RecordBase, 'properties'> & {
   role: Localized;
   affiliation: Localized;
-  /** An image under /people/ or /media/, or null. Both neighbours' are null: the site shows no photo of either. */
+  /** An image under /people/ or /media/, or null. Every neighbour's is null: the site shows no photo of any of them. */
   photo: string | null;
-  /** The place whose City file shows them: one of neighbourPlaces (the sky island, the tropic island). */
+  /** The place whose City file shows them: one of neighbourPlaces (the sky island, the tropic island, the cuy island). */
   buildingId: BuildingId;
   group: NeighbourGroup;
 };
@@ -155,23 +156,28 @@ export const buildingIds: readonly string[] = [
   'visiting-phd',
   'sky-island',
   'tropic-island',
+  'cuy-island',
   'airport',
   'research-studio',
   'city-archive',
 ] satisfies BuildingId[];
 /**
- * The places that may hold a neighbour, whose City file shows them: the sky island and the tropic
- * island, each with at most one published neighbour. Never a member's home or the residence. Each
- * is one of buildingIds (check-content checks it), and none of the Gate's own work is filed there:
- * an island's file is its neighbour's.
+ * The places that may hold a neighbour, whose City file shows them: the sky island, the tropic
+ * island and the cuy island, each with at most one published neighbour. Never a member's home or
+ * the residence. Each is one of buildingIds (check-content checks it), and none of the Gate's own
+ * work is filed there: an island's file is its neighbour's.
  */
 export const neighbourPlaces: readonly string[] = [
   'sky-island',
   'tropic-island',
+  'cuy-island',
 ] satisfies BuildingId[];
+/** Them in a sentence, for a message: "sky-island, tropic-island or cuy-island". */
+const neighbourPlaceNames =
+  neighbourPlaces.slice(0, -1).join(', ') + ' or ' + neighbourPlaces.at(-1);
 /**
  * What is wrong with the place a project, an output or a note is filed at: it is none (null) or one
- * of the town's places, never a neighbour's, so the Gate's work never reads as UIA's or UAL's.
+ * of the town's places, never a neighbour's, so the Gate's work never reads as their group's.
  * `unknownError` is the collection's own message for a place the town does not have.
  */
 function workPlaceErrors(
@@ -423,7 +429,7 @@ function neighbourErrors(value: Record<string, unknown>): string[] {
       errors.push(
         at +
           '.buildingId must be the place whose file shows them: ' +
-          neighbourPlaces.join(' or ') +
+          neighbourPlaceNames +
           '.',
       );
     else if (row.visibility === 'published') {
@@ -445,7 +451,7 @@ function neighbourErrors(value: Record<string, unknown>): string[] {
     else {
       errors.push(...unknownKeys(at + '.group', group, groupKeys));
       // The group's names stay as it writes them (UIA, Urban Intelligence & Analytics; UAL, Urban
-      // Analytics Lab).
+      // Analytics Lab; CUY Lab, Computational Urban Systems Lab).
       for (const field of [
         'name',
         'fullName',

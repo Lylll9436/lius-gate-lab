@@ -119,11 +119,12 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
   const disc = (cx: number, cz: number, r: number, strength: number, feather: number) =>
     stamp(cx, cz, r + feather, (dx, dz) => strength * (1 - T.MathUtils.smoothstep(Math.hypot(dx, dz) - r, 0, feather)));
 
-  // Footprint pads under the island's buildings. Not the airport's: its deck stands clear of the
-  // ground, and its grass takes no mask shade (the grid stopped short of it until its shallows).
-  // Nor the sky island's villa: under it is open sea, 10 below its deck. Nor the tropic island's,
-  // whose ground is its own (its lawn, like the airport's deck, takes no mask shade).
-  for (const s of plan.siteList) if (!plan.onAirport(s.x, s.z) && !plan.onTropic(s.x, s.z) && !s.y) rect(s.x, s.z, s.w + 0.4, s.d + 0.4, s.rotation, 1, 0.6);
+  // Footprint pads under the main island's buildings, and no other's. Not the airport's: its deck
+  // stands clear of the ground, and its grass takes no mask shade (the grid stopped short of it until
+  // its shallows). Nor the sky island's villa: under it is open sea, 10 below its deck. Nor the tropic
+  // island's or the cuy island's, whose ground is their own (their lawns, like the airport's deck,
+  // take no mask shade).
+  for (const s of plan.siteList) if (plan.onIsland(s.x, s.z)) rect(s.x, s.z, s.w + 0.4, s.d + 0.4, s.rotation, 1, 0.6);
   for (const c of plan.cottages) rect(c.x, c.z, 3.0, 2.6, c.rotation, 1, 0.5);
   const plot = plan.reservedPlot;
   rect(plot.x, plot.z, CRANE_BASE, CRANE_BASE, 0, 0.9, 0.4);

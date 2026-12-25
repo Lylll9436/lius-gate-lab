@@ -10,6 +10,7 @@ export type BuildingId =
   | 'visiting-phd'
   | 'sky-island'
   | 'tropic-island'
+  | 'cuy-island'
   | 'airport'
   | 'research-studio'
   | 'city-archive';
@@ -27,7 +28,7 @@ export type Building = {
   w: number;
   d: number;
   height: number;
-  model: 'gate' | 'hall' | 'tenement' | 'villa' | 'residence' | 'sky' | 'tropic' | 'airport' | 'studio' | 'archive';
+  model: 'gate' | 'hall' | 'tenement' | 'villa' | 'residence' | 'sky' | 'tropic' | 'zoo' | 'airport' | 'studio' | 'archive';
   color: string;
   variant?: 'villa' | 'red-tenement' | 'gabled-house';
   sections: { heading: Text; body: Text }[];
@@ -66,8 +67,8 @@ const places: Building[] = [
       {
         heading: t('Layout', '布局'),
         body: t(
-          'The Town Hall (about Liu’s Gate) stands north of the plaza. The row of terrace houses (people) is to the west, the Research Studio to the east, and the Archive and the corner park are by the harbour in the south. A sky island with a red-brick villa floats above the town. A tropical island with a flat-roofed campus building lies off the south shore. Behind the Town Hall, a lane and a causeway lead to the airport (alumni) on its own island off the north shore.',
-          '广场北侧是市政厅（关于刘家门），西侧是联排住宅（成员），东侧是研究工作室，南侧港口旁是档案馆和街角公园。小城上空还漂浮着一座带红砖别墅的天空之岛。南岸外的海上则有一座带平顶校园建筑的热带之岛。市政厅背后，一条小路和一道堤道通往北岸外小岛上的机场（去向）。',
+          'The Town Hall (about Liu’s Gate) stands north of the plaza. The row of terrace houses (people) is to the west, the Research Studio to the east, and the Archive and the corner park are by the harbour in the south. A sky island with a red-brick villa floats above the town. A tropical island with a flat-roofed campus building lies off the south shore. An open zoo stands on an island of its own off the east shore. Behind the Town Hall, a lane and a causeway lead to the airport (alumni) on its own island off the north shore.',
+          '广场北侧是市政厅（关于刘家门），西侧是联排住宅（成员），东侧是研究工作室，南侧港口旁是档案馆和街角公园。小城上空还漂浮着一座带红砖别墅的天空之岛。南岸外的海上则有一座带平顶校园建筑的热带之岛。东岸外的海上还有一座豚鼠之岛，岛上是一座开放式动物园。市政厅背后，一条小路和一道堤道通往北岸外小岛上的机场（去向）。',
         ),
       },
       {
@@ -325,6 +326,40 @@ const places: Building[] = [
     related: ['town-hall', 'pengyuan-liu'],
     where: t('Off the south shore', '南岸外海上'),
   },
+  // The cuy island: a place of its own on the sea off the east shore, a neighbour's as the other two
+  // are (no reading chapter: lab-navigation files it under About), and a model of the town's as the
+  // tropic island's building is (model 'zoo': an open zoo, its model's root at the island's middle).
+  // x, z, w, d and height are its site's (plan.sites), typed out here so the reading page need not
+  // load the plan: check-town holds them to the site. Its category and summary are the island's own,
+  // for while no neighbour's record is published for it; while one is (Matias Quintana's), buildingsOn
+  // names him and his group instead, and its file is his (lab-content's NeighbourFile). `where` heads
+  // his Neighbours card in About. Its copy counts nothing but its three landscapes: how many houses or
+  // animals stand there is the model's to change (check-content).
+  {
+    id: 'cuy-island',
+    name: t('Cuy Island', '豚鼠之岛'),
+    short: t('Cuy Island', '豚鼠之岛'),
+    category: t('OFF THE EAST SHORE', '东岸外海上'),
+    summary: t(
+      'A small island on the sea off the east shore, laid out as an open zoo: three landscapes of Peru, and a town of their own for the guinea pigs.',
+      '东岸外海面上的一座小岛，也是一座开放式动物园：岛上有秘鲁的三种风光，还有一座豚鼠自己的小镇。',
+    ),
+    style: t('Open zoo', '开放式动物园'),
+    architecture: t(
+      'An open zoo, where water, low stone walls and planting take the place of cages. A round plaza opens onto three landscapes of Peru: a desert coast with cactus and a pool for penguins, a terraced highland where alpacas graze, and a rainforest under tall trees. The guinea pigs (cuy in Spanish) have a little town of their own on the terraces, its houses roofed in clay tile and thatch, and a narrow timber bridge over the moat that takes them home. The zoo’s house, adobe walls on a stone base with clay-tiled roofs and blue woodwork, stands beside the plaza.',
+      '一座开放式动物园：不设笼子，用水面、矮石墙和植物把动物与游人隔开。圆形广场连着秘鲁的三种风光：有仙人掌和企鹅水池的荒漠海岸、羊驼吃草的梯田高地，以及大树下的雨林。豚鼠（西班牙语叫 cuy）在梯田上有一座自己的小镇，小屋顶上铺着陶瓦或茅草，一座窄窄的木桥跨过水道，送它们回家。动物园的小楼立在广场边：石砌基座上是土坯墙，上面盖着陶瓦屋顶，门窗漆成蓝色。',
+    ),
+    x: 57,
+    z: 4,
+    w: 27.5,
+    d: 23.4,
+    height: 5,
+    model: 'zoo',
+    color: '#c79f7c',
+    sections: [],
+    related: ['town-hall', 'pengyuan-liu'],
+    where: t('Off the east shore', '东岸外海上'),
+  },
   {
     id: 'airport',
     name: t('Airport', '机场'),
@@ -434,8 +469,8 @@ export const dwelling = (b: Building | undefined) => !!b && (!!b.variant || b.mo
 /**
  * The category of a place a neighbour's record is published for: their name and their group's, as
  * a home's is its resident's role ("ALISON HEPPENSTALL · UIA" / "Alison Heppenstall · UIA",
- * "FILIP BILJECKI · UAL" / "Filip Biljecki · UAL"). Both names stay in Latin script in Chinese, as
- * their records write them.
+ * "FILIP BILJECKI · UAL" / "Filip Biljecki · UAL", "MATIAS QUINTANA · CUY LAB" / "Matias Quintana ·
+ * CUY Lab"). Both names stay in Latin script in Chinese, as their records write them.
  */
 const neighbourCategory = (n: NeighbourRecord): Text => ({
   en: `${n.title.en} · ${n.group.name.en}`.toUpperCase(),
@@ -446,9 +481,9 @@ const neighbourCategory = (n: NeighbourRecord): Text => ({
  * occupants: a home takes the name and file of its first current resident, and reads as an
  * unoccupied terrace house once its resident has left, until someone moves in. The residence
  * keeps its own and lists its residents (lab-content). A neighbour's island (the sky island, the
- * tropic island) keeps its name, and its category names the neighbour published for it (their file
- * is lab-content's NeighbourFile); with none, it is the island's own (ABOVE THE TOWN, OFF THE SOUTH
- * SHORE), with its own summary.
+ * tropic island, the cuy island) keeps its name, and its category names the neighbour published for
+ * it (their file is lab-content's NeighbourFile); with none, it is the island's own (ABOVE THE TOWN,
+ * OFF THE SOUTH SHORE, OFF THE EAST SHORE), with its own summary.
  */
 export function buildingsOn(today: Date = pageDay): Building[] {
   return places.map((building) => {
