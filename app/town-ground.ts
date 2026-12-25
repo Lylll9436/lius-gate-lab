@@ -15,6 +15,7 @@ import {
   hoardingWalls,
   paddockRuns,
   WATER,
+  type Steps,
   type TownContext,
 } from './town-shared';
 
@@ -64,10 +65,11 @@ export function shoreHeight(width: number) {
 /** One RGBA8 grid over ±MASK_EXTENT (town-shared's; 0.34375 units per texel); texel i runs along x, row j along z. */
 export { MASK_EXTENT, MASK_SIZE };
 /** Separable box blur along rows or columns, with a running sum and clamped edges. */
-function boxBlur(src: Float32Array, dst: Float32Array, alongX: boolean, radius = 2) {
+function* boxBlurSteps(src: Float32Array, dst: Float32Array, alongX: boolean, radius = 2): Steps {
   const N = MASK_SIZE,
     width = radius * 2 + 1;
   for (let line = 0; line < N; line++) {
+    if (line % 100 === 99) yield;
     const at = (k: number) => {
       const c = Math.min(N - 1, Math.max(0, k));
       return alongX ? line * N + c : c * N + line;
@@ -87,7 +89,7 @@ function boxBlur(src: Float32Array, dst: Float32Array, alongX: boolean, radius =
  *    own, the airport's and the tropic island's: addAirportShallows, addTropicShallows).
  * B: the mown town lawn (plan.lawnCore). A: terrain height over GROUND_HEIGHT_RANGE.
  */
-export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpec[]) {
+export function* buildGroundMasksSteps(trees: plan.TreeSpec[], lampSpecs: plan.LampSpec[]): Steps<T.DataTexture> {
   const N = MASK_SIZE,
     E = MASK_EXTENT,
     texel = (2 * E) / N,
@@ -124,6 +126,7 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
   // Nor the sky island's villa: under it is open sea, 10 below its deck. Nor the tropic island's,
   // whose ground is its own (its lawn, like the airport's deck, takes no mask shade).
   for (const s of plan.siteList) if (!plan.onAirport(s.x, s.z) && !plan.onTropic(s.x, s.z) && !s.y) rect(s.x, s.z, s.w + 0.4, s.d + 0.4, s.rotation, 1, 0.6);
+  yield;
   for (const c of plan.cottages) rect(c.x, c.z, 3.0, 2.6, c.rotation, 1, 0.5);
   const plot = plan.reservedPlot;
   rect(plot.x, plot.z, CRANE_BASE, CRANE_BASE, 0, 0.9, 0.4);
@@ -135,14 +138,15 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
     disc(t.x, t.z, 1.0 * t.size, 0.45, 0.5);
     disc(t.x, t.z, 0.3 * t.size, 0.85, 0.3);
   }
+  yield;
   paddockMasks(rect, disc);
   for (const s of plan.flock) disc(s.x, s.z, 0.3, 0.4, 0.3); // a soft trodden patch under each sheep
   for (const s of plan.standingStones()) disc(s.x, s.z, 0.3, 0.6, 0.25);
   disc(plan.statueSpot[0], plan.statueSpot[1], 1.6, 0.6, 0.5); // the statue's pad
   const scratch = new Float32Array(N * N);
   for (let pass = 0; pass < 2; pass++) {
-    boxBlur(ao, scratch, true);
-    boxBlur(scratch, ao, false);
+    yield* boxBlurSteps(ao, scratch, true);
+    yield* boxBlurSteps(scratch, ao, false);
   }
   // Features about a texel wide go in after the blur, which would flatten them to nothing;
   // their own falloffs and the texture's linear filtering keep them soft.
@@ -154,7 +158,8 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
   const { ring } = plan,
     [li0, li1] = range(-ring.hw - 3, ring.hw + 3),
     [lj0, lj1] = range(ring.cz - ring.hd - 3, ring.cz + ring.hd + 3);
-  for (let j = lj0; j <= lj1; j++)
+  for (let j = lj0; j <= lj1; j++) {
+    if (j % 8 === 0) yield;
     for (let i = li0; i <= li1; i++) {
       const x = centre(i),
         z = centre(j),
@@ -162,11 +167,13 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
       const lip = pd > 0 ? 0.35 * (1 - Math.max(0, pd - texel / 2) / 0.4) : 0;
       if (lip > ao[j * N + i]) ao[j * N + i] = lip;
     }
+  }
 
   const data = new Uint8Array(N * N * 4),
     [rockX, rockZ] = plan.lighthouseRock,
     byte = (v: number) => Math.round(T.MathUtils.clamp(v, 0, 1) * 255);
-  for (let j = 0; j < N; j++)
+  for (let j = 0; j < N; j++) {
+    if (j % 8 === 0) yield;
     for (let i = 0; i < N; i++) {
       const x = centre(i),
         z = centre(j),
@@ -181,6 +188,7 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
       data[k + 2] = byte(plan.lawnCore(x, z));
       data[k + 3] = byte(plan.terrainHeight(x, z) / GROUND_HEIGHT_RANGE);
     }
+  }
   const texture = new T.DataTexture(data, N, N, T.RGBAFormat, T.UnsignedByteType);
   texture.colorSpace = T.NoColorSpace;
   texture.minFilter = texture.magFilter = T.LinearFilter;
@@ -321,7 +329,7 @@ function paddockMasks(rect: RectStamp, disc: DiscStamp) {
 
 export function createGround(ctx: TownContext) {
   const { material, land, animated } = ctx;
-  function buildTerrain() {
+  function* buildTerrainSteps(): Steps<{ foam: T.Mesh }> {
     const rings = 26,
       segments = plan.OUTLINE_SAMPLES;
     const positions: number[] = [],
@@ -335,7 +343,8 @@ export function createGround(ctx: TownContext) {
       crest = new T.Color('#b4cf5c');
     positions.push(0, plan.terrainHeight(0, 0), 0);
     colors.push(...new T.Color('#a2bf50').toArray());
-    for (let i = 1; i <= rings; i++)
+    for (let i = 1; i <= rings; i++) {
+      if (i % 4 === 0) yield;
       for (let j = 0; j < segments; j++) {
         const a = (j / segments) * Math.PI * 2,
           t = Math.pow(i / rings, 1.15),
@@ -349,6 +358,8 @@ export function createGround(ctx: TownContext) {
         c.lerp(crest, 0.45 * T.MathUtils.clamp(plan.terrainHeight(x, z) / 0.9, 0, 1));
         colors.push(c.r, c.g, c.b);
       }
+    }
+    yield;
     const index = (i: number, j: number) => (i === 0 ? 0 : 1 + (i - 1) * segments + (j % segments));
     for (let j = 0; j < segments; j++) indices.push(0, index(1, j + 1), index(1, j));
     for (let i = 1; i < rings; i++)
@@ -364,7 +375,9 @@ export function createGround(ctx: TownContext) {
     geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
+    yield;
     const ground = new T.Mesh(geometry, material('#ffffff', 'grass'));
+    yield;
     ground.receiveShadow = true;
     ground.name = 'island-ground';
     land.add(ground);
@@ -408,6 +421,7 @@ export function createGround(ctx: TownContext) {
     beach.receiveShadow = true;
     beach.name = 'shore';
     land.add(beach);
+    yield;
     // Foam: a bright wobbling band on the tide line and a fainter, straight one just beyond it.
     // RGBA vertex colours (itemSize 4) carry each band's alpha.
     const fp: number[] = [],
@@ -488,6 +502,7 @@ export function createGround(ctx: TownContext) {
     // Its rows come last in the index, from `tropicFoam` on, so the island takes its own foam away
     // with it when it is hidden (town-tropic's setShown draws the foam only up to there).
     const tropicFoam = fi.length;
+    yield;
     {
       const stations = plan.tropicBearings,
         m = stations.length,
@@ -521,6 +536,7 @@ export function createGround(ctx: TownContext) {
         }
       });
     }
+    yield;
     const foamGeometry = new T.BufferGeometry();
     foamGeometry.setAttribute('position', new T.Float32BufferAttribute(fp, 3));
     foamGeometry.setAttribute('color', new T.Float32BufferAttribute(fc, 4));
@@ -548,6 +564,7 @@ export function createGround(ctx: TownContext) {
     });
     // A few chunky, rounded boulders on the beach. They only turn about y, so their tops stay flat,
     // and brighten upwards; the batch's contact bake darkens their feet.
+    yield;
     for (let i = 0; i < n; i++) {
       if (hash(i) >= 0.07) continue;
       const width = 0.6 + 1.6 * hash(i * 3 + 1),
@@ -572,5 +589,5 @@ export function createGround(ctx: TownContext) {
     }
     return { foam };
   }
-  return { buildTerrain };
+  return { buildTerrainSteps };
 }

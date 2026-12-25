@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { METAL_KINDS, type SurfaceKind } from './city-materials';
 import * as plan from './town-plan';
-import { palette, noise2, type TownContext } from './town-shared';
+import { palette, noise2, copyGeometry, type Steps, type TownContext } from './town-shared';
 import type { Season } from './glasgow-sun';
 
 /* ------------------------------------------------------------------ */
@@ -233,7 +233,7 @@ export function createKit(ctx: TownContext) {
     const radius = thinnest < 0.06 ? 0 : Math.min(opts.bevel ?? auto, thinnest * 0.45);
     let geometry: T.BufferGeometry = radius > 0 ? roundedBox(w, h, d, radius, opts.segments ?? 1) : unitBox;
     if (opts.taper && radius > 0) { // battered plinths: top ring pulled in by `taper`
-      geometry = geometry.clone();
+      geometry = copyGeometry(geometry);
       const p = geometry.getAttribute('position');
       for (let i = 0; i < p.count; i++) {
         const t = p.getY(i) / h + 0.5;
@@ -789,7 +789,7 @@ export function createKit(ctx: TownContext) {
    *   (under the archive's cornice) between its tufts.
    * Leaves and stems keep `keep` clear by their whole reach.
    */
-  function ivy(g: T.Object3D, spec: IvySpec) {
+  function* ivySteps(g: T.Object3D, spec: IvySpec): Steps<T.Mesh | undefined> {
     const look = IVY[ctx.season],
       top = new T.Color(look.top),
       c = new T.Color(),
@@ -809,7 +809,7 @@ export function createKit(ctx: TownContext) {
     };
     // The under-mass.
     const under = lumps.map(({ x, y, z, r }, k) => {
-      const geo = ivyBlob.clone();
+      const geo = copyGeometry(ivyBlob);
       q.setFromEuler(new T.Euler(0, 0, h(k) * Math.PI));
       geo.applyMatrix4(m4.compose(at.set(x, y, z), q, v.set(r * IVY_UNDER, r * IVY_UNDER * 0.85, r * 0.42)));
       const n = geo.getAttribute('normal'),
@@ -828,6 +828,7 @@ export function createKit(ctx: TownContext) {
     under.forEach((p) => p.dispose());
     mass.castShadow = mass.receiveShadow = true;
     g.add(mass);
+    yield;
     // The mound the leaves lie on: the under-mass's front where it is, the wall elsewhere.
     const mound = (x: number, y: number) => {
       let z = ivyWall(spec, y) + 0.03;
@@ -850,7 +851,8 @@ export function createKit(ctx: TownContext) {
       colour: number[] = [],
       index: number[] = [];
     let k = 0;
-    for (let row = 0, y = y0; y <= y1 + 0.05; row++, y = y0 + row * ROW)
+    for (let row = 0, y = y0; y <= y1 + 0.05; row++, y = y0 + row * ROW) {
+      if (row % 12 === 11) yield;
       for (let col = 0; ; col++, k++) {
         const px = x0 - 0.1 + (col + (row % 2) * 0.5) * STEP + (h(k * 5) - 0.5) * 0.05,
           py = y + (h(k * 5 + 1) - 0.5) * 0.04;
@@ -893,6 +895,8 @@ export function createKit(ctx: TownContext) {
         }
         for (const i of LEAF.index) index.push(base + i);
       }
+    }
+    yield;
     const leaves = new T.BufferGeometry();
     leaves.setAttribute('position', new T.Float32BufferAttribute(position, 3));
     leaves.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
@@ -903,6 +907,7 @@ export function createKit(ctx: TownContext) {
     m.receiveShadow = true;
     m.userData.noShadow = true;
     g.add(m);
+    yield;
     // The stems: slim tubes on the wall, thinning upward, under the leaves.
     const wood = stems.map((pts, s) => {
       const path = new T.CatmullRomCurve3(pts.map(([x, y]) => new T.Vector3(x, y, 0))),
@@ -952,15 +957,36 @@ export function createKit(ctx: TownContext) {
     return m;
   }
 
-  const groundRay = new T.Raycaster(),
-    down = new T.Vector3(0, -1, 0);
-  /** The built island ground's height at (x, z): its triangles, not the smooth terrainHeight they sample. */
+  const groundRay = new T.Ray(new T.Vector3(), new T.Vector3(0, -1, 0)),
+    [groundA, groundB, groundC, groundHit] = Array.from({ length: 4 }, () => new T.Vector3());
+  /**
+   * The built island ground's height at (x, z): its triangles, not the smooth terrainHeight they
+   * sample. As three's raycast straight down from 10 up finds it (the nearest hit, the first of two
+   * as near), but only the few triangles whose own span holds the point are worked out.
+   */
   function groundY(x: number, z: number) {
-    const ground = land.getObjectByName('island-ground');
-    groundRay.set(new T.Vector3(x, 10, z), down);
-    const hit = ground ? groundRay.intersectObject(ground, false)[0] : undefined;
-    return hit ? hit.point.y : plan.terrainHeight(x, z);
+    const ground = land.getObjectByName('island-ground') as T.Mesh | undefined;
+    if (!ground) return plan.terrainHeight(x, z);
+    const index = ground.geometry.index!.array,
+      p = ground.geometry.getAttribute('position').array;
+    groundRay.origin.set(x, 10, z);
+    let nearest = Infinity,
+      y = 0;
+    for (let i = 0; i < index.length; i += 3) {
+      const a = index[i] * 3,
+        b = index[i + 1] * 3,
+        c = index[i + 2] * 3;
+      if ((p[a] < x && p[b] < x && p[c] < x) || (p[a] > x && p[b] > x && p[c] > x)) continue;
+      if ((p[a + 2] < z && p[b + 2] < z && p[c + 2] < z) || (p[a + 2] > z && p[b + 2] > z && p[c + 2] > z)) continue;
+      if (!groundRay.intersectTriangle(groundA.fromArray(p, a), groundB.fromArray(p, b), groundC.fromArray(p, c), true, groundHit)) continue;
+      const distance = groundRay.origin.distanceTo(groundHit);
+      if (distance < nearest) {
+        nearest = distance;
+        y = groundHit.y;
+      }
+    }
+    return nearest < Infinity ? y : plan.terrainHeight(x, z);
   }
-  return { box, cylinder, strut, bollard, rope, eye, coilPoints, cone, sphere, hullShape, hullSolid, pitchedRoof, slabRoof, frameRing, windowAt, bayOutline, cantedPrism, bayFaces, sash, bayRoof, door, quoins, plinth, chimney, lampGlass, groundY, ivy, prism, chamfered, cluster, rod, slopeFrame, stack };
+  return { box, cylinder, strut, bollard, rope, eye, coilPoints, cone, sphere, hullShape, hullSolid, pitchedRoof, slabRoof, frameRing, windowAt, bayOutline, cantedPrism, bayFaces, sash, bayRoof, door, quoins, plinth, chimney, lampGlass, groundY, ivySteps, prism, chamfered, cluster, rod, slopeFrame, stack };
 }
 export type Kit = ReturnType<typeof createKit>;

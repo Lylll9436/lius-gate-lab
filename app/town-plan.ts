@@ -3370,6 +3370,10 @@ export function heatherPlan(trees: TreeSpec[] = plantingPlan()): HeatherDrift[] 
     const x = m.x + Math.cos(ma) * md,
       z = m.z + Math.sin(ma) * md,
       spin = hash(i * 7 + 6) * Math.PI * 2;
+    // (The tests that need only the drift's middle come first: most places fail one of them.)
+    if (Math.hypot(x - pier.start[0], z - pier.start[1]) < 5.5 || Math.hypot(x - stoneRing.x, z - stoneRing.z) < stoneRing.r + 2.2) continue;
+    if (drifts.some((o) => Math.hypot(o.x - x, o.z - z) < 3.5)) continue;
+    if (!(terrainHeight(x, z) > 0.2) || distanceToStreets(x, z) < 2.5) continue;
     const wide = hash(i * 7 + 2) < 0.3,
       n = wide ? 12 : 6 + Math.floor(hash(i * 7 + 1) * 3),
       spread = wide ? 0.42 : 0.3;
@@ -3382,17 +3386,15 @@ export function heatherPlan(trees: TreeSpec[] = plantingPlan()): HeatherDrift[] 
     });
     const drift = { id: 'heather-' + drifts.length, x, z, lumps },
       reach = heatherReach(drift);
-    if (!onIsland(x, z, 0.3 + reach) || !(terrainHeight(x, z) > 0.2)) continue;
-    if (lumps.some((l) => lawnCore(l.x, l.z) > 0.02) || distanceToStreets(x, z) < 2.5) continue;
+    if (!onIsland(x, z, 0.3 + reach)) continue;
+    if (lumps.some((l) => lawnCore(l.x, l.z) > 0.02)) continue;
     if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 0.35 * t.size + 0.5 + reach)) continue;
     if (cottages.some((c) => Math.hypot(c.x - x, c.z - z) < 3.4 + reach)) continue;
-    if (nearSite(x, z, 1.5 + reach) || Math.hypot(x - pier.start[0], z - pier.start[1]) < 5.5) continue;
+    if (nearSite(x, z, 1.5 + reach)) continue;
     if (insideRect(x, z, terraceClearing, reach) || insideRect(x, z, paddock, 1.0 + reach)) continue;
     if (insideRect(x, z, reservedPlot, 1.5 + reach)) continue;
     if (thistles.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 0.5 + reach)) continue;
     if (flock.some((s) => Math.hypot(s.x - x, s.z - z) < 0.8 + reach)) continue;
-    if (Math.hypot(x - stoneRing.x, z - stoneRing.z) < stoneRing.r + 2.2) continue;
-    if (drifts.some((o) => Math.hypot(o.x - x, o.z - z) < 3.5)) continue;
     drifts.push(drift);
   }
   return drifts;

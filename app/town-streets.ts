@@ -9,6 +9,7 @@ import {
   POOL_GAP,
   PLANTER,
   plazaPlanters,
+  type Steps,
   type TownContext,
 } from './town-shared';
 import type { Kit } from './town-kit';
@@ -205,7 +206,7 @@ export function createStreets(ctx: TownContext, kit: Kit, nature: Nature) {
     g.add(mesh);
     return mesh;
   }
-  function buildStreets() {
+  function* buildStreetsSteps(): Steps {
     const R = plan.ROAD_WIDTH,
       P = plan.PAVEMENT_WIDTH,
       KERB = 0.18,
@@ -245,6 +246,7 @@ export function createStreets(ctx: TownContext, kit: Kit, nature: Nature) {
     ribbon(land, ring, R, roadY, palette.road, 'asphalt', true, undefined, 0.03, 0);
     for (const s of [-1, 1])
       ribbon(land, plan.offsetPolyline(ring, s * 0.42), 0.07, roadY + 0.003, palette.metal, 'iron', true, undefined, 0).userData.noShadow = true;
+    yield;
     // Raised pavements and kerbs on both sides. The kerb's road face is the riser; the pavement's
     // road edge tucks under the kerb. Only the inner side opens at the avenue mouths.
     for (const side of [-1, 1]) {
@@ -260,6 +262,7 @@ export function createStreets(ctx: TownContext, kit: Kit, nature: Nature) {
     // the road abuts the ring road, kerbs return to the ring's kerb line, pavements meet the
     // ring's inner pavement.
     for (const a of crossings) {
+      yield;
       const n: XZ = [-a.u[1], a.u[0]];
       const at = (along: number, o: number): XZ => [a.from[0] + a.u[0] * along + n[0] * o, a.from[1] + a.u[1] * along + n[1] * o];
       const start = (o: number) => Math.sqrt(5.1 ** 2 - o ** 2) - plan.PLAZA_RADIUS,
@@ -291,6 +294,7 @@ export function createStreets(ctx: TownContext, kit: Kit, nature: Nature) {
         box(land, x, roadY + 0.004, z, 0.24 + Math.abs(a.u[0]) * 0.66, 0.006, 0.24 + Math.abs(a.u[1]) * 0.66, palette.roadLine, 'paint');
       }
     }
+    yield;
     // The signals' white stop lines (plan.stopLines): across the ring's carriageway before each
     // junction's mouth, over the rails, and across the avenue's outbound lane before its zebra.
     for (const l of plan.stopLines)
@@ -323,6 +327,7 @@ export function createStreets(ctx: TownContext, kit: Kit, nature: Nature) {
     // The studio's path: from the east avenue's pavement edge (z -1.95) along the plinth front
     // (x 7.35) to the entrance apron (z -4.5), its top 0.02 under the pavement's.
     slab(land, [[6.1, -4.6], [6.1, -1.95]], [[7.3, -4.6], [7.3, -1.95]], 0.08, -0.02, palette.pavement, 'paving', false, undefined, palette.plazaDark);
+    yield;
     // The plaza: an inner island for the gate, a reflecting pool ring with four causeways,
     // an outer paved ring and a darker border band under a lathed kerb. Pieces meet at shared edges.
     const poolInner = POOL.inner,
@@ -396,6 +401,7 @@ export function createStreets(ctx: TownContext, kit: Kit, nature: Nature) {
     const bedEdge = new T.Color(palette.poolEdge),
       bedMiddle = new T.Color(palette.poolWater);
     for (let i = 0; i < 4; i++) {
+      yield;
       const start = (Math.PI / 2) * i + gapAngle,
         span = Math.PI / 2 - gapAngle * 2;
       const bedGeometry = new T.RingGeometry(poolInner, poolOuter, 32, 3, start, span),
@@ -433,5 +439,5 @@ export function createStreets(ctx: TownContext, kit: Kit, nature: Nature) {
       });
     }
   }
-  return { ribbon, slab, buildStreets };
+  return { ribbon, slab, buildStreetsSteps };
 }

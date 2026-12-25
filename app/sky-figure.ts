@@ -14,7 +14,7 @@ import {
   handsInLap,
   hsv,
   insideBody,
-  kept,
+  keptSteps,
   LAP,
   lean,
   leaned,
@@ -45,6 +45,7 @@ import {
   type V3,
 } from './figure-rig';
 import { ellipsoid, sculpt } from './town-sculpt';
+import { finish, type Steps } from './town-shared';
 
 /*
  * Alison Heppenstall's little figure for the sky island, built like the town's residents
@@ -358,7 +359,7 @@ type Lock = { p: V3[]; r: number[]; curl: V3; flat?: number; wave?: number; phas
  * Whatever another part of the hair, the head or the torso hides is left out. Returns the pieces
  * (the crown, then each lock) and `covers`: whether a point lies under the hair.
  */
-function hair() {
+function* hair(): Steps<{ pieces: T.BufferGeometry[]; covers: (x: number, y: number, z: number) => boolean }> {
   const s = sculpt([-0.24, 0.42, -0.26], [0.24, 0.97, 0.21], HAIR_GRID),
     e = (c: V3, r: V3, rot?: V3) => ellipsoid(c, r, rot);
   // The crown, close over the skull, and a thin curtain down her back, behind the locks.
@@ -367,7 +368,9 @@ function hair() {
   // The face, carved out from a hairline well above the glasses down past the chin, tilted so the
   // hairline rises towards her parting.
   s.cut(e([0, 0.735, 0.15], [0.118, 0.14, 0.13], [0, 0, 0.15]), 0.015);
+  yield;
   const locks = LOCKS.map((spec) => lock(...line(spec), spec.radial ?? 10, 0.04));
+  yield;
   /** The hair's distance field: the crown (unless `cap` is false) and every lock but `skip`. */
   const field = (x: number, y: number, z: number, skip = -1, cap = true) => {
     let d = cap ? s.exact(x, y, z) : 1e3;
@@ -402,11 +405,10 @@ function hair() {
       return hsv(T.MathUtils.clamp(hue + HAIR_TURN[0] * up - HAIR_TURN[1] * down - HAIR_TURN[2] * (1 - k), HAIR_HUES[0], HAIR_HUES[1]), sat, value * k * (1 - 0.12 * up));
     };
   // Every triangle that shows: not wholly inside another part of the hair, the head or the torso.
+  const pieces = [yield* keptSteps(yield* s.meshSteps(), (x, y, z) => insideBody(x, y, z) || field(x, y, z, -1, false) < -0.004, copper)];
+  for (const [i, l] of locks.entries()) pieces.push(yield* keptSteps(l.geometry, (x, y, z) => insideBody(x, y, z) || field(x, y, z, i) < -0.004, copper));
   return {
-    pieces: [
-      kept(s.mesh(), (x, y, z) => insideBody(x, y, z) || field(x, y, z, -1, false) < -0.004, copper),
-      ...locks.map((l, i) => kept(l.geometry, (x, y, z) => insideBody(x, y, z) || field(x, y, z, i) < -0.004, copper)),
-    ],
+    pieces,
     covers: (x: number, y: number, z: number) => field(x, y, z) < -0.004,
   };
 }
@@ -713,7 +715,9 @@ function outward(geometry: T.BufferGeometry) {
  * figures) she is 10 meshes, and each prop one more. She takes the material function as the
  * residents do. `props` hang in her root, hidden until a pose shows them.
  */
-export function createAlison(material: Material) {
+export const createAlison = (material: Material) => finish(createAlisonSteps(material));
+/** Her figure in steps (createAlison builds it at once). */
+export function* createAlisonSteps(material: Material): Steps<{ root: T.Group; joints: AlisonJoints; props: AlisonProps }> {
   const L = ALISON_LOOK,
     root = new T.Group(),
     body = new T.Group();
@@ -722,7 +726,8 @@ export function createAlison(material: Material) {
   root.add(body);
   // The top: a resident's torso in soft black, a shade deeper towards its hem.
   part(body, [paint(lathe(TORSO, 14).scale(1, 1, DEPTH), L.top, [0.27, 0.6, 0.9, 1.06])], material, 'fabric');
-  const locks = hair();
+  const locks = yield* hair();
+  yield;
   part(body, locks.pieces, material, 'fabric', 'alison-hair');
   // Skin and the small hard things on it: the head, the neck (a shade deeper, so the chin parts
   // from it), a resident's small nose under the glasses' bridge, the glasses, and the pendant, which
@@ -740,6 +745,7 @@ export function createAlison(material: Material) {
     arms: T.Object3D[] = [],
     elbows: T.Object3D[] = [];
   for (const side of [-1, 1]) {
+    yield;
     // The legs are a resident's, in dark trousers over plain shoes; the arms a resident's sleeve and
     // mitten hand, split at an elbow so a hand can reach a cup or a can (the rig's limb()).
     const { hip, knee, arm, elbow } = limb(root, side, material, { trousers: L.trousers, shoes: L.shoes, sleeve: L.top, skin: L.skin });
@@ -748,6 +754,7 @@ export function createAlison(material: Material) {
     arms.push(arm);
     elbows.push(elbow);
   }
+  yield;
   const props = createProps(material);
   root.add(props.can, props.cup, props.saucer, props.water);
   root.userData.gait = { phase: 0, amount: 0 };

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SurfaceKind } from './city-materials';
-import { palette, hash, type TownContext } from './town-shared';
+import { palette, hash, copyGeometry, finish, type Steps, type TownContext } from './town-shared';
 import { RESIDENCE_LOOK } from './town-residence';
 import { WINDOW_BOX, muted } from './town-homes';
 import type { Wash, WindowRole } from './town-batch';
@@ -187,7 +187,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
     const tone = opts.tone ?? 0,
       mid = new T.Vector3();
     const geometries = list.map(({ geometry, matrix }) => {
-      const p = (geometry.index ? geometry.toNonIndexed() : geometry.clone()).applyMatrix4(matrix);
+      const p = (geometry.index ? geometry.toNonIndexed() : copyGeometry(geometry)).applyMatrix4(matrix);
       for (const name of Object.keys(p.attributes)) if (name !== 'position' && name !== 'normal') p.deleteAttribute(name);
       if (tone) {
         p.computeBoundingBox();
@@ -552,7 +552,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
    * (so its windows' claims on the night clock's bytes move none of theirs). The plinth, the
    * terrace's walls and the steps run on down to VILLA.foot for a domed lawn to bury.
    */
-  function buildSkyVilla(shell: T.Group, site: { id: string }) {
+  function* buildSkyVillaSteps(shell: T.Group, site: { id: string }): Steps {
     const { hw, back, front } = V.wall,
       bay = V.bay,
       bayFront = front + bay.out,
@@ -634,7 +634,8 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
           const cx = sx * (hw + proud),
             cz = sz > 0 ? front + proud : back - proud;
           let i = 0;
-          V.storeys.forEach(([y0, y1], s) => {
+          for (const [s, [y0, y1]] of V.storeys.entries()) {
+            yield;
             const list: Part[] = [];
             for (const [y, h] of course(s ? y0 : P.course[1], y1)) {
               const long = i++ % 2 === 0,
@@ -648,10 +649,11 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
               m.userData.wash = wash;
               m.userData.quoin = true;
             }
-          });
+          }
         }
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The white stone: plinth courses, string courses, cornice       */
     /* -------------------------------------------------------------- */
@@ -706,6 +708,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
     // The gutter on the corona, round every eave and the bay's: a white ogee in front of the slates.
     paint.push({ geometry: sweep(plan(0), true, PROFILE.gutter, C.corona[1]), matrix: IDENTITY });
 
+    yield;
     /* -------------------------------------------------------------- */
     /* Windows                                                         */
     /* -------------------------------------------------------------- */
@@ -808,6 +811,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
         sashWindow(backFace, sx * 1.8, s, `${id}-back-${s}-${sx * 1.8}`, seed(4));
       }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The bay: French doors on each floor, balconies above            */
     /* -------------------------------------------------------------- */
@@ -899,6 +903,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
     balcony(S1[0] + 0.02, 0.86, 0.5, 0.67);
     balcony(S2[0] + 0.02, 0.8, 0.46, 0.62);
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The wall lamps                                                  */
     /* -------------------------------------------------------------- */
@@ -916,6 +921,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
       }
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* Rainwater: a downpipe at each corner                            */
     /* -------------------------------------------------------------- */
@@ -934,6 +940,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
       for (const y of [1.25, 1.95, 2.37, 3.5, 3.91, 4.5]) rain.push({ geometry: new T.CylinderGeometry(0.06, 0.06, 0.07, 10), matrix: on(g, placed(at, y, z)) }, block(at - 0.085, at + 0.085, y - 0.035, y + 0.035, -0.02, 0.05, g));
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The back: the back door and the stair window                    */
     /* -------------------------------------------------------------- */
@@ -993,6 +1000,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
       for (const k of [-1, 1]) stone.push({ geometry: corbel(0.17, 0.15), matrix: on(g, placed(k * (r + f + 0.05), foot - 0.09, 0, 0, -Math.PI / 2, 0)) });
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The roof: slate hips, the flat, dormers, the stacks             */
     /* -------------------------------------------------------------- */
@@ -1157,6 +1165,7 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
       }
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The terrace                                                     */
     /* -------------------------------------------------------------- */
@@ -1267,20 +1276,33 @@ export function createSkyVilla(ctx: TownContext, kit: Kit, _props: Props, _natur
       }
     }
 
+    yield;
     parts(shell, stone, L.stone, 'stone', { tone: 0.05 });
+    yield;
     parts(shell, base, L.base, 'stone', { tone: 0.05 });
+    yield;
     parts(shell, flags, L.paving, 'stone', { tone: 0.035, name: 'sky-villa-flags' });
+    yield;
     parts(shell, paint, L.paint, 'paint');
+    yield;
     parts(shell, rails, L.paint, 'paint', { shadow: false });
+    yield;
     parts(shell, bars, L.bar, 'paint', { shadow: false });
+    yield;
     parts(shell, iron, L.iron, 'iron', { shadow: false });
+    yield;
     parts(shell, housings, L.housing, 'iron', { shadow: false });
+    yield;
     parts(shell, rain, L.rain, 'iron', { shadow: false });
+    yield;
     parts(shell, brass, L.brass, 'brass', { shadow: false });
+    yield;
     parts(shell, enamel, L.door, 'enamel');
+    yield;
     parts(shell, rolls, L.roll, 'paint');
+    yield;
     parts(shell, lead, L.lead, 'paint');
   }
-  return { buildSkyVilla };
+  return { buildSkyVillaSteps, buildSkyVilla: (shell: T.Group, site: { id: string }) => finish(buildSkyVillaSteps(shell, site)) }; // (at once, for the checks)
 }
 export type SkyVilla = ReturnType<typeof createSkyVilla>;

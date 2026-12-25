@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SurfaceKind } from './city-materials';
 import * as plan from './town-plan';
-import { palette, type TownContext } from './town-shared';
+import { palette, copyGeometry, type Steps, type TownContext } from './town-shared';
 import type { Kit } from './town-kit';
 import type { Nature } from './town-nature';
 import type { Props } from './town-props';
@@ -13,7 +13,7 @@ import { muted } from './town-homes';
 /* ------------------------------------------------------------------ */
 export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, props: Props) {
   const { material, lamps, clocks, animated } = ctx;
-  const { box, cylinder, cone, sphere, strut, slabRoof, frameRing, door, plinth, lampGlass, ivy } = kit;
+  const { box, cylinder, cone, sphere, strut, slabRoof, frameRing, door, plinth, lampGlass, ivySteps } = kit;
   const { topiary } = nature;
   const { bench } = props;
   /**
@@ -31,7 +31,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
    * more). Everything stays inside x 2.38, z 1.0 and y 6.47 (check-town), so the hit box and the
    * chapter's framing barely move.
    */
-  function buildGate(shell: T.Group) {
+  function* buildGateSteps(shell: T.Group): Steps {
     const W = 2.2,
       D = 1.5,
       F = D / 2, // the faces
@@ -110,6 +110,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     mass.position.z = -F + b;
     mass.castShadow = mass.receiveShadow = true;
     shell.add(mass);
+    yield;
     // The piers: a moulded base course, four courses of banded rustication (0.435 tall, each
     // chamfered 0.055 all round, so a V channel parts them) wrapping the faces, the outer sides and
     // the reveals, and an impost belt at the springing.
@@ -150,6 +151,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
         columns.push({ geometry: COLUMN, at: [x, 0, sz * colZ], rotation: [0, sz > 0 ? 0 : Math.PI, 0] });
       }
     cluster(shell, columns, dress, 'stone');
+    yield;
     // The archivolt on each face: eight voussoirs (0.95-1.34, 0.06 proud), cream and red in turn from
     // the springing, butting in chamfered V joints, inside a continuous cream moulding (1.34-1.48,
     // 0.1 proud) that stands on the impost belt; a keystone, wider than its slot, rises in front of
@@ -188,6 +190,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       soffit.push({ geometry: slab(0.09, 0.08, 1.1, 0.015), at: [x, spring + y, 0], rotation: [0, 0, a - Math.PI / 2] });
     }
     cluster(shell, soffit, dress, 'stone');
+    yield;
     // Bronze wreaths on cream roundels: in both spandrels of each face and on the side faces. Each
     // wreath is a ring of fourteen soft leafy swells round a domed boss, pressed flat to read as relief.
     const wreath = (() => {
@@ -220,6 +223,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     }
     cluster(shell, roundels, dress, 'stone');
     cluster(shell, wreaths, bronze, 'brass');
+    yield;
     // The entablature: an architrave over the capitals, a red sandstone frieze, a dentil course on
     // its band (0.12 blocks about every 0.3, as on the archive) and the corona (1.0 out from the
     // middle, 2.38 at the ends), whose eave shades the frieze; thinner steps only added lines.
@@ -232,6 +236,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     for (let i = 0; i < 5; i++) for (const sx of [-1, 1]) dentils.push({ geometry: dentil, at: [sx * 2.25, 4.38, -0.6 + i * 0.3] });
     cluster(shell, dentils, dress, 'stone')!.userData.band = true;
     stoneAt(0, 4.525, 0, 4.76, 0.17, 2.0, 0.045);
+    yield;
     // The attic: a base moulding, the die (ashlar), cream end blocks over the columns, and in a cream
     // frame on each face a blank bronze tablet (no lettering); the attic cornice.
     stoneAt(0, 4.655, 0, 4.24, 0.09, 1.64, 0.025).userData.band = true;
@@ -255,6 +260,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     }
     cluster(shell, frames, dress, 'stone');
     stoneAt(0, 5.325, 0, 4.32, 0.17, 1.7, 0.04).userData.band = true; // 0.09 proud: no deep eave over the tablet
+    yield;
     // The stepped crowning pedestal: a step, an ashlar die, a cap and a blocking course.
     stoneAt(0, 5.455, 0, 2.0, 0.09, 1.12, 0.025);
     box(shell, 0, 5.68, 0, 1.6, 0.36, 0.84, blonde, 'ashlar');
@@ -349,7 +355,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     const tone = opts.tone ?? 0,
       mid = new T.Vector3();
     const geometries = list.map(({ geometry, matrix }) => {
-      const p = (geometry.index ? geometry.toNonIndexed() : geometry.clone()).applyMatrix4(matrix);
+      const p = (geometry.index ? geometry.toNonIndexed() : copyGeometry(geometry)).applyMatrix4(matrix);
       for (const name of Object.keys(p.attributes)) if (name !== 'position' && name !== 'normal') p.deleteAttribute(name);
       if (tone) {
         p.computeBoundingBox();
@@ -465,7 +471,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
    * bounds (x 4.03, z -2.88 to 4.05, y 13.3) stay as they were, so the hit box and the chapter's
    * framing do not move (check-town).
    */
-  function buildHall(shell: T.Group, site: plan.Site) {
+  function* buildHallSteps(shell: T.Group, site: plan.Site): Steps {
     const w = site.w,
       d = site.d,
       E = w / 2, // the side walls
@@ -502,6 +508,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     plinth(shell, w, d, palette.plinth, { height: 0.5 });
     plinth(shell, tw, tw, palette.plinth, { z: tz, height: 0.52, blocks: true });
     box(shell, 0, 2.65, 0, w, 4.3, d, blonde, 'ashlar');
+    yield;
     // The moulded plinth course (0.12 proud, its weathered top a chamfer) round the block, and
     // round the tower's projection up to the door.
     dressings.push({ geometry: upright(footprint(w + 0.24, d + 0.24, 0.05), 0.14, 0.04, 0.5), matrix: IDENTITY });
@@ -586,6 +593,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       return glass;
     }
 
+    yield;
     // Rustication: six courses on every face and the tower's base, between the quoins, round the
     // windows and the door. The quoins' arms alternate long
     // and short from course to course; the courses stop at them.
@@ -596,28 +604,34 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
         y1 = y0 + ch,
         fa = i % 2 ? 0.36 : 0.62,
         sa = i % 2 ? 0.62 : 0.36;
+      yield;
       for (const sx of [-1, 1])
         for (const sz of [-1, 1]) dressings.push({ geometry: quoin(sx * E, sz * F, sx, sz, fa, sa, 0.12, y0, ch, 0.05), matrix: IDENTITY });
       rusticCourse(rustic, front, TX, E - fa, y0, y1, [lower(2.54)]);
       rusticCourse(rustic, front, -(E - fa), -TX, y0, y1, [lower(-2.54)]);
+      yield;
       for (const g of [east, west]) rusticCourse(rustic, g, -(F - sa), F - sa, y0, y1, [lower(-0.95), lower(0.95)]);
       rusticCourse(rustic, rear, -(E - fa), E - fa, y0, y1, []);
       rusticCourse(rustic, towerFront, -(TX + 0.06), TX + 0.06, y0, y1, [doorway]);
       rusticCourse(rustic, towerEast, -(TF + 0.06), -F, y0, y1, []);
       rusticCourse(rustic, towerWest, F, TF + 0.06, y0, y1, []);
     }
+    yield;
     // Two bays a side and on each gable end: arched windows below the string course, pedimented
     // ones above. The east side's front arch (seen from the overview and the chapter) keeps a dim
     // lamp all night.
     for (const sx of [-1, 1]) {
+      yield;
       archedWindow(front, sx * 2.54, 1.5, 0.85, 1.15, 0.225, 0.13);
       nobileWindow(front, sx * 2.54);
       for (const z of [-0.95, 0.95]) {
         const pane = archedWindow(sx > 0 ? east : west, z, 1.5, 0.85, 1.15, 0.225, 0.13);
+        yield;
         if (sx === 1 && z === -0.95) pane.userData.nightLight = true;
         nobileWindow(sx > 0 ? east : west, z);
       }
     }
+    yield;
     // The string course (the upper windows' sill band): a bed and a weathered course, round the
     // block and round the tower.
     const around = (hx: number, zf: number, c: number): [number, number][] => [[-hx, tz - TX], [hx, tz - TX], [hx, zf - c], [hx - c, zf], [-hx + c, zf], [-hx, zf - c]];
@@ -632,6 +646,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       dress,
       'stone',
     );
+    yield;
     // Pilasters on the upper storey, standing on the string course: at the corners and either side
     // of the tower, each a base, a shaft, a necking and a capital under the cornice's bed.
     const pilaster = (x: number, z: number, pw: number, pd: number) =>
@@ -645,6 +660,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       for (const sz of [-1, 1]) pilaster(sx * 3.6, sz * 2.2, 0.45, 0.45);
       pilaster(sx * 1.475, F, 0.45, 0.3);
     }
+    yield;
     // The cornice: a bed (4.6-4.68), modillions under the corona (0.11 wide, about 0.38 apart) and
     // the corona (4.78-4.96, 0.32 proud), a mesh of its own so that its eave shades the frieze.
     const modillion = chamfered(0.11, 0.1, 0.22);
@@ -655,6 +671,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     }
     for (const z of stations(-F + 0.2, F - 0.2, 0.38)) for (const sx of [-1, 1]) dressings.push({ geometry: modillion, matrix: placed(sx * (E + 0.15), 4.73, z, 0, Math.PI / 2) });
     parts(shell, [{ geometry: upright(footprint(w + 0.64, d + 0.64, 0.08), 0.18, 0.045, 4.78), matrix: IDENTITY }], dress, 'stone');
+    yield;
     // The parapet over the front and rear cornice (behind it the roof's eaves): a base, a blonde
     // die and a coping, with dies over the pilasters and balls on the corner dies.
     const parapet = (x0: number, x1: number, sz: number, dies: number[]) => {
@@ -674,6 +691,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     };
     for (const sx of [-1, 1]) parapet(sx > 0 ? TX : -E - 0.12, sx > 0 ? E + 0.12 : -TX, 1, [sx * 1.49, sx * 3.6]);
     parapet(-E - 0.12, E + 0.12, -1, [-3.6, 0, 3.6]);
+    yield;
     // The copper roof: its eaves (0.05) hide behind the parapets; the verges (0.3) overhang the gables.
     slabRoof(shell, 0, 4.8, 0, w, d, 2.2, palette.copper, { eave: 0.05, verge: 0.3, thick: 0.22, ridge: palette.copperLight, gable: blonde });
     // Ridge cresting (copper-light diamonds) and ball finials over the gables.
@@ -688,6 +706,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       dressings.push({ geometry: annulus(0.31, 0.43, 0.14, 0.03), matrix: on(g, placed(0, 5.85, -0.02)) });
       for (let k = 0; k < 4; k++) dressings.push({ geometry: keystone(0.4, 0.55, 0.14, 0.2, 0.18), matrix: on(g, placed(0, 5.85, -0.02, 0, 0, (k * Math.PI) / 2)) });
     }
+    yield;
     // The tower: an ashlar shaft (0.5-8.85).
     box(shell, 0, 4.675, tz, tw, 8.35, tw, blonde, 'ashlar', { segments: 2 });
     // The door, smaller now, in its own arched surround on the rusticated base; its fanlight is lit
@@ -696,6 +715,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     const beforeDoor = shell.children.length;
     door(shell, 0, 0.52, TF, 1.1, 1.5, palette.greenDoor, { arched: true, landing: 0.25, width: 2.0 });
     for (const o of shell.children.slice(beforeDoor)) if (glassOf(o)) o.userData.windowLit = 0.8;
+    yield;
     // The aedicule: engaged Tuscan columns on the rustication (a plinth, a torus, a tapering shaft,
     // an astragal, the echinus and a square abacus), an entablature breaking forward over them
     // (architrave, frieze, cornice) and a pediment under the tower window's sill.
@@ -723,6 +743,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       { geometry: prism([[-1.15, 0], [1.15, 0], [0, 0.35]], 0.2, 0.02), matrix: placed(0, G1 + 0.32, TF + 0.06) },
       { geometry: chevron(1.3, 0.395, 0.14, 0.38, 0.025), matrix: placed(0, G1 + 0.32, TF - 0.02) },
     );
+    yield;
     // Quoins up the tower's front corners to its cornice, and the window stage's arched window
     // (lit late) in its surround, the sill on two brackets, the keystone rising into the cornice.
     for (let i = 0; i < 6; i++)
@@ -731,6 +752,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     // The tower's cornice: a bed and a corona (a mesh of its own: an eave).
     dressings.push({ geometry: ledgeAt(tw + 0.16, 0.08, tw + 0.16, 0.025), matrix: placed(0, 6.04, tz) });
     parts(shell, [{ geometry: ledgeAt(tw + 0.44, 0.14, tw + 0.44, 0.04), matrix: placed(0, 6.15, tz) }], dress, 'stone');
+    yield;
     // The clock stage between quoined piers clasping the corners (blocks alternately 0.36 and 0.3
     // square, V-jointed), under the crown.
     const pier = (8.85 - 6.22) / 6;
@@ -796,6 +818,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       );
       dark.push({ geometry: chamfered(0.18, 0.2, 0.03), matrix: louvreAt(placed(0, 11.02, 0.92)) });
     }
+    yield;
     // The crown: a bed, modillions and a corona (an eave), a parapet between pedestals at the
     // corners, each carrying a pinnacle (a turned stone shaft under a copper cap and a ball).
     dressings.push({ geometry: ledgeAt(tw + 0.46, 0.08, tw + 0.46, 0.025), matrix: placed(0, 8.89, tz) });
@@ -823,6 +846,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
         cone(shell, x, 10.37, z, 0.21, 0.5, palette.copper, 'copper', 4);
         rolls.push({ geometry: new T.IcosahedronGeometry(0.06, 1), matrix: placed(x, 10.66, z) });
       }
+    yield;
     // The belfry (9.19-10.39) with corner pilasters, its cornice and blocking course; the spire
     // (10.62-12.57) with copper-light rolls up its hips; the finial and the vane.
     box(shell, 0, 9.79, tz, 1.6, 1.2, 1.6, blonde, 'ashlar');
@@ -855,6 +879,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
         vane.rotation.y = Math.sin(time * 0.3) * 0.8 + Math.sin(time * 0.07) * 1.5;
       },
     });
+    yield;
     // Two stone dormers on the front slope over the bays: a dressed front with a bull's-eye light in
     // a moulded ring under a pediment, copper cheeks and a copper roof running back into the slope.
     const dormers: T.Mesh[] = [];
@@ -878,18 +903,24 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       pane.position.set(x, 5.89, z + 0.01);
       dormers.push(pane);
     }
+    yield;
     // Forecourt planters, grounded, each with a clipped topiary ball.
     for (const sx of [-1, 1]) {
       box(shell, sx * 1.85, 0.25, d / 2 + 1.15, 0.7, 0.5, 0.7, palette.plinth, 'stone', { taper: 0.04 });
       topiary(shell, sx * 1.85, 0.85, d / 2 + 1.15, 0.38, 2);
     }
+    yield;
     parts(shell, dressings, dress, 'stone', { tone: 0.05 });
+    yield;
     parts(shell, rustic, '#d3b683', 'stone', { tone: 0.05 });
     parts(shell, parapetDies, blonde, 'stone', { tone: 0.05 });
+    yield;
     parts(shell, bars, dress, 'paint', { shadow: false });
+    yield;
     parts(shell, copper, palette.copper, 'copper');
     parts(shell, rolls, palette.copperLight, 'copper');
     parts(shell, dark, palette.ink, 'paint', { shadow: false });
+    yield;
     // The gable oculi's and the dormers' lights come last, so the older panes keep their night lights.
     for (const g of [east, west]) {
       const disc = new T.Shape();
@@ -901,7 +932,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     for (const pane of dormers) shell.add(pane);
   }
 
-  function buildStudio(shell: T.Group, site: plan.Site) {
+  function* buildStudioSteps(shell: T.Group, site: plan.Site): Steps {
     const w = site.w,
       d = site.d,
       white = '#eef0ea';
@@ -927,6 +958,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     }
     for (const sz of [-1, 1]) for (const mx of [-aw / 6, aw / 6]) box(shell, ax + mx, 2.35, sz * (d / 2 - 0.11), 0.14, ah, 0.14, white, 'paint', { bevel: 0 });
     box(shell, ax - aw / 2 + 0.11, 2.35, 0, 0.14, ah, 0.14, white, 'paint', { bevel: 0 });
+    yield;
     // Mackintosh's studio window (the Glasgow School of Art's north front), on the front and the
     // back of the glass box: in each bay a slim white mullion down the middle of each storey, and
     // under the coping a grid of small squares two rows deep and four across. The bars stand just
@@ -969,6 +1001,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
           }),
         );
     }
+    yield;
     // B, the rendered block (0.35-3.35), in Clash's secondary and tertiary structure: a stone base
     // course; render panels parted by V joints (proud 0.05, a shade apart) round its punched
     // windows, each a slim metal frame with mullions in a crisp white reveal (0.16 proud) on a
@@ -1030,6 +1063,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     panels(bFront, 0.6, 2.85, rows([[0.66, 2.54]]));
     panels(side, -2.3, 2.3, rows([[-1.79, 1.79]]));
     panels(bBack, -2.85, -0.6, rows([]));
+    yield;
     // The coping: a band set back under a slab (an eave over the head panels), and a parapet with a metal cap.
     box(shell, 1.6, 3.41, 0, 2.5, 0.12, d - 0.5, white, 'paint');
     box(shell, 1.62, 3.53, 0, 2.66, 0.12, d - 0.34, white, 'paint');
@@ -1043,6 +1077,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       { geometry: ledgeAt(2.39, 0.05, 0.18, 0.015), matrix: placed(1.775, 3.835, -2.37) },
       { geometry: ledgeAt(0.18, 0.05, 4.92, 0.015), matrix: placed(2.89, 3.835, 0) },
     );
+    yield;
     // B's roof: two timber planters of clipped topiary, a small plant room with a louvred grille and
     // a metal cap, and a vent stack under a cowl.
     for (const dz of [-1.3, 1.3]) {
@@ -1091,6 +1126,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       metal.push({ geometry: ledgeAt(1.2, 0.05, 0.9, 0.012), matrix: placed(ax + 0.85 - n.x * 0.06, 4.98 - n.y * 0.06, z - n.z * 0.06, tilt) });
       for (const u of [-0.183, 0.183]) fine.push({ geometry: new T.BoxGeometry(0.07, 0.02, 0.8), matrix: placed(ax + 0.85 + u, 4.98 + n.y * 0.045, z + n.z * 0.045, tilt) });
     }
+    yield;
     // The entrance: a deep white canopy (1.5) with a fascia round its edge on two slender iron posts
     // (base plates and caps) standing on the apron, clear of the bench and the bike rack; a blue door
     // with steps down from the plinth, and a grounded apron with a bench.
@@ -1184,7 +1220,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       q = new T.Quaternion(),
       one = new T.Vector3(1, 1, 1);
     const parts = pieces.map(({ geometry, at, rotation = [0, 0, 0] }) =>
-      (geometry.index ? geometry.toNonIndexed() : geometry.clone()).applyMatrix4(m4.compose(new T.Vector3(...at), q.setFromEuler(new T.Euler(...rotation)), one)),
+      (geometry.index ? geometry.toNonIndexed() : copyGeometry(geometry)).applyMatrix4(m4.compose(new T.Vector3(...at), q.setFromEuler(new T.Euler(...rotation)), one)),
     );
     const m = new T.Mesh(mergeGeometries(parts)!, material(colour, kind));
     parts.forEach((p) => p.dispose());
@@ -1279,7 +1315,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     return out;
   }
 
-  function buildArchive(shell: T.Group, site: plan.Site) {
+  function* buildArchiveSteps(shell: T.Group, site: plan.Site): Steps {
     const w = site.w,
       d = site.d;
     // Red brick walls (0.45-3.65) on a rusticated, battered plinth (the rear is seen at overview),
@@ -1291,6 +1327,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     box(shell, 0, 0.5, 0, w + 0.42, 0.14, d + 0.42, palette.blonde, 'stone', { taper: 0.11 }).userData.band = true;
     box(shell, 0, 3.71, 0, w + 0.44, 0.12, d + 0.44, palette.trim, 'stone');
     block(shell, 0, 3.81, 0, w + 0.48, 0.08, d + 0.48, palette.trim, 'stone').userData.band = true; // the corona's eave shades the wall, not this
+    yield;
     // Blonde piers: fat corners, and two intermediates on the front and rear framing the hoist bay;
     // each stands on a base block, is belted by the string course (2.28-2.40) and carries a capital
     // (a necking ring, then the block) under the cornice.
@@ -1307,6 +1344,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
         block(shell, sx * 1.05, 3.37, sz * (d / 2 + 0.05), 0.5, 0.06, 0.24, palette.trim, 'stone');
         block(shell, sx * 1.05, 3.54, sz * (d / 2 + 0.06), 0.55, 0.22, 0.28, palette.trim, 'stone');
       }
+    yield;
     // The four faces (local +z out of the wall, x along it): the front (+z), the rear (seen at
     // overview, a secondary front), the south wall (+x, the ivy wall) and the north wall.
     const face = (x: number, z: number, ry: number) => {
@@ -1320,6 +1358,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       rear = face(0, -d / 2, Math.PI),
       south = face(w / 2, 0, Math.PI / 2),
       north = face(-w / 2, 0, -Math.PI / 2);
+    yield;
     // Arched, iron-framed windows. One front window is lit late (today's colour, 0.8), so the
     // chapter's subject shows a lit front all evening; the rear's middle window (the face the
     // overview sees) keeps a dim lamp all night.
@@ -1332,17 +1371,19 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       if (x === 0) pane.userData.nightLight = true;
     }
     for (const side of [south, north]) for (const z of [-0.95, 0.95]) archWindow(side, z, 1.75, 0, 0.9, 1.3);
+    yield;
     // Ivy on the south wall (seen from the overview and in the archive's chapter), over its back
     // half (this face's +x; the front is -x): it climbs from the plinth between the two arched
     // windows and round the back one, runs along the plinth under them and along under the
     // cornice, and never reaches a window (frame, sill or keystone, plus 0.06), a corner pier or
     // the cornice. Its front edge is ragged, so the front half stays bare brick.
-    ivy(south, {
+    yield* ivySteps(south, {
       areas: [[-0.5, 0, 2.03, 0.8], [-0.3, 0, 0.3, 3.6], [1.6, 0, 2.03, 3.2], [-0.7, 3.2, 2.03, 3.6]],
       keep: [[0.25, 0.87, 1.65, 3.26], [-1.65, 0.87, -0.25, 3.26], [2.03, 0, 3, 5], [-3, 0, -2.03, 5], [-3, 3.62, 3, 5]],
       plinth: { h: 0.45, proud: 0.25, batter: 0.047 },
       seed: 7,
     });
+    yield;
     // On every face: the string course on the window imposts' line (2.28-2.40, 0.07 proud) between
     // the openings and the piers' belts, and under the cornice a bed band (0.05 proud) and a dentil
     // course (0.12 blocks every 0.27 or so, 0.1 proud) between the capitals; over the door they
@@ -1370,6 +1411,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       cluster(g, course, palette.brickLight, 'stone');
       cluster(g, cornice, palette.trim, 'stone');
     }
+    yield;
     // Cast-iron rainwater goods, clear of the windows and the ivy: an eaves gutter on the cornice
     // along the north wall (tooth 0's low edge), and on the north and rear walls outlet spouts under
     // the cornice into hopper heads, with downpipes held by ears and kicked out in a shoe over the
@@ -1391,6 +1433,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       }
       cluster(g, iron, palette.metal, 'iron', false);
     }
+    yield;
     // The centre hoist bay: a double door at dock height under a fanlight, a dock with side steps,
     // the hoist beam and block, crates.
     {
@@ -1477,6 +1520,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       box(shell, 1.55, 0.3, z + 0.55, 0.6, 0.6, 0.6, palette.wood, 'wood');
       box(shell, 1.5, 0.84, z + 0.5, 0.48, 0.48, 0.48, '#b47a48', 'wood', { ry: 0.35 });
     }
+    yield;
     // A real sawtooth: three teeth across x with their ridges along z, each glazed on its tall face.
     const Wr=w+0.3, bw=Wr/3, R=1.35, f=0.15, Dr=d+0.8, rb=0.04, y0=3.85;
     // The glazing's foot and head, its run along z, and the slope.
@@ -1526,6 +1570,7 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
     cluster(shell, glazing, palette.lead, 'iron', false);
     cluster(shell, lead, palette.lead, 'iron');
     cluster(shell, collars, palette.slateLight, 'slate');
+    yield;
     // A fat stack rising through the first tooth in a lead collar dressed to the slope: a blonde
     // band, a crown corbelled out in two chunky brick courses (0.07 each, so each top catches a
     // line of light), a weathered sandstone cap with a drip and two chimney pots (the taller one's
@@ -1546,5 +1591,5 @@ export function createBuildings(ctx: TownContext, kit: Kit, nature: Nature, prop
       'pantile',
     );
   }
-  return { buildGate, buildHall, buildStudio, buildArchive };
+  return { buildGateSteps, buildHallSteps, buildStudioSteps, buildArchiveSteps };
 }

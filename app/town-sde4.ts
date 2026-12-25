@@ -2,7 +2,7 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SurfaceKind } from './city-materials';
-import { palette, hash, sstep, type TownContext } from './town-shared';
+import { palette, hash, sstep, copyGeometry, finish, type Steps, type TownContext } from './town-shared';
 import { TROPIC, TROPIC_BUILDING, TROPIC_PATHS } from './town-plan';
 import { RESIDENCE_LOOK } from './town-residence';
 import type { WindowRole } from './town-batch';
@@ -381,7 +381,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
     const tone = opts.tone ?? 0,
       mid = new T.Vector3();
     const geometries = list.map(({ geometry, matrix, shade = 1 }) => {
-      const p = (geometry.index ? geometry.toNonIndexed() : geometry.clone()).applyMatrix4(matrix);
+      const p = (geometry.index ? geometry.toNonIndexed() : copyGeometry(geometry)).applyMatrix4(matrix);
       for (const name of Object.keys(p.attributes)) if (name !== 'position' && name !== 'normal') p.deleteAttribute(name);
       p.computeBoundingBox();
       p.boundingBox!.getCenter(mid);
@@ -421,7 +421,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
     const r = Math.min(opts.bevel ?? 0.05, 0.45 * Math.min(w, h, d));
     let geometry: T.BufferGeometry = r > 0 ? roundedBox(w, h, d, r) : new T.BoxGeometry(w, h, d);
     if (opts.shade !== undefined && opts.shade !== 1) {
-      geometry = geometry.clone();
+      geometry = copyGeometry(geometry);
       geometry.setAttribute('color', new T.Float32BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 3).fill(opts.shade), 3));
     }
     const m = new T.Mesh(geometry, material(colour, kind));
@@ -771,7 +771,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
    * sea's datum); the building's frame stands at `at` in it. Then `batch(group, { place,
    * floor: () => the lawn's height })`, after the town's buildings; its panes carry their own roles.
    */
-  function buildSde4(group: T.Group, at: { x: number; y: number; z: number } = S.at): Sde4Build {
+  function* buildSde4Steps(group: T.Group, at: { x: number; y: number; z: number } = S.at): Steps<Sde4Build> {
     const frame = new T.Group();
     frame.name = 'sde4';
     frame.position.set(at.x, at.y, at.z);
@@ -841,6 +841,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       frame.add(ramp);
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The roof                                                       */
     /* -------------------------------------------------------------- */
@@ -853,6 +854,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       frame.add(rim);
       // The roof's body inside the rim, its top the membrane (a step deeper than the rim).
       solid(frame, R.x0 + R.width - 0.03, R.x1 - R.width + 0.03, R.rim + 0.03, R.top, R.z0 + R.width - 0.03, R.z1 - R.width + 0.03, L.paint, 'paint', { bevel: 0.03, shade: SH.membrane, band: true, name: 'sde4-roof' });
+      yield;
       // The dark soffit band: the roof's underside, its edge set 0.02 back under the rim, so a line
       // of shade runs under the white edge seen from every side (the photos' dark soffit). An
       // overhang to batch(): the columns' heads and the screens' tops darken up into it.
@@ -876,6 +878,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
         fr = R.frame,
         pw = (w - 2 * fr - (R.panels - 1) * R.seam) / R.panels;
       for (let r = 0; r < R.rows; r++) {
+        yield;
         const zc = zA + r * (deep + gap) + deep / 2,
           north = zc - deep / 2,
           at = placed((x0 + x1) / 2, R.top + rise, zc, tilt, 0, 0);
@@ -901,6 +904,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       }
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The columns                                                    */
     /* -------------------------------------------------------------- */
@@ -922,6 +926,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       for (const [x, z, y0, y1] of S.inner.at) bands.push({ geometry: post(S.inner.r, y1 - y0), matrix: placed(x, (y0 + y1) / 2, z), shade: SH.concrete });
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The champagne screens                                          */
     /* -------------------------------------------------------------- */
@@ -1020,6 +1025,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       }
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The slabs and their glass                                      */
     /* -------------------------------------------------------------- */
@@ -1064,7 +1070,8 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       for (let k = 0; k <= n; k++) bars.push(block(a + w * k - BAR / 2, a + w * k + BAR / 2, y0, y1, -0.02, PROUD, 0.02, g));
       bars.push(block(a - BAR / 2, b + BAR / 2, y0, s0, -0.02, PROUD, 0.02, g), block(a - BAR / 2, b + BAR / 2, h0, y1, -0.02, PROUD, 0.02, g));
     }
-    S.storeys.forEach(([y0, y1], s) => {
+    for (const [s, [y0, y1]] of S.storeys.entries()) {
+      yield;
       const G = S.glass[s],
         front = faceAt(frame, 0, G.front, 0),
         back = faceAt(frame, 0, G.back, Math.PI); // x along it runs west (-x)
@@ -1098,8 +1105,10 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
         solid(frame, CA.x0, CA.x1, CA.y0, CA.y1, E.z - 0.05, CA.z1, L.paint, 'paint', { bevel: 0.025, band: true, name: 'sde4-entrance' });
       } else glaze(front, west, G.east, y0, y1, { shade: s === 2 ? 0.9 : 1 });
       // The back: the same bays, the ground floor's spandrels solid panels.
+      yield;
       glaze(back, -G.east, -west, y0, y1, { solid: s === 0, spandrel: s === 0 ? 0.34 : 0.27 });
-    });
+    }
+    yield;
     // The slabs: a white band (an overhang to batch(): the glass under it darkens up to it) over a
     // dark underside set 0.08 in from it, a shadow line under every band; the second stepped back
     // east of its notch.
@@ -1112,6 +1121,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
     });
     // The ground floor's spandrels a step deeper under the first slab's ground glazing: no more.
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The open stair                                                 */
     /* -------------------------------------------------------------- */
@@ -1134,6 +1144,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       white.push({ geometry: prism([[x1, T0], [x1, T0 + 0.42], [x0, T1 + 0.42], [x0, nose(x0) - 0.32], [foot, T0]], 0.1, 0.02, 0), matrix: placed(0, 0, z1 - 0.1) });
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* The roof terrace's glazed box                                  */
     /* -------------------------------------------------------------- */
@@ -1148,6 +1159,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       solid(frame, X.x0 - 0.12, X.x1 + 0.12, X.top, X.cap, X.z0 - 0.12, X.z1 + 0.12, L.paint, 'paint', { bevel: 0.03, band: true, name: 'sde4-box' });
     }
 
+    yield;
     /* -------------------------------------------------------------- */
     /* Terraces: balustrades and planting                             */
     /* -------------------------------------------------------------- */
@@ -1183,6 +1195,7 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       // The roof terrace's: its front and its back.
       balustrade(west, p3.east, p3.front - K, p3.front, p3.y1);
       balustrade(west, p3.east, p3.back, p3.back + K, p3.y1);
+      yield;
       // The first floor's planter, along its rail west of the stair: leafy plants rising over the
       // rail under the slab over it, a fan, leaves spilling over the rail at one place.
       {
@@ -1211,13 +1224,15 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
         const z0 = p3.back + K + GAP,
           z1 = z0 + 0.3,
           top = p3.y1 + RAIL - 0.04;
-        S.north.forEach(([x0, x1], r) => {
+        for (const [r, [x0, x1]] of S.north.entries()) {
+          yield;
           trough(x0, x1, z0, z1, p3.y1, RAIL - 0.04);
           greenery.push(...cushion(x0 + 0.04, x1 - 0.04, z0 + 0.04, z1 - 0.04, top, 27 + r));
+          yield;
           greenery.push(...bed(x0 + 0.08, x1 - 0.08, z0, z1, top, 17 + r, { step: 0.66, scale: 0.9 }));
           const spills = x1 - x0 > 0.8 ? [x0 + 0.3, x1 - 0.35] : [(x0 + x1) / 2];
           spills.forEach((x, k) => greenery.push(...spill(x, top - 0.02, z0 + 0.12, Math.PI, (r + k) % 3, 170 + 3 * r + k, { size: 0.8, lean: 0.8, arch: 3.1 })));
-        });
+        }
       }
       // The second slab's north ledge (S.ledge): a low planter box in two runs, the middle bays
       // left clear, in the light mid-facade where every north stop sees it, leaves spilling north.
@@ -1226,7 +1241,8 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
           z1 = S.glass[1].back - 0.1,
           tall = 0.22,
           top = p2.y1 + tall;
-        S.ledge.forEach(([x0, x1], r) => {
+        for (const [r, [x0, x1]] of S.ledge.entries()) {
+          yield;
           trough(x0, x1, z0, z1, p2.y1, tall);
           greenery.push(...cushion(x0 + 0.04, x1 - 0.04, z0 + 0.04, z1 - 0.04, top, 47 + r));
           // Leafy plants turned out of the glass (their blades across the half facing north).
@@ -1236,8 +1252,9 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
             greenery.push(...rosette(x0 + 0.1 + ((x1 - x0 - 0.2) * (k + 0.5)) / n, top - 0.03, (z0 + z1) / 2, (k + r) % 3, 41 + 7 * r + k, { ...kind, size: kind.size * 0.95, turn: Math.PI, arc: 2.6 }));
           }
           [x0 + 0.35, x1 - 0.4].forEach((x, k) => greenery.push(...spill(x, top - 0.02, z0 + 0.08, Math.PI, (r + k + 1) % 3, 190 + 3 * r + k, { n: 2, size: 0.62, lean: 0.8, arch: 3.1 })));
-        });
+        }
       }
+      yield;
       // The veranda's two big planters at its south edge, the way from the ramp to the desk between
       // them (Filip walks it, on the phone: no leaf leans into it, SDE4_VERANDA's `way`): a heliconia
       // fan in the west one, its paddles spread north-south along the trough; in the east one a leafy
@@ -1254,13 +1271,19 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
       for (const [dx, k] of [[0.37, 0], [0.92, 1]]) greenery.push(...spill(ep.x0 + dx, PT + 0.04, zm + 0.07, 0, 1, 98 + k, { n: 2, size: 0.5 }));
     }
 
+    yield;
     parts(frame, white, L.paint, 'paint', { name: 'sde4-white' });
+    yield;
     parts(frame, bands, L.band, 'stone', { name: 'sde4-stone' });
     parts(frame, soffit, L.soffit, 'wood', { name: 'sde4-undersides' });
+    yield;
     parts(frame, fins, L.fin, 'paint', { tone: 0.03, name: 'sde4-fins' });
+    yield;
     parts(frame, bars, L.bar, 'paint', { shadow: false, name: 'sde4-frames' });
+    yield;
     parts(frame, pv, L.pv, 'paint', { name: 'sde4-solar' });
     parts(frame, deck, L.deck, 'wood', { tone: 0.08, name: 'sde4-deck' });
+    yield;
     // The planting: one mesh of the town's white foliage, its greens painted on.
     {
       const m = new T.Mesh(mergeGeometries(greenery)!, material('#ffffff', 'foliage'));
@@ -1284,6 +1307,6 @@ export function createSde4(ctx: TownContext, kit: Kit, _props: Props, _nature: N
     });
     return { ...sde4Plan(at), height: at.y + top };
   }
-  return { buildSde4 };
+  return { buildSde4Steps, buildSde4: (group: T.Group, at?: { x: number; y: number; z: number }) => finish(buildSde4Steps(group, at)) }; // (at once, for the checks)
 }
 export type Sde4 = ReturnType<typeof createSde4>;

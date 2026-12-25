@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SurfaceKind } from './city-materials';
 import * as plan from './town-plan';
-import { palette, type TownContext } from './town-shared';
+import { palette, copyGeometry, finish, type Steps, type TownContext } from './town-shared';
 import type { Kit } from './town-kit';
 import { mouldedBlock, type Moulding } from './town-sculpt';
 
@@ -110,7 +110,7 @@ function endBand(profile: [number, number][], a0: number, a1: number, n: number,
 /** Merge geometries (positions and normals only) into one, as one part. */
 function mergeParts(list: T.BufferGeometry[]) {
   const plain = list.map((g) => {
-    const p = g.index ? g.toNonIndexed() : g.clone();
+    const p = g.index ? g.toNonIndexed() : copyGeometry(g);
     for (const name of Object.keys(p.attributes)) if (name !== 'position' && name !== 'normal') p.deleteAttribute(name);
     if (!p.getAttribute('normal')) p.computeVertexNormals();
     return p;
@@ -609,7 +609,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
    * it two bogies with visible wheels on the rails, side frames and axle boxes. The trolley pole
    * rises aft from a sprung base on the roof board to its wheel. Nothing on it is lettered.
    */
-  function buildTram() {
+  function* buildTramSteps(): Steps<T.Group> {
     const tram = new T.Group();
     tram.name = 'tram';
     const orange = palette.tramOrange, green = palette.tram, cream = palette.tramCream,
@@ -628,6 +628,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
       { s: 0.07, y: 1.49 }, { s: 0.12, y: 1.54 }, { s: 0.19, y: 1.58 }, { s: 0.27, y: 1.605 }, { s: 0.33, y: 1.615 },
     ], green, 'enamel', 10); // domed roof
     part(tram, stadium(0.25, 1.2, [{ s: 0.02, y: 1.58 }, { s: 0, y: 1.6 }, { s: 0, y: 1.66, sharp: true }, { s: 0.035, y: 1.69 }], 6), cream, 'enamel'); // roof board
+    yield;
     // Glazing: one wrap-round band behind the posts, and the doors' lights, as one pane.
     const glass: T.BufferGeometry[] = [stadium(R, hz, [{ s: 0.11, y: 0.92 }, { s: 0.11, y: 1.31 }], 10)];
     // Window posts on the glazing's face (0.49 out): three bays a side between the doors, three
@@ -642,6 +643,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
         posts.push(placed(post(), rg * nx, 0, ez * az + rg * nz, Math.atan2(nx, nz)));
       }
     part(tram, mergeParts(posts), cream, 'enamel');
+    yield;
     // Doors at the four corners: a cream frame, a green leaf with a big light over a panel, a dark step.
     const frames: T.BufferGeometry[] = [], leaves: T.BufferGeometry[] = [], steps: T.BufferGeometry[] = [];
     for (const sx of [-1, 1])
@@ -675,6 +677,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
     part(tram, mergeParts(hoods), green, 'enamel');
     part(tram, mergeParts(blinds), cream, 'enamel');
     part(tram, mergeParts(dark), UNDERGEAR, 'enamel');
+    yield;
     // Bogies: per bogie, the wheels on the rails, side frames outside them with an axle box over
     // each axle and a spring plank between, and a bolster under the body.
     for (const ez of [-1, 1]) {
@@ -691,6 +694,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
       part(tram, mergeParts(gear), UNDERGEAR, 'iron');
     }
     part(tram, mergeParts(steps), UNDERGEAR, 'iron');
+    yield;
     // The trolley pole: a sprung base on the roof board, the pole rising aft, the trolley head and wheel.
     const foot = new T.Vector3(0, 1.79, 0.45), head = new T.Vector3(0, 2.33, -0.72), along = head.clone().sub(foot).normalize();
     const pole = [
@@ -725,7 +729,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
    * lantern; fish boxes in the bows, a locker at the stern and tyre-dark fenders over the sides. No
    * name, no number. Parts of a colour merge before batching, so the boat keeps its batched meshes.
    */
-  function buildBoat() {
+  function* buildBoatSteps(): Steps<T.Group> {
     const boat = new T.Group();
     boat.name = 'harbour-boat';
     const red = palette.boat, cream = palette.tramCream, wood = palette.wood, dark = palette.woodDark,
@@ -751,6 +755,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
     const bulwarks = new T.BufferGeometry();
     bulwarks.setAttribute('position', new T.Float32BufferAttribute(lining, 3));
     bulwarks.computeVertexNormals();
+    yield;
     // The cap rail and the rubbing strake: closed tubes round the sheer and round the deck line.
     const loop = (y: (z: number) => number, x: (z: number) => number, aft = 0) => {
       const zs = [BOAT.stern + aft, BOAT.stern + aft + 0.05, ...boatStations.slice(1, -1)],
@@ -775,6 +780,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
     part(boat, mouldedBlock(wx, wd, [{ s: 0, y: 0.5 }, { s: 0, y: 1.12 }, { s: -0.012, y: 1.14 }], 0.04, 3).translate(0, 0, wz), cream, 'enamel');
     part(boat, mouldedBlock(wx, wd, [{ s: -0.025, y: BOAT.deck }, { s: -0.025, y: 0.51, sharp: true }, { s: 0, y: 0.53 }], 0.05, 3).translate(0, 0, wz), dark, 'wood');
     part(boat, mouldedBlock(wx + 0.08, wd + 0.08, [{ s: 0.06, y: 1.12 }, { s: 0.01, y: 1.15 }, { s: 0, y: 1.17 }, { s: 0, y: 1.2, sharp: true }, { s: 0.035, y: 1.235 }, { s: 0.09, y: 1.25 }], 0.12, 3).translate(0, 0, wz), red, 'enamel');
+    yield;
     // Windows (a red frame round a glass pane set into the wall) and the doors.
     const frames: T.BufferGeometry[] = [], panes: T.BufferGeometry[] = [], leaves: T.BufferGeometry[] = [];
     const glazed = (x: number, y: number, z: number, ry: number, w: number, h: number) => {
@@ -807,6 +813,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
     part(boat, mergeParts([turn([[0.17, 0.6], [0.168, 0.64], [0.156, 0.68], [0.146, 1.3]]), turn([[0.141, 1.42], [0.139, 1.5]])]), cream, 'enamel');
     part(boat, turn([[0.144, 1.29], [0.156, 1.3], [0.156, 1.42], [0.141, 1.43]]), red, 'enamel');
     part(boat, turn([[0.14, 1.49], [0.146, 1.5], [0.146, 1.58], [0.158, 1.6], [0.158, 1.62], [0.125, 1.62], [0.112, 1.595], [0, 1.59]]), UNDERGEAR, 'enamel'); // sooted inside
+    yield;
     // The hold: a teak coaming under a domed tarpaulin, battened along its sides and lashed across.
     const hz = 0.43, hd = 0.42, hw = 0.37;
     part(boat, mouldedBlock(hw, hd, [{ s: 0, y: BOAT.deck }, { s: 0, y: 0.58, sharp: true }, { s: -0.02, y: 0.6 }, { s: 0, y: 0.62 }], 0.05, 3).translate(0, 0, hz), dark, 'wood');
@@ -837,6 +844,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
       new T.CylinderGeometry(0.092, 0.092, 0.07, 14).rotateZ(Math.PI / 2).translate(0.085, 0.6, kz),
     ]), UNDERGEAR, 'paint');
     part(boat, new T.CylinderGeometry(0.075, 0.075, 0.12, 14).rotateZ(Math.PI / 2).translate(0, 0.6, kz), palette.rope, 'paint', true); // the drum's rope
+    yield;
     // The mast, its crosstree and cap, the derrick boom over the hatch and the stemhead.
     const top = new T.Vector3(0, 2.2, mz), goose = new T.Vector3(0, 0.8, mz - 0.06), boomEnd = new T.Vector3(0, 1.0, 0.22);
     const boom = boomEnd.clone().sub(goose);
@@ -857,6 +865,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
       ...[-1, 1].map((sx) => wire(new T.Vector3(0, 1.9, mz), new T.Vector3(sx * capX(mz - 0.25), boatSheer(mz - 0.25), mz - 0.25))), // shrouds, into the cap rail
       wire(top.clone().setY(2.08), boomEnd.clone().add(new T.Vector3(0, 0.03, 0))),
     ]), '#7d8288', 'paint', true);
+    yield;
     // Fish boxes in the bows, a locker at the stern, fenders over the sides.
     part(boat, mergeParts([
       new RoundedBoxGeometry(0.26, 0.14, 0.24, 1, 0.03).rotateY(0.1).translate(0.1, BOAT.deck + 0.07, 1.48),
@@ -905,7 +914,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
    * it batches as two meshes (its enamel and its glass, the cabin's and the cockpit's panes in one)
    * besides the three lenses.
    */
-  function buildPlane() {
+  function* buildPlaneSteps(): Steps<T.Group> {
     const plane = new T.Group();
     plane.name = 'plane';
     const P = plan.PLANE,
@@ -954,6 +963,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
           list.n.push(0, 0, -1);
         }
     }
+    yield;
     // The forward doors, either side, raised 0.012 off the skin in the livery's colours, each with a
     // small light at the windows' height; the port one is where the jet bridge's bellows meet it.
     for (const side of [1, -1]) {
@@ -993,6 +1003,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
     add(cream, foil([wing(-P.span / 2), wing(0), wing(P.span / 2)], across));
     add(cream, foil([tailplane(-0.8), tailplane(0), tailplane(0.8)], across));
     add(orange, foil([fin(root), fin(P.fin)], (at, z, x) => new T.Vector3(x, at, z), 0.5));
+    yield;
     // The engines, under the wings: a nacelle turned about its axis (the exhaust's plug and nozzle
     // dark, the cowl green, the intake's lip cream, curling in to the dark fan face and its
     // spinner), on a cream pylon.
@@ -1020,6 +1031,7 @@ export function createMovers(ctx: TownContext, kit: Kit) {
     for (const w of [-1, 1]) wheel(w * 0.075, 0.085, 0.06, P.nose);
     for (const [colour, list] of parts) part(plane, mergeParts(list), colour, 'enamel');
     part(plane, mergeParts(glass), palette.glass, 'glass');
+    yield;
     // The cockpit's glazing: the same glass (it batches into the cabin's mesh) on a pane and a light of its own.
     part(plane, mergeParts(screen), palette.glass, 'glass').userData.window = 'cockpit';
     // The navigation lights: steady lenses lit by their own emissive, kept apart from the batch.
@@ -1092,5 +1104,10 @@ export function createMovers(ctx: TownContext, kit: Kit) {
     }
     return bike;
   }
-  return { hotAirBalloon, buildTram, buildBoat, buildPlane, bicycle };
+  return {
+    hotAirBalloon, buildTramSteps, buildBoatSteps, buildPlaneSteps, bicycle,
+    // Each at once, for the checks.
+    buildBoat: () => finish(buildBoatSteps()),
+    buildPlane: () => finish(buildPlaneSteps()),
+  };
 }

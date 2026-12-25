@@ -3,7 +3,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import type { SurfaceKind } from './city-materials';
 import * as plan from './town-plan';
 import type { Season } from './glasgow-sun';
-import { palette, hash, sstep, mix, type TownContext } from './town-shared';
+import { palette, hash, sstep, mix, copyGeometry, type Steps, type TownContext } from './town-shared';
 import type { Kit } from './town-kit';
 
 /* ------------------------------------------------------------------ */
@@ -131,7 +131,7 @@ export type BuiltClump = { geo: T.BufferGeometry; lump: Float32Array; clump: Clu
  */
 function clumpGeometry(c: Clump): BuiltClump {
   const sy = c.sy ?? 0.85, amp = c.amp ?? 0.1, K = c.florets ?? 9, droop = c.droop ?? 0, sag = c.sag ?? 0,
-    geo = unitBall(c.detail ?? 2).clone(),
+    geo = copyGeometry(unitBall(c.detail ?? 2)),
     p = geo.getAttribute('position'),
     lump = new Float32Array(p.count),
     h = (n: number) => hash(c.seed * 13.7 + n),
@@ -368,7 +368,7 @@ const fruitBlob = (() => { const g = new T.IcosahedronGeometry(1, 0); g.setAttri
 function fruit(sprays: Clump[], s: number, index: number, f: TreeFruit) {
   const base = new T.Color(f.colour), c = new T.Color(), parts: T.BufferGeometry[] = [];
   const blob = (shape: T.BufferGeometry, x: number, y: number, z: number, r: number, squash: number, value: number) => {
-    const g = shape.clone().scale(r, r * squash, r).translate(x, y, z), n = g.getAttribute('position').count;
+    const g = copyGeometry(shape).scale(r, r * squash, r).translate(x, y, z), n = g.getAttribute('position').count;
     c.copy(base).multiplyScalar(value);
     g.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: n }, () => [c.r, c.g, c.b]).flat(), 3));
     parts.push(g);
@@ -597,7 +597,7 @@ const bloomGeometry = (() => { const g = new T.IcosahedronGeometry(0.1, 0); g.se
  * Keep `bottom` near 0.9: the batch bake already darkens every base towards the ground.
  */
 export function bakeRamp(m: T.Mesh, colour: string, bottom: number, top: number, tint = colour, amount = 0) {
-  const geo = (m.geometry = (m.geometry as T.BufferGeometry).clone()); geo.computeBoundingBox();
+  const geo = (m.geometry = copyGeometry(m.geometry as T.BufferGeometry)); geo.computeBoundingBox();
   const { min, max } = geo.boundingBox!, p = geo.getAttribute('position'), n = geo.getAttribute('normal');
   const a = new T.Color(colour), b = new T.Color(tint), c = new T.Color(), out = new Float32Array(p.count * 3);
   for (let i = 0; i < p.count; i++) {
@@ -770,7 +770,7 @@ export function createNature(ctx: TownContext, kit: Kit) {
         r = 0.05 + 0.035 * hash(index * 23 + k * 1.9),
         x = drift.x + Math.cos(a) * f * rimAt(a),
         z = drift.z + Math.sin(a) * f * rimAt(a),
-        geo = shoot.clone();
+        geo = copyGeometry(shoot);
       geo.rotateY(hash(index * 29 + k) * Math.PI);
       geo.scale(r, r * 0.55, r);
       geo.translate(x, ground(x, z) + lift(f) - 0.012, z);
@@ -826,10 +826,14 @@ export function createNature(ctx: TownContext, kit: Kit) {
     return t;
   }
   /** Moorland on the outskirts: heather drifts on the hills, two clumps of thistles by the paddock. */
-  function moorland(g: T.Object3D, trees: plan.TreeSpec[]) {
-    plan.heatherPlan(trees).forEach((drift, i) => heatherDrift(g, drift, i));
+  function* moorlandSteps(g: T.Object3D, trees: plan.TreeSpec[]): Steps {
+    for (const [i, drift] of plan.heatherPlan(trees).entries()) {
+      yield;
+      heatherDrift(g, drift, i);
+    }
+    yield;
     plan.thistles.forEach(([x, z], i) => thistle(g, x, z, 31 + i * 7));
   }
-  return { tree, bloom, hedge, flowerBed, topiary, heatherDrift, thistle, moorland };
+  return { tree, bloom, hedge, flowerBed, topiary, heatherDrift, thistle, moorlandSteps };
 }
 export type Nature = ReturnType<typeof createNature>;

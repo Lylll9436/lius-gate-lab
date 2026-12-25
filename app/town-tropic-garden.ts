@@ -3,11 +3,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { SurfaceKind } from './city-materials';
 import { taper } from './city-people';
-import { palette, hash, sstep, mix, type TownContext } from './town-shared';
+import { palette, hash, sstep, mix, finish, type Steps, type TownContext } from './town-shared';
 import * as plan from './town-plan';
 import { saucerPieces, type ChinaLook } from './figure-rig';
 import { sde4Plan, type Sde4Plan } from './town-sde4';
-import { tropicGroundAt, tropicLampPools, tropicLampSpots } from './town-tropic';
+import { tropicGroundAt, tropicLampPoolsSteps, tropicLampSpots } from './town-tropic';
 import { FILIP_CAFE, FILIP_CHAIR, FILIP_DESK, FILIP_SITE } from './tropic-figure';
 import type { Kit } from './town-kit';
 import { crown, mergeCrown, noise3, paintCrown, trunkTube, type Look as CrownLook } from './town-nature';
@@ -555,7 +555,7 @@ type LeafyLook = { body: string; body2: string; under: string; lit: string };
  * out along the normal meets more of it) and between florets, mottled a little between its two tones.
  * Returns the geometry (position, normal, colour), its field (negative inside) and its top.
  */
-function leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: number; round: number; pitch: number; reach: number; amp: number; level: number; soften: number; look: LeafyLook; y0: number; y1: number; seed: number }) {
+function* leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: number; round: number; pitch: number; reach: number; amp: number; level: number; soften: number; look: LeafyLook; y0: number; y1: number; seed: number }): Steps<{ geometry: T.BufferGeometry; field: (x: number, y: number, z: number) => number; top: number }> {
   const lo = [Infinity, Infinity, Infinity],
     hi = [-Infinity, -Infinity, -Infinity];
   for (const { c, r } of lobes) {
@@ -568,9 +568,13 @@ function leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: numb
   const { grid, fillet, seed } = o,
     pad = fillet + 3 * grid,
     s = sculpt([lo[0] - pad, o.floor - 3 * grid, lo[2] - pad], [hi[0] + pad, hi[1] + pad, hi[2] + pad], grid);
-  lobes.forEach(({ c, r, rot }, i) => s.add(ellipsoid(c, r, rot), i === 0 ? 0 : fillet));
+  for (const [i, { c, r, rot }] of lobes.entries()) {
+    s.add(ellipsoid(c, r, rot), i === 0 ? 0 : fillet);
+    if (i % 4 === 3) yield;
+  }
   s.cut(roundBox([(lo[0] + hi[0]) / 2, o.floor - 2, (lo[2] + hi[2]) / 2], [hi[0] - lo[0] + 4, 2, hi[2] - lo[2] + 4], 0), o.round);
-  const geometry = s.mesh(),
+  yield;
+  const geometry = yield* s.meshSteps(),
     p = geometry.getAttribute('position'),
     n = geometry.getAttribute('normal'),
     count = p.count,
@@ -594,6 +598,7 @@ function leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: numb
     at = new T.Vector3(),
     was = new T.Vector3();
   for (let v = 0; v < count; v++) {
+    if (v % 512 === 511) yield;
     at.fromBufferAttribute(p, v);
     const gi = Math.floor(at.x / pitch),
       gj = Math.floor(at.y / pitch),
@@ -615,7 +620,9 @@ function leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: numb
     lump[v] = l;
     p.setXYZ(v, at.x + form[v * 3] * push, at.y + form[v * 3 + 1] * push, at.z + form[v * 3 + 2] * push);
   }
+  yield;
   geometry.computeVertexNormals();
+  yield;
   for (let v = 0; v < count; v++) {
     at.fromBufferAttribute(n, v).lerp(was.fromArray(form, v * 3), o.soften).normalize();
     n.setXYZ(v, at.x, at.y, at.z);
@@ -623,12 +630,15 @@ function leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: numb
   const colour = new Float32Array(count * 3),
     c = new T.Color(),
     body = new T.Color(),
+    body1 = new T.Color(o.look.body),
+    body2 = new T.Color(o.look.body2),
     under = new T.Color(o.look.under),
     lit = new T.Color(o.look.lit),
     step = 2.2 * grid;
   let top = -Infinity;
   for (let v = 0; v < count; v++) top = Math.max(top, p.getY(v));
   for (let v = 0; v < count; v++) {
+    if (v % 512 === 511) yield;
     const x = p.getX(v),
       y = p.getY(v),
       z = p.getZ(v),
@@ -637,7 +647,7 @@ function leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: numb
       open = sstep(s.exact(x + n.getX(v) * step, y + ny * step, z + n.getZ(v) * step) / step, 0.3, 0.95),
       up = 0.35 * sstep((y - o.y0) / (o.y1 - o.y0), 0.05, 0.85) + 0.65 * sstep(ny, -0.45, 0.85),
       mottle = noise3(x * 0.8 + seed, y * 0.8, z * 0.8 - seed);
-    body.set(o.look.body).lerp(c.set(o.look.body2), sstep(mottle, 0.3, 0.7));
+    body.copy(body1).lerp(body2, sstep(mottle, 0.3, 0.7));
     c.copy(body).lerp(under, 0.55 * (1 - up)).lerp(lit, 0.5 * sstep(up, 0.5, 1) * Math.max(0, ny));
     c.multiplyScalar(mix(0.6, 1.05, up) * mix(0.78, 1, open) * mix(0.84, 1.04, sstep(lump[v], 0.25, 0.95)) * (0.97 + 0.06 * noise3(x * 2.4 - seed, y * 2.4, z * 2.4)));
     c.toArray(colour, v * 3);
@@ -649,6 +659,7 @@ function leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: numb
 /* ------------------------------------------------------------------ */
 /* The garden kit                                                      */
 /* ------------------------------------------------------------------ */
+type BedOptions = { line: [number, number][]; width: number; height: number; seed: number; ground: (x: number, z: number) => number; taper?: number; leaves?: { toward: number; spread: number } | null };
 export function createTropicGarden(ctx: TownContext, kit: Kit) {
   const { material, lamps } = ctx;
   const { chamfered } = kit;
@@ -687,7 +698,7 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
    * `userData.crown` gives the crown's middle (x, z), radius, underside, top and bay bearing; and
    * `userData.limbs` each limb's tip (x, y, z), its radius there and how deep inside the canopy it is.
    */
-  function rainTree({ size = 'big' as RainTreeSize, seed = 1, facing = 0 } = {}) {
+  function* rainTreeSteps({ size = 'big' as RainTreeSize, seed = 1, facing = 0 } = {}): Steps<T.Group> {
     const S = RAIN_TREE[size],
       C = RAIN_CROWN,
       g = new T.Group();
@@ -745,10 +756,12 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
       tips.push({ at: points[4], r: radii[4] });
     }
     mesh(g, merged(limbs), 'bark', 'tropic-rain-wood', ['rainBark', 'rainLimb']);
+    yield;
     // The crown.
     const cx = fx,
       cz = fz,
-      { geometry, field } = canopy(size, seed, cx, cz, U, H, R, facing);
+      { geometry, field } = yield* canopy(size, seed, cx, cz, U, H, R, facing);
+    yield;
     mesh(g, geometry, 'foliage', 'tropic-rain-crown', ['rainBody', 'rainBody2', 'rainLit', 'rainUnder']);
     // Ferns on the limbs near the fork, on their upper side.
     const ferns: T.BufferGeometry[] = [];
@@ -769,7 +782,7 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
    * it but its underside (leafyMass); painted by which way it faces, deeper in its valleys and mottled a
    * little. Its top is exactly H. Returns the geometry and the field (negative inside), for the limbs' tips.
    */
-  function canopy(size: RainTreeSize, seed: number, cx: number, cz: number, U: number, H: number, R: number, facing: number) {
+  function* canopy(size: RainTreeSize, seed: number, cx: number, cz: number, U: number, H: number, R: number, facing: number): Steps<{ geometry: T.BufferGeometry; field: (x: number, y: number, z: number) => number }> {
     const C = RAIN_CROWN,
       th = H - U,
       h = (n: number) => hash(seed * 29.17 + n * 4.13),
@@ -792,7 +805,7 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
       lobe(a, R - r - C.bay.depth * R * b, U + E.y * th + C.bay.lift * th * b + 0.04 * th * (h(70 + k) - 0.5), r, E.half * th * (1 - 0.1 * b));
     }
     const F = C.florets,
-      { geometry, field, top } = leafyMass(lobes, {
+      { geometry, field, top } = yield* leafyMass(lobes, {
         fillet: C.fillet * R,
         grid: C.grid[size],
         floor: U,
@@ -1104,7 +1117,7 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
    * within `leaves`' spread either side of its bearing `toward` (from +x toward +z), away from what it
    * stands against; none where it has no room (null).
    */
-  function bedGeometry({ line, width, height, seed, ground, taper = 0, leaves: fan = { toward: 0, spread: Math.PI } }: { line: [number, number][]; width: number; height: number; seed: number; ground: (x: number, z: number) => number; taper?: number; leaves?: { toward: number; spread: number } | null }) {
+  function* bedGeometrySteps({ line, width, height, seed, ground, taper = 0, leaves: fan = { toward: 0, spread: Math.PI } }: BedOptions): Steps<T.BufferGeometry> {
     const h = (n: number) => hash(seed * 5.37 + n * 2.71),
       B = SHRUB_BED,
       [a, b] = [line[0], line[line.length - 1]],
@@ -1144,13 +1157,14 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
       lobes.push({ c: [x, y + height * end * rise * vh - tall, z], r: [across * (n > 1 ? 1.06 : 1), tall, across], rot: [0, -turn, 0] });
     }
     const F = B.florets,
-      mass = leafyMass(lobes, { fillet: W ? W.fillet : B.fillet, grid: W ? W.grid : B.grid, floor: floor - B.sink, round: B.round, pitch: F.pitch, reach: F.reach, amp: F.amp, level: F.level, soften: F.soften, look: { body: L.shrub, body2: L.shrub2, under: L.shrubUnder, lit: L.shrubLit }, y0: floor, y1: roof, seed }).geometry,
+      mass = (yield* leafyMass(lobes, { fillet: W ? W.fillet : B.fillet, grid: W ? W.grid : B.grid, floor: floor - B.sink, round: B.round, pitch: F.pitch, reach: F.reach, amp: F.amp, level: F.level, soften: F.soften, look: { body: L.shrub, body2: L.shrub2, under: L.shrubUnder, lit: L.shrubLit }, y0: floor, y1: roof, seed })).geometry,
       // Tufts of the shrubs' own leaves standing up and out of its top, along its line and staggered
       // either side of it, so it reads as massed leafy shrubs, not a clipped hedge or smooth putty.
       leaves: T.BufferGeometry[] = [mass],
       U = B.tuft,
       count = fan ? Math.max(1, Math.round((length + width) / U.every)) : 0,
       us = [0, 0.45, 1];
+    yield;
     for (let k = 0; k < count; k++) {
       const t = count === 1 ? 0.5 : (k + 0.5) / count,
         // (On a wide bed each tuft stands on the lobe nearest its place, sunk into that lobe's own top,
@@ -1535,7 +1549,7 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
     return g;
   }
 
-  function tropicGarden(g: T.Object3D, site: TropicSite) {
+  function* tropicGardenSteps(g: T.Object3D, site: TropicSite) {
     const G = TROPIC_GARDEN,
       B = site.building ?? G.building,
       ground = site.ground,
@@ -1554,19 +1568,30 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
         if (onFoot || byColumn) skipped.push(`${name} at ${x}, ${z}`);
         return !onFoot && !byColumn;
       };
-    for (const t of G.rainTrees) stand(rainTree({ size: t.size, seed: t.seed, facing: facing(t.ry) }), t.x, t.z, t.ry, ground(t.x, t.z) - 0.04);
+    for (const t of G.rainTrees) {
+      stand(yield* rainTreeSteps({ size: t.size, seed: t.seed, facing: facing(t.ry) }), t.x, t.z, t.ry, ground(t.x, t.z) - 0.04);
+      yield;
+    }
     for (const p of G.palms) {
       const { x, z, toward } = palmAt(p);
       stand(coconutPalm({ height: p.height, lean: p.lean, seed: p.seed }), x, z, -toward, ground(x, z) - 0.05);
+      yield;
     }
-    G.frangipani.forEach((f) => stand(frangipani({ seed: f.seed, height: f.height }), f.x, f.z, f.ry, ground(f.x, f.z) - 0.04));
+    for (const f of G.frangipani) {
+      stand(frangipani({ seed: f.seed, height: f.height }), f.x, f.z, f.ry, ground(f.x, f.z) - 0.04);
+      yield;
+    }
     const shrubs = new T.Group();
     shrubs.name = 'tropic-shrubs';
     g.add(shrubs);
     const leafy: T.BufferGeometry[] = [];
-    for (const bed of G.beds) if (bed.line.every(([x, z]) => clear('bed', x, z, bed.width / 2))) leafy.push(bedGeometry({ ...bed, ground }));
+    for (const bed of G.beds) {
+      if (bed.line.every(([x, z]) => clear('bed', x, z, bed.width / 2))) leafy.push(yield* bedGeometrySteps({ ...bed, ground }));
+      yield;
+    }
     for (const f of G.fans) if (clear('fan', f.x, f.z, 0.3)) leafy.push(fanGeometry({ height: f.height, seed: f.seed }).rotateY(-f.ry).translate(f.x, ground(f.x, f.z) - 0.03, f.z));
     mesh(shrubs, merged(leafy), 'foliage', 'tropic-shrubs-leaves', ['shrub', 'shrub2', 'shrubLit', 'shrubUnder', 'fan', 'fanLit']);
+    yield;
     // A plaza only where the land builds no court of its own.
     if (site.plaza) {
       const { x: px, z: pz, steps } = site.plaza;
@@ -1577,6 +1602,7 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
     const C = site.cafe ?? B.cafe,
       cafeFloor = ground(C.x, C.z) + plan.TROPIC_PATHS.lift,
       cafe = stand(cafeSet(), C.x, C.z, C.heading - Math.PI / 2, cafeFloor);
+    yield;
     // The walks' timber: the landing at the bay walk's end and the seat's bench.
     g.add(walkTimber(ground));
     // The desk on the veranda: its middle on SDE4's desk anchor, on the deck.
@@ -1586,15 +1612,18 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
     // their pools on the land's lawn and paving as it was laid (site.land; town-tropic's
     // tropicLampPools): the lawn's one mesh in the garden's frame (flat ground, casting nothing, going
     // and coming with the island as the garden does), the paving's a wash on its own vertices.
+    yield;
     const spots = tropicLampSpots();
     g.add(tropicLamps(spots, ground));
     const P = plan.TROPIC,
       lawn = site.land?.getObjectByName('tropic-lawn'),
       paving = site.land?.getObjectByName('tropic-paths');
     if (lawn instanceof T.Mesh) {
-      const pools = tropicLampPools(material, lawn, paving instanceof T.Mesh ? [paving] : [], spots.map((s) => [s.x + P.x, s.z + P.z]));
+      yield;
+      const pools = yield* tropicLampPoolsSteps(material, lawn, paving instanceof T.Mesh ? [paving] : [], spots.map((s) => [s.x + P.x, s.z + P.z]));
       mesh(g, pools.geometry.translate(-P.x, 0, -P.z), 'bark', 'tropic-lamp-pools', [], { shadow: false, ground: true }).userData.washed = pools.washed;
     }
+    yield;
     g.updateMatrixWorld(true);
     const world = (o: T.Object3D, [x, y, z]: V3) => new T.Vector3(x, y, z).applyMatrix4(new T.Matrix4().copy(g.matrixWorld).invert().multiply(o.matrixWorld)),
       seatOf = (o: T.Object3D, s: { x: number; z: number; heading: number }) => {
@@ -1610,7 +1639,13 @@ export function createTropicGarden(ctx: TownContext, kit: Kit) {
     };
   }
 
-  return { rainTree, coconutPalm, frangipani, shrubGeometry, bedGeometry, fanGeometry, plaza, laptop, cafeSet, deskSet, walkTimber, tropicGarden };
+  return {
+    coconutPalm, frangipani, shrubGeometry, fanGeometry, plaza, laptop, cafeSet, deskSet, walkTimber, tropicGardenSteps,
+    // Each at once, for the checks.
+    rainTree: (options?: Parameters<typeof rainTreeSteps>[0]) => finish(rainTreeSteps(options)),
+    bedGeometry: (options: BedOptions) => finish(bedGeometrySteps(options)),
+    tropicGarden: (g: T.Object3D, site: TropicSite) => finish(tropicGardenSteps(g, site)),
+  };
 }
 export type TropicGarden = ReturnType<typeof createTropicGarden>;
 

@@ -2,12 +2,12 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LAWN_TINT, WASH_PEAK, type SurfaceKind } from './city-materials';
 import * as plan from './town-plan';
-import { palette, hash, type TownContext } from './town-shared';
+import { palette, hash, type Steps, type TownContext } from './town-shared';
 import { noise3, roundBox, roundCone, sculpt, type Shape } from './town-sculpt';
 import { BLOOMS, type Nature } from './town-nature';
 import type { Props } from './town-props';
 import { FALL, boulder, type SkyGarden } from './town-sky-garden';
-import { createAlison, poseAlison } from './sky-figure';
+import { createAlisonSteps, poseAlison } from './sky-figure';
 import { figureClock } from './figure-rig';
 
 /**
@@ -774,7 +774,7 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
    * leave, city-materials' LAWN_TINT; the gravel's plain), each vertex carrying the nearer lamp's
    * wash. As flat ground (`ground`) it takes no contact shade; it casts nothing.
    */
-  function lampPools(g: T.Object3D) {
+  function* lampPoolsSteps(g: T.Object3D): Steps {
     const P = SKY_POOL,
       lamps = plan.SKY_LAMPS,
       reach = P.r + P.cell,
@@ -819,8 +819,9 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
           w: [P.strength, 0, WASH_PEAK + (POOL_EDGE - WASH_PEAK) * Math.min(1, d / P.r), -1],
         };
       },
-      lay = (tris: { a: plan.XZ; b: plan.XZ; c: plan.XZ; tone?: T.Color }[], lift: number) => {
-        for (const { a, b, c, tone } of tris) {
+      lay = function* (tris: { a: plan.XZ; b: plan.XZ; c: plan.XZ; tone?: T.Color }[], lift: number): Steps {
+        for (const [t, { a, b, c, tone }] of tris.entries()) {
+          if (t % 512 === 511) yield;
           // Only the triangles whose box comes within a pool's reach of a lamp.
           const x0 = Math.min(a[0], b[0], c[0]),
             x1 = Math.max(a[0], b[0], c[0]),
@@ -846,10 +847,12 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
                   wash.push(...v.w);
                 }
               }
+          if (t % 8 === 0) yield;
         }
       };
-    lay(deck.lawn, P.lift);
-    lay(deck.gravel, plan.SKY_PATHS.lift + P.lift);
+    yield* lay(deck.lawn, P.lift);
+    yield* lay(deck.gravel, plan.SKY_PATHS.lift + P.lift);
+    yield;
     const geometry = new T.BufferGeometry();
     geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
     geometry.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
@@ -863,14 +866,15 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
    * where it faces the sky and a shade darker low down, with the rock's faint broad mottle. Its buried
    * foot (the cut under the lawn) is left out.
    */
-  function outcrop(g: T.Object3D) {
+  function* outcropSteps(g: T.Object3D): Steps {
     const O = SKY_OUTCROP_SHAPE,
       P = plan.SKY_OUTCROP,
       reach = 1.2,
       s = sculpt([-reach, -O.sink - 2 * O.grid, -reach], [reach, 0.7, reach], O.grid);
     O.lumps.forEach((l, k) => s.add(roundBox(l.c, l.h, l.round, l.rot), k ? O.fillet : 0));
     s.cut(roundBox([0, -O.sink - 2, 0], [reach + 1, 2, reach + 1], 0), O.fillet / 2);
-    const geometry = s.mesh(),
+    yield;
+    const geometry = yield* s.meshSteps(),
       p = geometry.getAttribute('position'),
       n = geometry.getAttribute('normal'),
       tones = new Float32Array(p.count * 3),
@@ -878,6 +882,7 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
       c = new T.Color(),
       step = T.MathUtils.smoothstep;
     for (let i = 0; i < p.count; i++) {
+      if (i % 512 === 511) yield;
       const x = p.getX(i),
         y = p.getY(i),
         z = p.getZ(i),
@@ -952,22 +957,39 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
    *   outcrop of the rock's own grey through the turf of the south-west lawn.
    * - The two short falls, the clouds and the floating rocks.
    */
-  function skyGarden(land: T.Group) {
+  function* skyGardenSteps(land: T.Group): Steps {
     const s = skySlots();
     standAt(land, s.tea, 'sky-tea').add(garden.teaTable());
+    yield;
     standAt(land, s.telescope, 'sky-telescope').add(garden.telescope({ eyepiece: s.telescope.eyepiece, tilt: s.telescope.tilt }));
     props.bench(land, s.bench.x, s.bench.y, s.bench.z, s.bench.ry).name = 'sky-bench';
+    yield;
     const tree = nature.tree(land, { x: s.tree.x, z: s.tree.z, size: s.tree.size, kind: s.tree.kind, id: 'sky-tree' }, SKY_TREE_SEED);
     tree.name = 'sky-tree';
     tree.position.y = s.tree.y;
-    s.borders.forEach((b, k) => skyBorder(nature, land, b, k));
+    for (const [k, b] of s.borders.entries()) {
+      yield;
+      skyBorder(nature, land, b, k);
+    }
+    yield;
     standAt(land, s.lamps, 'sky-lamps').add(garden.gardenLamps(s.lamps.spots));
     for (const u of s.urns) standAt(land, u, 'sky-urn').add(garden.urn({ planted: true }));
-    outcrop(land);
-    s.falls.forEach((f, k) => standAt(land, f, 'sky-fall').add(garden.fall({ rise: f.rise, seed: k + 1 })));
+    yield;
+    yield* outcropSteps(land);
+    for (const [k, f] of s.falls.entries()) {
+      yield;
+      standAt(land, f, 'sky-fall').add(yield* garden.fallSteps({ rise: f.rise, seed: k + 1 }));
+    }
+    yield;
     notchRocks(land);
-    for (const c of s.clouds) standAt(land, c, 'sky-cloud').add(garden.cloud({ size: c.size, seed: c.seed }));
-    for (const r of s.rocks) standAt(land, r, 'sky-float').add(garden.floatingRock({ size: r.size, seed: r.seed }));
+    for (const c of s.clouds) {
+      yield;
+      standAt(land, c, 'sky-cloud').add(yield* garden.cloudSteps({ size: c.size, seed: c.seed }));
+    }
+    for (const r of s.rocks) {
+      yield;
+      standAt(land, r, 'sky-float').add(garden.floatingRock({ size: r.size, seed: r.seed }));
+    }
   }
   /** A group in g at a slot (see skySlots), for a garden piece built in its own frame. */
   function standAt(g: T.Object3D, slot: SkySlot, name: string) {
@@ -981,10 +1003,12 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
   /** The ground skyGround laid, for the lamps' pools (laid over it in the 'sky rock' phase). */
   let deckLand: T.Group | null = null;
   /** The island's ground, in its own group (the town's `sky.land`): the lawn, the paths and the garden. */
-  function skyGround(land: T.Group) {
+  function* skyGroundSteps(land: T.Group): Steps {
     lawn(land);
+    yield;
     paths(land);
-    skyGarden(land);
+    yield;
+    yield* skyGardenSteps(land);
     deckLand = land;
   }
 
@@ -1064,7 +1088,7 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
    * where they face the sky and a shade darker where they go into the earth and where they meet one
    * another; a faint broad mottle over both. Whatever faces down takes the sea's light thrown back up.
    */
-  function rock(g: T.Object3D) {
+  function* rockSteps(g: T.Object3D): Steps {
     const R = SKY_ROCK,
       B = R.body,
       // The tip's place in the deck's frame (plan.skyTip: it leans toward the file's camera).
@@ -1075,9 +1099,13 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
       // The spike's axis, from the body's middle at `from` down to the tip.
       kFrom = (R.tip.from - B.cliff) / (tipAt - B.cliff),
       tip = roundCone([tx * kFrom * kFrom, -R.tip.from, tz * kFrom * kFrom], [tx, -tipAt + R.tip.r[1], tz], R.tip.r[0], R.tip.r[1]);
-    mass.add(earthBody(S.a, S.b, B.top, B.cliff, tipAt, B.share, B.belly, tx, tz));
-    mass.add(tip, R.tip.fillet);
-    for (const l of R.lobes) mass.add(lobeShape(l), R.fillet);
+    yield* mass.addSteps(earthBody(S.a, S.b, B.top, B.cliff, tipAt, B.share, B.belly, tx, tz));
+    yield* mass.addSteps(tip, R.tip.fillet);
+    for (const l of R.lobes) {
+      yield;
+      yield* mass.addSteps(lobeShape(l), R.fillet);
+    }
+    yield;
     // A flat top under the turf, level with the body's, its edge rolled into the cliffs (never a crease
     // where the shoulders' blends meet it): the coping's underside ends inside it.
     mass.cut(roundBox([0, 4 - B.top, 0], [S.a + 2, 4, S.b + 2], 0), R.cut);
@@ -1117,11 +1145,12 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
         c.setRGB(c.r * (1 + R.bounce[0] * under), c.g * (1 + R.bounce[1] * under), c.b * (1 + R.bounce[2] * under)).toArray(out, i * 3);
       },
       /** Paint a mesh's vertices (each `shade`: how much rock, how near the earth, how near another stone, its tone), and keep only the triangles that are not all `hidden`. */
-      finish = (geometry: T.BufferGeometry, shade: (x: number, y: number, z: number) => [number, number, number, number], hidden: (i: number) => boolean) => {
+      finished = function* (geometry: T.BufferGeometry, shade: (x: number, y: number, z: number) => [number, number, number, number], hidden: (i: number) => boolean): Steps<T.BufferGeometry> {
         const p = geometry.getAttribute('position'),
           n = geometry.getAttribute('normal'),
           tones = new Float32Array(p.count * 3);
         for (let i = 0; i < p.count; i++) {
+          if (i % 256 === 255) yield;
           const x = p.getX(i),
             y = p.getY(i),
             z = p.getZ(i),
@@ -1132,6 +1161,7 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
         const index = geometry.getIndex()!,
           kept: number[] = [];
         for (let t = 0; t < index.count; t += 3) {
+          if (t % 1536 === 1533) yield;
           const corners = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
           if (!corners.every(hidden)) kept.push(...corners);
         }
@@ -1140,29 +1170,30 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
       };
     // The earth, rock down its spike; the flat top is never seen (the turf lies over it): only its rim
     // is kept, under the coping; nor is what the stones bury (well inside one: its inscribed ball).
-    const ground = mass.mesh(),
+    const ground = yield* mass.meshSteps(),
       gp = ground.getAttribute('position'),
       buried = (x: number, y: number, z: number, but = -1) => stones.some((s, j) => j !== but && inStone(s, x, y, z));
-    finish(
+    yield* finished(
       ground,
       (_x, y) => [step(-y, R.spike[0], R.spike[1]), 1, 2, 1],
       (i) => (gp.getY(i) > -B.top - 0.1 && Math.hypot(gp.getX(i) / S.a, gp.getZ(i) / S.b) < B.share - 0.1) || buried(gp.getX(i), gp.getY(i), gp.getZ(i)),
     );
     // The outcrops' stones: what the earth or another stone buries is left out.
     const parts = [ground];
-    stones.forEach((s, j) => {
+    for (const [j, s] of stones.entries()) {
+      yield;
       const geometry = chisel(boulder(s.seed, s.square, s.detail), s.cuts).applyMatrix4(s.matrix),
         sp = geometry.getAttribute('position'),
         // (Its own outcrop's other stones, for the cracks between them.)
         others = stones.filter((o, k) => k !== j && o.outcrop === s.outcrop);
       parts.push(
-        finish(
+        yield* finished(
           geometry,
           (x, y, z) => [1, field(x, y, z), Math.min(2, ...others.map((o) => stoneDepth(o, x, y, z))), s.tone],
           (i) => field(sp.getX(i), sp.getY(i), sp.getZ(i)) < -0.08 || buried(sp.getX(i), sp.getY(i), sp.getZ(i), j),
         ),
       );
-    });
+    }
     const geometry = mergeGeometries(parts)!;
     parts.forEach((p) => p.dispose());
     const m = solid(g, geometry, '#ffffff', 'stone', { name: 'sky-rock' });
@@ -1206,14 +1237,16 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
    * shade: measured from the lawn, everything below it would bake to its darkest): the rock and
    * the coping over it; and, on the deck skyGround laid, the lamps' pools.
    */
-  function skyUnderside(g: T.Group) {
-    rock(g);
+  function* skyUndersideSteps(g: T.Group): Steps {
+    yield* rockSteps(g);
+    yield;
     coping(g);
     dimAtNight(g);
+    yield;
     // The lamps' pools go on the deck skyGround laid (the town's `sky.land`, batched with it), here
     // rather than there: 'sky ground', with the villa and the garden in it, is the longer phase (each
     // of the island's phases has a time limit of its own in check-town's timed builds).
-    if (deckLand) lampPools(deckLand);
+    if (deckLand) yield* lampPoolsSteps(deckLand);
   }
 
   /* ---------------------------------------------------------------- */
@@ -1239,8 +1272,8 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
    * Returns her root, which the town batches part by part as it does its figures (it is
    * `prebatched`: never by the animated loop).
    */
-  function alison(root: T.Group) {
-    const { root: figure, joints, props: held } = createAlison(material);
+  function* alisonSteps(root: T.Group): Steps<T.Group> {
+    const { root: figure, joints, props: held } = yield* createAlisonSteps(material);
     figure.userData.keepSeparate = true;
     figure.userData.prebatched = true;
     root.add(figure);
@@ -1275,6 +1308,6 @@ export function createSkyIsland(ctx: TownContext, props: Props, nature: Nature, 
     return figure;
   }
 
-  return { skyGround, skyUnderside, standAt, skySlots, alison };
+  return { skyGroundSteps, skyUndersideSteps, standAt, skySlots, alisonSteps };
 }
 export type SkyIsland = ReturnType<typeof createSkyIsland>;

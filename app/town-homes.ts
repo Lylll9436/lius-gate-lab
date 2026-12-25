@@ -1,7 +1,7 @@
 import * as T from 'three';
 import * as plan from './town-plan';
 import type { Season } from './glasgow-sun';
-import { palette, hash, type TownContext } from './town-shared';
+import { palette, hash, finish, type Steps, type TownContext } from './town-shared';
 import type { SurfaceKind } from './city-materials';
 import type { Bay, Kit, Piece } from './town-kit';
 import { bakeRamp, type Nature } from './town-nature';
@@ -69,7 +69,7 @@ const LAUNDRY: [number, Garment, number, string, string?][][] = [
 /* ------------------------------------------------------------------ */
 export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
   const { material, season, animated } = ctx;
-  const { box, cylinder, cone, sphere, slabRoof, frameRing, quoins, plinth, bayOutline, cantedPrism, bayFaces, sash, bayRoof, ivy, prism, chamfered, cluster, rod, slopeFrame, stack } = kit;
+  const { box, cylinder, cone, sphere, slabRoof, frameRing, quoins, plinth, bayOutline, cantedPrism, bayFaces, sash, bayRoof, ivySteps, prism, chamfered, cluster, rod, slopeFrame, stack } = kit;
   const { hedge, flowerBed } = nature;
   /** A blob of radius r, squashed to `squash` of its height, that casts no shadow. */
   function blob(g: T.Object3D, x: number, y: number, z: number, r: number, colour: string, squash = 0.75) {
@@ -382,7 +382,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
   const RAIN = '#737c83';
   /** Each home's chimney cans (heights, of a 0.33 can) by its seed: tenement stacks carry a row. */
   const CANS = [[1, 1.14, 0.94], [1.08, 0.92, 1.02], [0.96, 1.12]];
-  function buildTerrace(shell: T.Group, site: plan.Site, variant: 'villa' | 'red-tenement' | 'gabled-house', seed: number) {
+  function* buildTerraceSteps(shell: T.Group, site: plan.Site, variant: 'villa' | 'red-tenement' | 'gabled-house', seed: number): Steps {
     const w = site.w,
       d = site.d;
     // Squat walls under a big roof: a 0.42 plinth and 2.6 of wall, so the roof is about 43% of the height.
@@ -399,6 +399,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
     box(shell, 0, P + h / 2, 0, w, h, d, stone, 'ashlar');
     quoins(shell, w, d, P, top, dress, { front: 0.25, corners: 'front' });
     box(shell, 0, top + 0.1, 0, w + 0.3, 0.2, d + 0.3, dress, 'stone');
+    yield;
     // The signature bay: a Glasgow canted sandstone bay in the 1.06 slot between the left quoins
     // and the doorpiece. Its cheeks meet the wall at 67 degrees (the slot is too narrow for 45),
     // so from any bearing the front and a cheek read as two tones meeting at an angle. On every
@@ -471,6 +472,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
       course: Piece[] = [],
       iron: Piece[] = [],
       rain: Piece[] = [];
+    yield;
     // A moulded plinth course: a chamfered band 0.1 deep capping the plinth (0.24 proud of the wall,
     // 0.03 past the plinth's battered top), round the bay and across the door as its threshold.
     cantedPrism(shell, bay, P - 0.07, P + 0.03, base, 'stone', 0.12).userData.band = true;
@@ -478,9 +480,11 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
     course.push({ geometry: chamfered(w + 0.48, 0.1, 0.3), at: [0, P - 0.02, -(d / 2 + 0.09)] });
     for (const [x0, x1] of [[-(w / 2 + 0.24), -1.29], [-0.07, w / 2 + 0.24]]) course.push({ geometry: chamfered(x1 - x0, 0.1, 0.3), at: [(x0 + x1) / 2, P - 0.02, d / 2 + 0.09] });
     cluster(shell, course, base, 'stone');
+    yield;
     // The door on the plinth's landing; its steps come down to the ground at d/2 + 0.85.
     const doorX = 0.52;
     mainDoor(shell, doorX, P, d / 2, 0.7, 1.75, doorColor, dress, iron, `${site.id}-bay-0`);
+    yield;
     // Sides: one dressed sash each (and a gable sash under a side gable), a string course through the
     // lintels, and under the cornice a bed mould and a dentil course, stopping short of the front
     // quoins. The rear has the string course only.
@@ -503,6 +507,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
       cluster(face, dressing, dress, 'stone');
     }
     trim.push({ geometry: chamfered(w + 0.14, 0.12, 0.12), at: [0, 2.04, -(d / 2 + 0.03)] });
+    yield;
     // The roof: slate, with ridge-tile collars, stone skews and skewputts on the gables, a fat stack
     // with cans and lead flashings, a cast-iron rooflight, and gutters with downpipes.
     if (variant === 'gabled-house') {
@@ -555,9 +560,11 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
       downpipe(rain, [1.24, gy - 0.055, gz], [1.24, d / 2 + 0.11], [0, 0.09], [0, -0.05]);
       for (const s of [-1, 1]) downpipe(rain, [s * 1.2, gy - 0.055, -gz], [s * 1.2, -(d / 2 + 0.055)], [0, -0.09], [0, 0.04]);
     }
+    yield;
     cluster(shell, trim, dress, 'stone');
     cluster(shell, iron, palette.metal, 'iron', { shadow: false });
     cluster(shell, rain, RAIN, 'iron', { shadow: false });
+    yield;
     // Front garden, sized to the room in front of the pavement (about 1.9 for every house in the row):
     // a flower mound before the bay, a hedge with a gap at the door, and a path from the steps.
     const fx = site.x + (Math.sin(site.rotation) * d) / 2,
@@ -566,6 +573,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
     if (room >= 1.2) flowerBed(shell, bay.x, 0, d / 2 + 0.9, 1.0, 0.4, seed * 31);
     if (room >= 1.75) hedge(shell, -0.1, 0, d / 2 + Math.min(1.4, room - 0.35), w - 0.5, 0, 0.55, { at: doorX + 0.1, width: 1.0 });
     if (room - 0.85 >= 0.2) box(shell, doorX, 0.03, d / 2 + (0.85 + room) / 2, 0.8, 0.06, room - 0.85, palette.plaza, 'paving');
+    yield;
     // The back green: a washing line behind the home, inside its own width.
     washingLine(shell, d, seed);
   }
@@ -595,7 +603,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
     }
     if (y > 0.05) steps(g, x, y, z, o.landing, o.width, palette.trim);
   }
-  function buildCottage(g: T.Object3D, c: (typeof plan.cottages)[number]) {
+  function* buildCottageSteps(g: T.Object3D, c: (typeof plan.cottages)[number]): Steps {
     // The cottage's own number seeds its look, so each keeps it whichever others stand.
     const index = c.n;
     const root = new T.Group();
@@ -619,6 +627,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
     const doorColour = [palette.greenDoor, palette.blueDoor, palette.redDoor][index % 3];
     const stone: Piece[] = [],
       iron: Piece[] = [];
+    yield;
     // Quoins on the front corners: five 0.36 courses, long and short by turns, 0.05 proud.
     for (const sx of [-1, 1])
       for (let i = 0; i < 5; i++) {
@@ -635,6 +644,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
     stone.push({ geometry: chamfered(1.04, 0.09, 0.18), at: [-0.65, 0.635, d / 2 + 0.09] });
     // A window box on the sill (top 0.68), against the margin's face (d/2 + 0.11), under the glass (foot 0.825).
     windowBox(root, -0.65, 0.681, d / 2 + 0.115, 0.84, 0.13, muted(doorColour, 0.25), index * 11 + 5);
+    yield;
     // The door: at the wall, or (PORCH) in a gabled porch 0.6 deep, its roof running back into the eave.
     let doorFront = d / 2;
     if (index === PORCH) {
@@ -676,6 +686,7 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
     stack(root, -(w / 2 - 0.35), 0, ridge - 0.8, ridge + 0.45, { colour: c.color, kind: wallKind, dress, heights: pan ? [1, 1.12] : [1.06], ridge: 'x', apex: ridge, pitch });
     // Skews and skewputts on both gables, an apex stone on the one without the stack.
     skews(stone, { edge: w / 2 + 0.27, width: 0.26, thick: 0.09, from: 0.1, to: 1.24, putt: 0.16, apex: ridge, pitch, apexAt: [1] });
+    yield;
     // Ivy on one cottage's blank +x gable (IVY_COTTAGE, whose gable faces the opening camera):
     // rooted in a narrow stem at the plinth, it spreads over the wall and up into the gable's peak,
     // kept off both corners and inside the gable under the verge. Here the front is the face's -x.
@@ -684,13 +695,14 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
       face.position.x = w / 2;
       face.rotation.y = Math.PI / 2;
       root.add(face);
-      ivy(face, {
+      yield* ivySteps(face, {
         areas: [[0, 0, 0.45, 0.85], [-0.6, 0.65, 0.95, 1.75], [-0.3, 1.7, 0.75, 2.45], [0, 2.4, 0.45, 2.8]],
         keep: [[-3, 0, -1.06, 5], [1.06, 0, 3, 5], [-3, 3.0, 3, 5]],
         plinth: { h: P, proud: 0.2, batter: P * 0.105 },
         seed: 11,
       });
     }
+    yield;
     // Front garden sized to the room before the pavement: a hedge with a gap at the door, stone gate
     // piers in the gap with a boarded gate, and a path from the step.
     const fx = c.x + (Math.sin(c.rotation) * d) / 2,
@@ -711,8 +723,14 @@ export function createHomes(ctx: TownContext, kit: Kit, nature: Nature) {
     const start = doorFront + (index === PORCH ? 0.42 : 0.5),
       L = Math.min(room, 1.6) + d / 2 - start + (index === PORCH ? 0.3 : 0);
     if (L >= 0.2) box(root, 0.6, 0.035, start + L / 2, 0.7, 0.07, L, palette.plaza, 'paving');
+    yield;
     cluster(root, stone, dress, 'stone');
     cluster(root, iron, palette.metal, 'iron', { shadow: false });
   }
-  return { buildTerrace, buildCottage };
+  return {
+    buildTerraceSteps,
+    buildCottageSteps,
+    // All at once, for the checks.
+    buildCottage: (g: T.Object3D, c: (typeof plan.cottages)[number]) => finish(buildCottageSteps(g, c)),
+  };
 }
