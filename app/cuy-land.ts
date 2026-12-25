@@ -22,15 +22,15 @@ export const CUY_LOOK = {
   punaTop: ['#b3b56c', '#c6c180'],
   forest: ['#738f49', '#86a055'],
   desert: ['#dfc79c', '#e8d4ad'],
-  plaza: '#e9dfc9',
-  kerb: '#d6cbb4',
+  plaza: '#cfc6b5',
+  kerb: '#a9a090',
   shell: '#f3eadb',
   sett: '#c2baa9',
   settDark: '#aaa294',
   andesite: ['#a59d90', '#b5ad9e', '#968e82', '#aea698'],
-  clay: '#b8705a',
-  teal: '#5c8f8a',
-  mustard: '#cf9f52',
+  clay: '#a95f4c',
+  teal: '#4f827e',
+  mustard: '#c8964a',
   cream: '#eee3cd',
   bed: '#8fcfcf',
   poolBed: '#3d9cc0',
@@ -42,6 +42,17 @@ const colour = (a: string, b: string) => {
     q = new T.Color(b),
     c = new T.Color();
   return (x: number, z: number) => c.copy(p).lerp(q, step(noise2(x * 0.16 + 5, z * 0.16 + 3) * 0.6 + noise2(x * 0.43 + 11, z * 0.43 + 7) * 0.4, 0.3, 0.7));
+};
+
+/** The forest's floor: its green, browner and deeper under the tall crowns. */
+const forestFloor = () => {
+  const base = colour(L.forest[0], L.forest[1]),
+    deep = new T.Color('#5f6a38');
+  return (x: number, z: number) => {
+    let shade = 0;
+    for (const t of C.PLANTS.canopy) shade = Math.max(shade, 1 - step(Math.hypot(x - t.x, z - t.z) / (1.9 * t.s), 0.45, 1.15));
+    return base(x, z).lerp(deep, 0.75 * shade);
+  };
 };
 
 /** A surface over `box`, kept where every field is negative, `lift` over `height`, toned by place. */
@@ -277,7 +288,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
       const tones = (s.tones ?? L.andesite).map((t) => new T.Color(t)),
         ground = s.y ?? groundAt(s.x, s.z),
         h = (n: number) => hash(s.seed * 7.7 + n * 3.3),
-        shape = chisel(boulder(s.seed, 0.4 + 0.3 * h(1), s.detail ?? (Math.max(...s.r) > 0.36 ? 2 : 1)), [[h(2) - 0.5, 0.9, h(3) - 0.5, 0.66], [h(4) - 0.5, 0.2, h(5) - 0.5, 0.74]]),
+        shape = chisel(boulder(s.seed, 0.4 + 0.3 * h(1), s.detail ?? (Math.max(...s.r) > 0.52 ? 2 : 1)), [[h(2) - 0.5, 0.9, h(3) - 0.5, 0.66], [h(4) - 0.5, 0.2, h(5) - 0.5, 0.74]]),
         m = new T.Matrix4().compose(new T.Vector3(s.x, ground + s.r[1] * 0.42, s.z), new T.Quaternion().setFromEuler(new T.Euler(0.2 * (h(6) - 0.5), h(7) * 6.28, 0.2 * (h(8) - 0.5), 'YXZ')), new T.Vector3(...s.r)),
         plain = shape.applyMatrix4(m).toNonIndexed(),
         p = plain.getAttribute('position'),
@@ -305,7 +316,25 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
     const base = { height: C.low, cell: 0.42 };
     put(g, tile({ ...base, fields: [inland, notWater, notSierra, C.hub], tone: colour(L.lawn[0], L.lawn[1]) }), 'grass', { name: 'cuy-hub' });
     put(g, tile({ ...base, fields: [inland, notWater, notSierra, (x, z) => -C.hub(x, z), axisSide], tone: colour(L.desert[0], L.desert[1]) }), 'sand', { name: 'cuy-costa', dry: true });
-    put(g, tile({ ...base, fields: [inland, notWater, notSierra, (x, z) => -C.hub(x, z), (x, z) => -axisSide(x, z)], tone: colour(L.forest[0], L.forest[1]) }), 'grass', { name: 'cuy-selva' });
+    put(g, tile({ ...base, fields: [inland, notWater, notSierra, (x, z) => -C.hub(x, z), (x, z) => -axisSide(x, z)], tone: forestFloor() }), 'grass', { name: 'cuy-selva' });
+    // Wind ripples on the desert: a few crescents, lighter where they face the sun and darker in their lee, dying out at their ends.
+    const dunes: [number, number, number, number, number][] = [[-2.6, 6.35, 2.3, 1.1, 0.25], [-5.3, 6.6, 1.3, 1.0, 0.5], [-10.2, -1.2, 1.0, 1.7, -0.3], [-9.75, 2.9, 0.8, 0.9, 0.3], [0.9, 6.6, 1.2, 0.8, 0.45]];
+    const ripple = (shift: number, thin: number): Field => (x, z) => {
+      let best = 9;
+      for (const [cx, cz, a, b, turn] of dunes) {
+        const dx = x - cx,
+          dz = z - cz,
+          u = dx * Math.cos(turn) + dz * Math.sin(turn),
+          v = -dx * Math.sin(turn) + dz * Math.cos(turn);
+        best = Math.min(best, thin - Math.cos((Math.PI * 2 * (v + 0.16 * Math.cos(u * 1.15 + cx) + 0.05 * Math.sin(u * 2.9 + cz) + shift)) / 0.44) + 1.5 * ((u / a) ** 2 + (v / b) ** 2));
+      }
+      return best * 0.1;
+    };
+    const costaOnly: Field[] = [inland, notWater, notSierra, (x, z) => -C.hub(x, z), axisSide, (x, z) => 0.1 - C.pool(x, z)];
+    for (const [shift, thin, hex, lift] of [[0, 0.42, '#f1e2c2', 0.007], [0.14, 0.55, '#cfb385', 0.005]] as const) {
+      const c = new T.Color(hex);
+      put(g, tile({ height: C.low, cell: 0.13, lift, fields: [ripple(shift, thin), ...costaOnly], tone: () => c, box: [-12, -3.2, 3.2, 8.6] }), 'sand', { dry: true });
+    }
     const S = C.SIERRA,
       rings: [number, number][] = [[0, S.r1], [S.r1, S.r2], [S.r2, S.r3], [S.r3, 99]];
     rings.forEach(([a, b], k) =>
@@ -321,7 +350,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
   }
   /** The beach on every ray (the town's profile), its lip in the region's own ground, cut open where water runs out. */
   function shore(g: T.Object3D) {
-    const m = 224,
+    const m = 168,
       widths = [0, 0.22, 0.32, 0.9, 1.4, 1.9, 2.2, 2.5, 2.85, 3.3, 4.6, 7.2],
       bearing = (j: number) => plan.tropicBearingAround(j / m),
       wet = new T.Color(palette.sandWet),
@@ -387,7 +416,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
   }
 
   /* ---- the walks ---- */
-  const hubPaving = C.union(0.45, C.plaza, C.forecourt, C.arrival, C.disc(-1.25, 2.95, 0.85));
+  const hubPaving = C.union(0.8, C.plaza, C.forecourt, C.arrival);
   function walks(g: T.Object3D) {
     const flat = (hex: string) => {
       const c = new T.Color(hex);
@@ -399,7 +428,10 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
       put(g, tile({ fields: [field, (x, z) => -field(x, z) - k, ...others], height, tone: flat(kerb), cell: 0.3, lift }), 'stone', {});
     };
     // The plaza, the house's forecourt and the arrival: one pale stone floor with a flush kerb.
-    banded(hubPaving, [notWater, C.house, inlandBy(-0.15)].map((f, i) => (i === 1 ? out(f) : f)), C.low, L.plaza, L.kerb, 0.12, 'stone', 0.03);
+    banded(hubPaving, [notWater, C.house, inlandBy(-0.15)].map((f, i) => (i === 1 ? out(f) : f)), C.low, L.plaza, L.kerb, 0.1, 'paving', 0.03);
+    // One darker ring of stone round the plaza, inside its rim.
+    const ring: Field = (x, z) => Math.abs(radius(x, z) - 2.0) - 0.055;
+    put(g, tile({ fields: [ring], height: C.low, tone: flat(L.kerb), cell: 0.16, lift: 0.037, box: [-2, -2, 3.2, 3.2] }), 'stone', {});
     // The Costa's: crushed shell between light stone kerbs.
     banded(C.costaWalk, [notWater, notSierra, out(hubPaving)], C.low, L.shell, '#c9b592', 0.1, 'sand', 0.022, true);
     // The Sierra's: grey setts.
@@ -432,7 +464,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
     for (const [n, inner, hex] of rings) {
       const pos: number[] = [],
         col: number[] = [];
-      c.set(hex).lerp(new T.Color(L.plaza), 0.22);
+      c.set(hex).lerp(new T.Color(L.plaza), 0.06);
       for (let i = -n; i <= n; i++)
         for (let j = -n; j <= n; j++) {
           const d = Math.abs(i) + Math.abs(j);
@@ -481,7 +513,7 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
     const gap = (phi: number, w: number, r: number) => (x: number, z: number) => Math.abs(C.toPolar(x, z).phi - phi) * r > w;
     const [w0, w1] = [-0.56, 0.98];
     const terraceWall = (r: number, k: number, seed: number, cope: number, keep?: (x: number, z: number) => boolean) => {
-      heart(g, arc(r, w0 - 0.1, w1 + 0.1).filter(([x, z]) => C.channels(x, z) > 0), (x, z) => C.terrace(k, x, z) - 0.04, (x, z) => C.terrace(k + 1, x, z) + 0.004, -0.01, '#8b8275');
+      heart(g, arc(r, w0 - 0.1, w1 + 0.1).filter(([x, z]) => C.channels(x, z) > 0), (x, z) => C.terrace(k, x, z) - 0.04, (x, z) => C.terrace(k + 1, x, z) - 0.012, 0.0, '#97907f');
       wall(g, arc(r, w0, w1), {
         low: (x, z) => C.terrace(k, x, z) - 0.04,
         high: (x, z) => (C.terrace(k + 1, x, z) - C.terrace(k, x, z) > 0.04 ? C.terrace(k + 1, x, z) + cope : -1),
@@ -514,9 +546,14 @@ export function createCuyLand(ctx: TownContext, kit: Kit) {
     // The pool: warm pale rocks round its seaward side and its two ends, and one in the water for the penguins.
     const warm = ['#c9b795', '#bba987', '#d3c3a3', '#b0a083'];
     const P = C.poolPoint;
-    for (const [a, o, s, seed, sq] of [[-3.0, 0.35, 0.95, 51, 0.9], [-2.75, 1.2, 0.8, 53, 0.7], [-1.95, 1.55, 0.62, 55, 0.7], [-3.35, -0.5, 0.6, 57, 0.8], [-1.05, 1.95, 0.9, 59, 0.75], [-0.1, 1.85, 0.6, 61, 0.6], [0.75, 1.75, 0.8, 63, 0.75], [1.35, 1.45, 0.5, 65, 0.6], [2.6, -0.1, 0.75, 67, 0.8], [2.75, 0.75, 0.6, 69, 0.7], [2.2, -1.0, 0.5, 71, 0.7], [-0.75, 0.55, 0.66, 73, 0.62]] as const) {
+    for (const [a, o, s, seed, sq] of [
+      [-3.05, 0.5, 1.15, 51, 0.8], [-2.55, 1.35, 0.8, 53, 0.55], [-3.45, -0.35, 0.7, 55, 0.5], [-2.1, 1.75, 0.5, 57, 0.5], [-3.0, -0.85, 0.42, 58, 0.5],
+      [-0.95, 2.0, 1.1, 59, 0.62], [-0.2, 1.85, 0.62, 61, 0.45], [0.55, 1.9, 0.85, 63, 0.66], [1.05, 1.5, 0.42, 65, 0.5],
+      [2.75, 0.45, 1.0, 67, 0.7], [2.55, -0.45, 0.6, 69, 0.5], [3.1, 1.15, 0.5, 71, 0.5],
+      [-0.7, 0.6, 0.95, 73, 0.46], [-1.2, 0.95, 0.5, 74, 0.4], [-0.25, 0.25, 0.42, 75, 0.36],
+    ] as const) {
       const [x, z] = P(a, o);
-      list.push({ x, z, r: [0.62 * s, 0.6 * s * sq, 0.54 * s], seed, tones: warm, y: C.pool(x, z) < 0 ? -0.2 : Math.max(-0.02, groundAt(x, z) - 0.03) });
+      list.push({ x, z, r: [0.66 * s, 0.6 * s * sq, 0.54 * s], seed, tones: warm, y: C.pool(x, z) < 0 ? -0.16 : Math.max(-0.02, groundAt(x, z) - 0.03) });
     }
     // A few on the desert and the meadow.
     for (const [x, z, s, seed] of [[-10.1, 3.35, 0.5, 81], [-9.65, 3.7, 0.3, 83], [-4.1, 7.85, 0.46, 85], [-1.7, 7.0, 0.3, 87], [-11.2, 2.6, 0.42, 89]] as const) list.push({ x, z, r: [0.7 * s, 0.5 * s, 0.6 * s], seed, tones: warm });

@@ -103,7 +103,7 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     }
   }
   /** Planks across a line from a to b, `half` wide, at the heights `y(t)`, on stringers. */
-  function planks(g: T.Object3D, line: XZ[], half: number | ((t: number) => number), y: (t: number, x: number, z: number) => number, o: { board?: number; thick?: number; tones?: string[]; keep?: (x: number, z: number) => boolean } = {}) {
+  function planks(g: T.Object3D, line: XZ[], half: number | ((t: number, x: number, z: number) => number), y: (t: number, x: number, z: number) => number, o: { board?: number; thick?: number; tones?: string[]; keep?: (x: number, z: number) => boolean } = {}) {
     const L0 = C.lengthOf(line),
       board = o.board ?? 0.24,
       n = Math.max(2, Math.round(L0 / board)),
@@ -129,11 +129,21 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
         b0 = line[Math.min(line.length - 1, k + 3)],
         ry = atan2(b0[0] - a0[0], b0[1] - a0[1]),
         t = want / L0,
-        h = typeof half === 'number' ? half : half(t),
+        h = typeof half === 'number' ? half : half(t, x, z),
         slope = atan2(y(Math.min(1, t + 0.02), x, z) - y(Math.max(0, t - 0.02), x, z), 0.04 * L0);
       piles[(i + (hash(i * 3.7) < 0.3 ? 1 : 0)) % tones.length].push({ geometry: chamfered(Math.round(2 * h * 50) / 50, thick, Math.round((L0 / n - 0.012) * 200) / 200), at: [x, y(t, x, z) - thick / 2, z], rotation: [-slope * (typeof half === 'number' ? 1 : 0), ry, 0] });
     }
-    piles.forEach((p, i) => cluster(g, p, tones[i], 'wood'));
+    // (One mesh a board, so the timber's grain runs along each.)
+    piles.forEach((p, i) =>
+      p.forEach(({ geometry, at: q, rotation: r }) => {
+        const m = new T.Mesh(geometry, material(tones[i], 'wood'));
+        m.position.set(...q);
+        m.rotation.set(...(r as V3));
+        m.castShadow = m.receiveShadow = true;
+        m.userData.band = true;
+        g.add(m);
+      }),
+    );
   }
   const line2 = (a: XZ, b: XZ, n = 12): XZ[] => Array.from({ length: n + 1 }, (_, k) => [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
   function jetty(g: T.Object3D) {
@@ -250,10 +260,10 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     const dx = s.kind === 'bell' ? 0 : (i % 2 ? -1 : 1) * w * 0.2,
       dw = 0.2,
       dh = 0.27;
-    parts.trapFrame(f, dx, 0.08, front - 0.02, dw, dh, 0.05, 0.075, W.adobe[3], 'paint', true);
-    parts.solid(f, new T.ShapeGeometry(parts.shapeOf(parts.trapezoid(dw, dh, 0.01))), W.charcoal, 'paint', dx, 0.08, front + 0.006, false);
-    box(f, dx - (dw / 2 + 0.05), 0.08 + dh * 0.46, front + 0.075, 0.03, dh * 0.86, 0.13, joinery, 'paint', { ry: 0.35 }).userData.noShadow = true;
     if (s.kind !== 'bell') {
+    parts.trapFrame(f, dx, 0.08, front - 0.02, dw, dh, 0.05, 0.075, W.adobe[3], 'paint', true);
+    parts.solid(f, new T.ShapeGeometry(parts.shapeOf(parts.trapezoid(dw, dh, 0.01))), '#6a4b36', 'paint', dx, 0.08, front + 0.006, false);
+    box(f, dx - (dw / 2 + 0.05), 0.08 + dh * 0.46, front + 0.075, 0.03, dh * 0.86, 0.13, joinery, 'paint', { ry: 0.35 }).userData.noShadow = true;
       const wx = -dx * 1.15;
       parts.trapFrame(f, wx, 0.2, front - 0.02, 0.13, 0.14, 0.04, 0.06, joinery, 'paint');
       parts.pane(f, wx, 0.2, front + 0.012, 0.13, 0.14, { window: 'villa', windowLit: true });
@@ -261,41 +271,59 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
       box(f, wx, 0.165, front + 0.055, 0.22, 0.05, 0.07, W.timberDark, 'wood').userData.noShadow = true;
       cluster(f, [-0.07, 0, 0.07].map((q, k): Piece => ({ geometry: new T.IcosahedronGeometry(0.036, 1), at: [wx + q, 0.205, front + 0.062 + 0.008 * k] })), [W.crimson, W.mustard, '#c98a86'][i % 3], 'foliage', { shadow: false });
     }
-    const side = parts;
-    void side;
-    // The roof: two slopes down to the street and to the terrace behind, the ridge along the street.
-    const rise = s.kind === 'bell' ? 0.27 : 0.23,
+    const bell = s.kind === 'bell',
+      // The roof: two slopes down to the street and to the terrace behind, the ridge along the street (the bell house's runs back from its front).
+      R = at(f, 0, 0, 0, bell ? PI / 2 : 0),
+      [rw, rd] = bell ? [d, w] : [w, d],
+      rise = bell ? 0.26 : 0.23 + 0.03 * (i % 2),
       e = 0.1,
-      half = d / 2 + e,
-      a = atan2(rise, d / 2),
+      half = rd / 2 + e,
+      a = atan2(rise, rd / 2),
       len = half / cos(a) + 0.02,
       tile = s.roof === 'tile',
-      thick = tile ? 0.07 : 0.12,
-      colour = tile ? W.clay : W.thatch;
+      thick = tile ? 0.07 : 0.1,
+      ridgeY = wall + 0.06 + rise;
     for (const q of [-1, 1]) {
-      const r = box(f, 0, wall + 0.06 + rise - (half * Math.tan(a)) / 2 + thick / 2, (q * half) / 2, w + 0.16, thick, len, colour, tile ? 'pantile' : 'foliage', { rx: q * a, bevel: tile ? 0.02 : 0.05, segments: tile ? 1 : 2 });
+      const r = box(R, 0, ridgeY - (half * Math.tan(a)) / 2 + thick / 2, (q * half) / 2, rw + 0.14 - (tile ? 0 : 0.06), thick, len, tile ? W.clay : W.thatchDark, tile ? 'pantile' : 'foliage', { rx: q * a, bevel: tile ? 0.02 : 0.03 });
       Object.assign(r.userData, { roof: true, eaveY: wall + 0.03 });
-      if (!tile) box(f, 0, wall + 0.06 + rise - half * Math.tan(a) * 0.32 + thick + 0.012, q * half * 0.32, w + 0.12, 0.07, len * 0.56, W.thatchDark, 'foliage', { rx: q * a, bevel: 0.03 }).userData.noShadow = true;
+      if (tile) continue;
+      // Ichu laid in bundles down the slope, their ends ragged at the eaves, a second layer over the upper half.
+      const straw: Piece[][] = [[], []];
+      for (const [k0, n, from, to] of [[0, 9, 0.02, 1.07], [1, 8, 0, 0.62]] as const)
+        for (let k = 0; k < n; k++) {
+          const j = (z: number) => hash(i * 31 + k0 * 17 + k * 3 + (q + 1) * 7 + z),
+            l = len * (to - from) * (0.93 + 0.1 * j(1)),
+            u = ((k + 0.5) / n - 0.5) * (rw + 0.12),
+            mid = from * len + l / 2,
+            up = thick + 0.012 + k0 * 0.04 + 0.012 * j(2);
+          straw[k % 2].push({ geometry: prism([[-(rw + 0.12) / n / 2 - 0.006, 0], [(rw + 0.12) / n / 2 + 0.006, 0], [(rw + 0.12) / n / 2 - 0.02, 0.045], [-(rw + 0.12) / n / 2 + 0.02, 0.045]], Math.round(l * 25) / 25, 0.012, -Math.round(l * 25) / 50), at: [u, ridgeY - Math.sin(a) * mid + Math.cos(a) * (up - thick / 2) + 0.01, q * (Math.cos(a) * mid + Math.sin(a) * (up - thick / 2))], rotation: [q * a, 0, 0] });
+        }
+      cluster(R, straw[0], W.thatch, 'foliage');
+      cluster(R, straw[1], '#d6c18c', 'foliage');
     }
     // The gables, between the slopes.
-    parts.solid(f, new T.ExtrudeGeometry(new T.Shape([[-d / 2 + 0.02, 0], [d / 2 - 0.02, 0], [0, rise - 0.01]].map((p) => new T.Vector2(p[0], p[1]))), { depth: w - 0.04, bevelEnabled: false }).rotateY(PI / 2), adobe, 'paint', -w / 2 + 0.02, wall + 0.05, 0);
-    const top = wall + 0.06 + rise + thick;
-    cluster(f, [rod([-w / 2 - 0.08, top, 0], [w / 2 + 0.08, top, 0], tile ? 0.045 : 0.06)], tile ? W.clayDark : W.thatchDark, tile ? 'paint' : 'foliage');
-    if (s.kind === 'bell') {
-      // The square's bell gable: a stepped front with a small bell in its opening.
-      const b = at(f, 0, wall + 0.04, front - 0.05);
-      [[w * 0.96, 0.14], [w * 0.68, 0.13], [w * 0.4, 0.3], [w * 0.22, 0.08]].reduce((yy, [ww, hh], k) => {
-        if (k === 2) {
-          for (const q of [-1, 1]) box(b, q * (ww / 2 - 0.045), yy + hh / 2, 0, 0.09, hh, 0.13, W.adobe[3], 'paint', { bevel: 0.015 });
-          box(b, 0, yy + hh - 0.04, 0, ww, 0.09, 0.13, W.adobe[3], 'paint', { bevel: 0.015 });
-        } else box(b, 0, yy + hh / 2, 0, ww, hh + 0.01, 0.13, W.adobe[3], 'paint', { bevel: 0.02 });
-        return yy + hh;
-      }, 0);
-      const bell = new T.Mesh(new T.LatheGeometry([[0, 0.12], [0.03, 0.12], [0.04, 0.05], [0.065, 0], [0, 0]].map(([r, h]) => new T.Vector2(r, h)).reverse(), 12), material(palette.brass, 'brass'));
-      bell.position.set(0, wall + 0.36, front - 0.05);
-      bell.castShadow = false;
-      bell.userData.noShadow = true;
-      f.add(bell);
+    parts.solid(R, new T.ExtrudeGeometry(new T.Shape([[-rd / 2 + 0.02, 0], [rd / 2 - 0.02, 0], [0, rise - 0.01]].map((p) => new T.Vector2(p[0], p[1]))), { depth: rw - 0.04, bevelEnabled: false }).rotateY(PI / 2), adobe, 'paint', -rw / 2 + 0.02, wall + 0.05, 0);
+    const top = ridgeY + thick + (tile ? 0 : 0.035);
+    cluster(R, [rod([-rw / 2 - 0.08, top, 0], [rw / 2 + 0.08, top, 0], tile ? 0.045 : 0.062)], tile ? W.clayDark : W.thatchDark, tile ? 'paint' : 'foliage');
+    if (bell) {
+      // The square's bell house: a white front that climbs in steps over the roof, a small bell in its top.
+      const b = at(f, 0, 0, front - 0.02);
+      box(b, 0, (wall + 0.1) / 2, 0, w + 0.1, wall + 0.1, 0.14, W.adobe[3], 'paint', { bevel: 0.02 });
+      let y0 = wall + 0.09;
+      for (const [ww, hh] of [[w * 0.82, 0.11], [w * 0.56, 0.11]]) {
+        box(b, 0, y0 + hh / 2, 0, ww, hh + 0.02, 0.14, W.adobe[3], 'paint', { bevel: 0.018 });
+        y0 += hh;
+      }
+      for (const q of [-1, 1]) box(b, q * w * 0.17, y0 + 0.11, 0, 0.09, 0.24, 0.14, W.adobe[3], 'paint', { bevel: 0.015 });
+      box(b, 0, y0 + 0.25, 0, w * 0.34 + 0.13, 0.09, 0.16, W.adobe[3], 'paint', { bevel: 0.018 });
+      box(b, 0, y0 + 0.32, 0, w * 0.2, 0.08, 0.14, W.clay, 'paint', { bevel: 0.018 });
+      const m = new T.Mesh(new T.LatheGeometry([[0, 0.12], [0.03, 0.12], [0.04, 0.05], [0.068, 0], [0, 0]].map(([r, h]) => new T.Vector2(r, h)).reverse(), 12), material(palette.brass, 'brass'));
+      m.position.set(0, y0 + 0.07, 0);
+      m.castShadow = false;
+      m.userData.noShadow = true;
+      b.add(m);
+      parts.trapFrame(b, 0, 0.02, 0.05, dw + 0.04, dh + 0.03, 0.05, 0.07, W.stoneLight, 'stone', true);
+      parts.solid(b, new T.ShapeGeometry(parts.shapeOf(parts.trapezoid(dw + 0.04, dh + 0.03, 0.01))), W.blueDark, 'paint', 0, 0.02, 0.074, false);
     }
   }
   function town(g: T.Object3D) {
@@ -361,7 +389,7 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     let run: XZ[] = [];
     const runs: XZ[][] = [];
     for (const p of ring) {
-      const ok = C.channels(...p) > 0.34 && C.plaza(...p) > 0.12 && C.selvaWalk(...p) > 0.1;
+      const ok = C.channels(...p) > 0.34 && C.plaza(...p) > 0.12 && C.selvaWalk(...p) > 0.1 && hypot(p[0] - C.cuyBridge[0][0], p[1] - C.cuyBridge[0][1]) > 0.85;
       if (ok) run.push(p);
       else if (run.length) {
         runs.push(run);
@@ -397,43 +425,48 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
   }
 
   /* ---- the aviary ---- */
+  /** An open pavilion: eight slim posts, a ring beam, eight ribs up to a small open eye; no mesh. In it a pale perching tree and a stone bath. */
   function aviary(g: T.Object3D) {
     const [x, z] = C.AVIARY.at,
       R = C.AVIARY.r,
       y = groundAt(x, z),
-      f = at(g, x, y, z, 0.35),
+      f = at(g, x, y, z, 0.2),
       n = 8,
       posts: Piece[] = [],
-      rings: Piece[] = [],
-      p = (k: number, h: number): V3 => {
-        // The posts lean out as they rise and draw in a little at the head: a basket, open to the sky.
-        const a = (k / n) * PI * 2,
-          r = R * (0.86 + 0.26 * sin(Math.min(1, h / 2.9) * 1.9));
-        return [r * cos(a), h, r * sin(a)];
-      };
-    const heads = [2.75, 2.95, 2.7, 3.05, 2.8, 2.98, 2.72, 2.9];
+      ring: Piece[] = [],
+      ribs: Piece[] = [],
+      feet: Piece[] = [],
+      P = (k: number, r: number, h: number): V3 => [r * cos((k / n) * PI * 2), h, r * sin((k / n) * PI * 2)],
+      H = 2.05;
     for (let k = 0; k < n; k++) {
-      const hs = [-0.1, 0.7, 1.4, 2.1, heads[k]];
-      for (let i = 0; i + 1 < hs.length; i++) posts.push(rod(p(k, hs[i]), p(k, hs[i + 1]), 0.052 - 0.004 * i));
-      posts.push({ geometry: new T.SphereGeometry(0.066, 8, 6), at: p(k, heads[k]) });
-      rings.push(rod(p(k, 2.35), p(k + 1, 2.35), 0.042));
-      if (k % n !== 5 && k % n !== 6) rings.push(rod(p(k, 1.05), p(k + 1, 1.05), 0.036));
+      const a = (k / n) * PI * 2;
+      posts.push({ geometry: chamfered(0.12, H + 0.1, 0.12), at: P(k, R, H / 2 - 0.05), rotation: [0, -a, 0] });
+      feet.push({ geometry: chamfered(0.27, 0.2, 0.27), at: P(k, R, 0.05), rotation: [0, -a, 0] });
+      const p = P(k, R, H + 0.06),
+        q = P(k + 1, R, H + 0.06);
+      ring.push({ geometry: chamfered(0.15, 0.13, hypot(q[0] - p[0], q[2] - p[2]) + 0.05), at: [(p[0] + q[0]) / 2, H + 0.06, (p[2] + q[2]) / 2], rotation: [0, -a - PI / n, 0] });
+      ribs.push(rod(P(k, R + 0.12, H + 0.06), P(k, R * 0.78, H + 0.5), 0.05), rod(P(k, R * 0.78, H + 0.5), P(k, 0.38, H + 0.78), 0.047));
     }
-    // Four perches across it at different heights.
-    const perches: [number, number, number, number][] = [[0, 3, 1.72, 1.6], [2, 5, 2.02, 2.1], [4, 7, 1.5, 1.42], [6, 1, 1.88, 1.96]];
-    for (const [a, b, h0, h1] of perches) rings.push(rod(p(a, h0), p(b, h1), 0.045));
     cluster(f, posts, W.timber, 'wood');
-    cluster(f, rings, W.timberDark, 'wood');
-    // Its feet on a ring of flat stones, a shallow stone bath in the middle.
-    const stones: Piece[] = [];
-    for (let k = 0; k < n; k++) stones.push({ geometry: chamfered(0.36, 0.14, 0.3), at: [p(k, 0)[0], 0.03, p(k, 0)[2]], rotation: [0, -(k / n) * PI * 2 + PI / 2, 0] });
-    cluster(f, stones, W.stone[1], 'stone');
-    cylinder(f, 0.1, 0.12, -0.1, 0.4, 0.3, 0.26, W.stoneLight, 'stone', 20);
-    cylinder(f, 0.1, 0.235, -0.1, 0.33, 0.33, 0.04, palette.poolEdge, 'paint', 20).userData.noShadow = true;
+    cluster(f, ring, W.timber, 'wood');
+    cluster(f, ribs, '#c09a6e', 'wood');
+    cluster(f, feet, W.stoneLight, 'stone');
+    mesh(f, painted(new T.TorusGeometry(0.4, 0.055, 7, 20).rotateX(PI / 2).translate(0, H + 0.79, 0), () => between(W.timber, W.timber, 0)), 'wood');
+    // The perching tree: a bleached trunk with five smooth boughs.
+    const wood: T.BufferGeometry[] = [],
+      pale = (p: T.Vector3) => between('#cbbd9f', '#e0d5bc', 0.5 + 0.5 * sin(p.y * 7 + p.x * 5), 0.95),
+      boughs: V3[] = [[0.86, 1.62, 0.3], [-0.42, 2.2, 0.62], [-0.8, 1.45, -0.42], [0.28, 1.98, -0.78], [0.12, 2.5, 0.05]];
+    wood.push(painted(tube([[0, -0.08, 0], [0.05, 0.5, -0.03], [-0.03, 1.0, 0.03], [0.04, 1.5, 0]], [0.16, 0.115, 0.1, 0.08], 10, 9), pale));
+    boughs.forEach(([bx, by, bz], k) => wood.push(painted(tube([[0, 0.72 + 0.16 * k, 0], [bx * 0.5, by - 0.34, bz * 0.5], [bx * 0.9, by - 0.06, bz * 0.9], [bx, by, bz]], [0.075, 0.06, 0.047, 0.04], 8, 7), pale)));
+    mesh(f, merged(wood), 'bark');
+    cylinder(f, 0.62, 0.1, -0.42 + 1.0, 0.34, 0.26, 0.22, W.stoneLight, 'stone', 20);
+    cylinder(f, 0.62, 0.195, 0.58, 0.28, 0.28, 0.04, palette.poolEdge, 'paint', 20).userData.noShadow = true;
     f.updateMatrix();
-    return perches.map(([a, b, h0, h1]) => (t: number) => {
-      const u = new T.Vector3(...p(a, h0)).lerp(new T.Vector3(...p(b, h1)), t).applyMatrix4(f.matrix);
-      return { x: u.x, y: u.y + 0.045, z: u.z };
+    // Where birds sit: four boughs a little in from their tips, and the ring beam.
+    const spots: V3[] = [[0.8, 1.68, 0.28], [-0.39, 2.21, 0.58], [-0.74, 1.5, -0.39], [0.26, 2.0, -0.72], P(1.5, R * 0.93, H + 0.125)];
+    return spots.map((q) => () => {
+      const u = new T.Vector3(...q).applyMatrix4(f.matrix);
+      return { x: u.x, y: u.y, z: u.z };
     });
   }
 
@@ -448,12 +481,12 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
       const y = groundAt(x, z);
       stone.push({ geometry: chamfered(0.26, 0.16, 0.26), at: [x, y + 0.04, z] });
       post.push({ geometry: chamfered(0.12, 0.46, 0.12), at: [x, y + 0.32, z] });
-      cap.push({ geometry: chamfered(0.22, 0.07, 0.22), at: [x, y + 0.56, z] }, { geometry: chamfered(0.24, 0.06, 0.24), at: [x, y + 0.82, z] });
+      cap.push({ geometry: chamfered(0.2, 0.06, 0.2), at: [x, y + 0.56, z] }, { geometry: new T.ConeGeometry(0.17, 0.11, 12), at: [x, y + 0.84, z] });
       globes.push(new T.CylinderGeometry(0.085, 0.085, 0.21, 12).deleteAttribute('uv').translate(x, y + 0.69, z));
     }
     cluster(g, stone, W.stoneLight, 'stone');
     cluster(g, post, W.timberDark, 'wood');
-    cluster(g, cap, W.charcoal, 'paint');
+    cluster(g, cap, W.clayDark, 'paint');
     if (!glass) {
       glass = kit.lampGlass();
       glass.color.set('#f5e6c4');
@@ -511,14 +544,14 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     }
     // Humboldt penguins on the pool's rocks and its sand.
     const P = C.poolPoint;
-    for (const [a, o, ry, pose, y] of [[-2.35, -0.95, 0.9, 'stand', null], [-1.95, -1.25, 0.2, 'turn', null], [-2.75, -0.75, 1.7, 'flap', null], [-0.78, 0.55, 0.5, 'stand', 0.16], [1.75, -1.05, -0.3, 'stand', null], [2.05, -0.7, 0.7, 'turn', null]] as const) {
+    for (const [a, o, ry, pose, y] of [[-2.15, -0.98, 0.7, 'stand', null], [-1.72, -1.3, 0.1, 'turn', null], [-2.55, -1.15, 1.3, 'flap', null], [-0.82, 0.62, 0.5, 'stand', 0.27], [-0.5, 0.5, 1.3, 'turn', 0.2], [1.75, -1.15, -0.3, 'stand', null], [2.1, -0.95, 0.7, 'turn', null], [0.75, -1.0, 0.2, 'swim', -0.24]] as const) {
       const [x, z] = P(a, o);
-      put(zoo.penguin({ pose, seed: seed++ }), x, z, ry, y ?? groundAt(x, z) + 0.01);
+      put(zoo.penguin({ pose: pose === 'swim' ? 'stand' : pose, seed: seed++, scale: 1.12 }), x, z, ry, y ?? groundAt(x, z) + 0.01);
     }
     // Macaws on their perches.
-    for (const [i, t, ry, kind] of [[0, 0.42, 0.5, 'scarlet'], [1, 0.55, 0.9, 'blue'], [2, 0.5, 0.2, 'scarlet'], [3, 0.36, 1.0, 'blue']] as const) {
+    for (const [i, t, ry, kind] of [[0, 0.42, 1.0, 'scarlet'], [1, 0.55, 0.2, 'blue'], [2, 0.5, 0.9, 'blue'], [3, 0.36, 0.5, 'scarlet'], [4, 0, 0.75, 'scarlet']] as const) {
       const p = perch[i](t);
-      put(zoo.macaw({ kind, seed: seed++ }), p.x, p.z, ry, p.y);
+      put(zoo.macaw({ kind, seed: seed++, scale: 1.15 }), p.x, p.z, ry, p.y);
     }
   }
   /** The keeper in his three places, one shown at a time (the group's userData.show). */
@@ -555,7 +588,7 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, land: CuyLand) {
     }
     loopBridge(g, -0.845, -0.565, 0.3);
     loopBridge(g, 0.965, 1.225, 0.9);
-    planks(g, C.LOOP.selva, (t) => (t > 0.02 && t < 0.98 ? 0.5 : 0.5), (_t, x, z) => groundAt(x, z) + 0.085, { board: 0.27, thick: 0.08, tones: ['#a27a55', '#af8660', '#96704c'], keep: (x, z) => C.channels(x, z) > 0.12 && C.plaza(x, z) > -0.02 });
+    planks(g, C.LOOP.selva, (_t, x, z) => C.boardHalf(x, z), (_t, x, z) => groundAt(x, z) + 0.085, { board: 0.27, thick: 0.08, tones: ['#a27a55', '#af8660', '#96704c'], keep: (x, z) => C.channels(x, z) > 0.12 && C.plaza(x, z) > -0.02 });
     cuyBridge(g);
     town(g);
     edges(g);

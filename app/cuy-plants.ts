@@ -2,9 +2,10 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash, mix, sstep, type TownContext } from './town-shared';
 import type { SurfaceKind } from './city-materials';
-import { crown, mergeCrown, noise3, paintCrown, softenNormals, trunkTube, type Clump } from './town-nature';
+import { crown, mergeCrown, noise3, paintCrown, trunkTube } from './town-nature';
 import * as C from './cuy-plan';
 import type { Spot } from './cuy-plan';
+import { leafyMass, type Lobe } from './cuy-leafy';
 import { arch, between, blade, merged, painted, tube, type Station, type V3 } from './cuy-shapes';
 
 /* The three regions' plants, each in its real form: columnar cactus and agave; ichu, quenua and small flowering
@@ -15,7 +16,7 @@ export const PLANT_LOOK = {
   ichu: '#c4a75c', ichuTip: '#e2d09a', ichuFoot: '#94854a',
   quenuaBark: '#9c5f45', quenuaPale: '#c08a68', quenuaLeaf: ['#8a9a66', '#95a56f'], quenuaTop: '#b7c08e', quenuaUnder: '#56643f',
   kapokBark: '#a9a08d', kapokLimb: '#bdb5a2', kapokLeaf: ['#5d8a45', '#69964b'], kapokTop: '#93b765', kapokUnder: '#33552f',
-  cecropiaBark: '#b7ad9a', cecropiaLeaf: '#6f9a52', cecropiaLit: '#94b56c', cecropiaUnder: '#a9b79a', cecropiaBud: '#a8564c',
+  cecropiaBark: '#b7ad9a', cecropiaLeaf: '#5f8f49', cecropiaLit: '#84ab5e', cecropiaUnder: '#a9b79a', cecropiaBud: '#a8564c',
   leaf: '#4f8142', leafLit: '#7eaa58', leafUnder: '#355f33', bract: '#b9604c', bractTip: '#d9a857',
 };
 const P = PLANT_LOOK;
@@ -71,10 +72,10 @@ export function cactus(s: Spot, y: number) {
     }
     out.push(g);
     const top = curve.getPointAt(0.97);
-    if (h(points.length + points[1][1] * 9) > 0.35)
-      for (let k = 0; k < 3; k++) {
-        const a = k * 2.1 + h(k);
-        out.push(painted(new T.IcosahedronGeometry(0.052, 1).translate(top.x + Math.cos(a) * r * 0.55, top.y + r * 0.62, top.z + Math.sin(a) * r * 0.55), (p) => between(P.cactusFlower, '#d9a857', p.y < top.y + r * 0.6 ? 0.5 : 0)));
+    if (h(points.length + points[1][1] * 9) > 0.62)
+      for (let k = 0; k < 2; k++) {
+        const a = k * 2.6 + h(k) * 6;
+        out.push(painted(new T.SphereGeometry(1, 8, 5).scale(0.05, 0.034, 0.05).translate(top.x + Math.cos(a) * r * 0.5, top.y + r * 0.6, top.z + Math.sin(a) * r * 0.5), (p) => between(P.cactusFlower, '#d9a857', p.y < top.y + r * 0.6 ? 0.6 : 0)));
       }
   };
   const R = 0.17 * Math.sqrt(s.s);
@@ -124,7 +125,7 @@ export function ichu(s: Spot, y: number) {
 export function quenua(s: Spot, y: number) {
   const h = (n: number) => hash(s.seed * 23.7 + n * 3.1),
     wood: T.BufferGeometry[] = [],
-    clumps: Clump[] = [],
+    clumps: Lobe[] = [],
     stems = 3;
   for (let k = 0; k < stems; k++) {
     const a = h(1) * TAU + (k / stems) * TAU + (h(3 + k) - 0.5) * 0.7,
@@ -135,21 +136,24 @@ export function quenua(s: Spot, y: number) {
       w = (n: number) => (h(12 + k * 5 + n) - 0.5) * 0.3 * s.s,
       pts: V3[] = [[c * 0.04, -0.08, q * 0.04], [c * 0.16 * s.s + w(1), top * 0.32, q * 0.16 * s.s + w(2)], [c * 0.2 * s.s - w(1), top * 0.6, q * 0.2 * s.s - w(3)], [c * lean * s.s, top, q * lean * s.s]];
     wood.push(painted(tube(pts, [0.11 * s.s, 0.085 * s.s, 0.07 * s.s, 0.042 * s.s], 10, 7), (p) => between(P.quenuaBark, P.quenuaPale, sstep(noise3(p.x * 9 + s.seed, p.y * 5, p.z * 9), 0.5, 0.68), mix(0.86, 1.04, sstep(p.y, 0, 0.9)))));
-    clumps.push({ x: c * lean * s.s, y: top + 0.08 * s.s, z: q * lean * s.s, r: (0.4 + 0.08 * h(30 + k)) * s.s, sy: 0.52, detail: 2, florets: 13, amp: 0.17, seed: s.seed * 7 + k });
+    {
+      const r = (0.42 + 0.08 * h(30 + k)) * s.s;
+      clumps.push({ c: [c * lean * s.s, top + 0.1 * s.s, q * lean * s.s], r: [r, r * 0.46, r] });
+    }
     // A side branch with a smaller cloud, lower.
     const b = a + (h(33 + k) < 0.5 ? 0.9 : -0.9),
       sx = pts[2][0] + Math.cos(b) * 0.42 * s.s,
       sz = pts[2][2] + Math.sin(b) * 0.42 * s.s,
       sy = top * 0.78;
     wood.push(painted(tube([pts[2], [(pts[2][0] + sx) / 2, sy - 0.06, (pts[2][2] + sz) / 2], [sx, sy, sz]], [0.055 * s.s, 0.045 * s.s, 0.036 * s.s], 5, 6), () => between(P.quenuaBark, P.quenuaPale, 0.3)));
-    clumps.push({ x: sx, y: sy + 0.05 * s.s, z: sz, r: (0.28 + 0.05 * h(36 + k)) * s.s, sy: 0.55, detail: 2, florets: 10, amp: 0.18, seed: s.seed * 7 + 40 + k });
+    {
+      const r = (0.3 + 0.05 * h(36 + k)) * s.s;
+      clumps.push({ c: [sx, sy + 0.06 * s.s, sz], r: [r, r * 0.5, r] });
+    }
   }
-  clumps.push({ x: 0.02, y: 1.42 * s.s, z: 0.02, r: 0.36 * s.s, sy: 0.5, detail: 2, florets: 12, amp: 0.17, seed: s.seed * 7 + 90 });
-  const { built } = crown(clumps),
-    mid = new T.Vector3(0, 1.0 * s.s, 0);
-  paintCrown(built, { tones: P.quenuaLeaf, top: P.quenuaTop, under: P.quenuaUnder }, 0.7 * s.s, 1.7 * s.s, mid, s.seed, { floor: 0.62, valley: 0.76, lift: 0.4 });
-  softenNormals(built, mid, 0.7, 0.25);
-  return { wood: merged(wood).translate(s.x, y, s.z), leaf: mergeCrown(built).translate(s.x, y, s.z) };
+  clumps.push({ c: [0.02, 1.44 * s.s, 0.02], r: [0.38 * s.s, 0.18 * s.s, 0.38 * s.s] });
+  const leaf = leafyMass(clumps, { fillet: 0.05 * s.s, grid: 0.1, floor: 0.5 * s.s, round: 0.02, pitch: 0.17 * s.s, reach: 0.95, amp: 0.07 * s.s, level: 0.6, soften: 0.3, look: { body: P.quenuaLeaf[0], body2: P.quenuaLeaf[1], under: P.quenuaUnder, lit: P.quenuaTop }, y0: 0.7 * s.s, y1: 1.65 * s.s, seed: s.seed + 3 }).geometry;
+  return { wood: merged(wood).translate(s.x, y, s.z), leaf: leaf.translate(s.x, y, s.z) };
 }
 /** A kapok-like giant (lupuna): a pale trunk on buttresses, level limbs, a broad layered crown well above the forest floor. */
 export function kapok(s: Spot, y: number) {
@@ -169,24 +173,28 @@ export function kapok(s: Spot, y: number) {
       (p) => between(P.kapokBark, P.kapokLimb, sstep(p.y, 0.2, 1.8), mix(0.86, 1.03, sstep(p.y, 0, 0.8)) * mix(1, 0.8, sstep(p.y, fork - 0.5, fork))),
     ),
   );
-  const clumps: Clump[] = [{ x: 0, y: H - 0.42 * s.s, z: 0, r: 0.82 * s.s, sy: 0.5, detail: 3, florets: 20, amp: 0.14, seed: s.seed * 13 }];
-  const rim = 5;
+  // Two loose layers of leaf over level limbs (every other tree one round dome), blended into one soft crown.
+  const round = s.seed % 2 === 0,
+    lobes: Lobe[] = [{ c: [0, H - (round ? 0.85 : 0.62) * s.s, 0], r: [0.86 * s.s, (round ? 0.62 : 0.4) * s.s, 0.86 * s.s] }],
+    rim = round ? 6 : 7;
   for (let k = 0; k < rim; k++) {
-    const a = spin + (k / rim) * TAU + (h(5 + k) - 0.5) * 0.4,
-      d = R * (0.62 + 0.08 * h(10 + k)),
-      yy = H - (0.86 + 0.24 * h(15 + k)) * s.s,
-      r = (0.62 + 0.1 * h(20 + k)) * s.s;
-    clumps.push({ x: Math.cos(a) * d, y: yy, z: Math.sin(a) * d, r, sy: 0.48, detail: 3, florets: 16, amp: 0.15, seed: s.seed * 13 + 1 + k });
-    wood.push(painted(tube([[0, fork - 0.05, 0], [Math.cos(a) * d * 0.45, fork + 0.32 * s.s, Math.sin(a) * d * 0.45], [Math.cos(a) * d * 0.9, yy - 0.08, Math.sin(a) * d * 0.9]], [0.1 * s.s, 0.075 * s.s, 0.045 * s.s], 6, 6), () => between(P.kapokBark, P.kapokLimb, 0.6, 0.82)));
+    const a = spin + (k / rim) * TAU + (h(5 + k) - 0.5) * 0.5,
+      d = R * (0.66 + 0.1 * h(10 + k)),
+      yy = H - (round ? 0.95 + 0.3 * h(15 + k) : 0.98 + 0.3 * h(15 + k)) * s.s,
+      r = (0.5 + 0.13 * h(20 + k)) * s.s;
+    lobes.push({ c: [Math.cos(a) * d, yy, Math.sin(a) * d], r: [r * 1.12, r * (round ? 0.72 : 0.44), r * 1.12] });
+    if (k % 2 === 0) wood.push(painted(tube([[0, fork - 0.05, 0], [Math.cos(a) * d * 0.45, fork + 0.3 * s.s, Math.sin(a) * d * 0.45], [Math.cos(a) * d * 0.85, yy - 0.04, Math.sin(a) * d * 0.85]], [0.1 * s.s, 0.075 * s.s, 0.045 * s.s], 6, 6), () => between(P.kapokBark, P.kapokLimb, 0.6, 0.8)));
   }
-  const { built } = crown(clumps),
-    mid = new T.Vector3(0, H - 0.9 * s.s, 0);
-  paintCrown(built, { tones: P.kapokLeaf, top: P.kapokTop, under: P.kapokUnder }, fork, H, mid, s.seed, { floor: 0.52, valley: 0.74, lift: 0.42 });
-  softenNormals(built, mid, 0.6, 0.3);
-  return { wood: merged(wood).translate(s.x, y, s.z), leaf: mergeCrown(built).translate(s.x, y, s.z) };
+  for (let k = 0; k < 4; k++) {
+    const a = spin + 0.6 + (k / 4) * TAU + (h(40 + k) - 0.5) * 0.5,
+      r = (0.44 + 0.1 * h(45 + k)) * s.s;
+    lobes.push({ c: [Math.cos(a) * R * 0.36, H - (0.34 + 0.12 * h(50 + k)) * s.s, Math.sin(a) * R * 0.36], r: [r, r * 0.58, r] });
+  }
+  const leaf = leafyMass(lobes, { fillet: 0.12 * s.s, grid: 0.19, floor: H - (round ? 1.6 : 1.42) * s.s, round: 0.08, pitch: 0.36 * s.s, reach: 0.92, amp: 0.13 * s.s, level: 0.6, soften: 0.3, look: { body: P.kapokLeaf[0], body2: P.kapokLeaf[1], under: P.kapokUnder, lit: P.kapokTop }, y0: H - 1.5 * s.s, y1: H, seed: s.seed + 11 }).geometry;
+  return { wood: merged(wood).translate(s.x, y, s.z), leaf: leaf.translate(s.x, y, s.z) };
 }
 /** A big hand-shaped leaf: a shallow umbrella of rounded lobes, green above, silvery below. */
-function palmate(at: T.Vector3, up: T.Vector3, R: number, seed: number, lobes = 8) {
+function palmate(at: T.Vector3, up: T.Vector3, R: number, seed: number, lobes = 7) {
   const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), up),
     pos: number[] = [],
     col: number[] = [],
@@ -199,15 +207,15 @@ function palmate(at: T.Vector3, up: T.Vector3, R: number, seed: number, lobes = 
     c.toArray(col, col.length);
     return pos.length / 3 - 1;
   };
-  const n = lobes * 4,
+  const n = lobes * 3,
     ring = Array.from({ length: n }, (_, i) => {
       const a = (i / n) * TAU + seed,
-        k = [0.42, 0.88, 1, 0.88][i % 4],
+        k = [0.46, 0.98, 0.98][i % 3],
         r = R * k;
-      return [Math.cos(a) * r, -0.32 * R * k * k + (i % 4 ? 0.02 : -0.01), Math.sin(a) * r];
+      return [Math.cos(a) * r, -0.32 * R * k * k + (i % 3 ? 0.02 : -0.01), Math.sin(a) * r];
     }),
     top = push(0, 0.02, 0, between(P.cecropiaLeaf, P.cecropiaLit, 0.25, tint)),
-    T1 = ring.map(([x, y, z], i) => push(x, y, z, between(P.cecropiaLeaf, P.cecropiaLit, i % 4 ? 0.75 : 0.1, tint * (i % 4 ? 1.03 : 0.85)))),
+    T1 = ring.map(([x, y, z], i) => push(x, y, z, between(P.cecropiaLeaf, P.cecropiaLit, i % 3 ? 0.75 : 0.1, tint * (i % 3 ? 1.03 : 0.85)))),
     under = push(0, -0.035, 0, between(P.cecropiaUnder, P.cecropiaLeaf, 0.3, 0.8)),
     B1 = ring.map(([x, y, z]) => push(x, y - 0.012, z, between(P.cecropiaUnder, P.cecropiaLeaf, 0.3, 0.86)));
   for (let i = 0; i < n; i++) {
@@ -267,9 +275,9 @@ export function bigLeaves(s: Spot, y: number) {
     const a = k * 2.39996 + h(1) * 6,
       tier = k / n,
       long = (paddle ? 1.05 : 0.72) * s.s * (0.82 + 0.3 * h(k + 5)),
-      us = [0, 0.32, 0.45, 0.62, 0.82, 1],
+      us = [0, 0.34, 0.5, 0.76, 1],
       W = (paddle ? 0.1 : 0.17) * s.s,
-      st = arch(new T.Vector3(Math.cos(a) * 0.05, 0, Math.sin(a) * 0.05), a, (paddle ? 1.2 : 0.75) + 0.45 * tier, (paddle ? 0.95 : 1.25) - 0.3 * tier, long, us).map((q, i): Station => ({ ...q, w: [0.024, 0.026, W * 0.86, W, W * 0.66, 0][i], v: [0, 0, 0.02, 0.02, 0.01, 0][i] * s.s, t: [0.04, 0.035, 0.03, 0.026, 0.02, 0.01][i] }));
+      st = arch(new T.Vector3(Math.cos(a) * 0.05, 0, Math.sin(a) * 0.05), a, (paddle ? 1.2 : 0.75) + 0.45 * tier, (paddle ? 0.95 : 1.25) - 0.3 * tier, long, us).map((q, i): Station => ({ ...q, w: [0.024, 0.03, W * 0.95, W * 0.8, 0][i], v: [0, 0, 0.02, 0.015, 0][i] * s.s, t: [0.04, 0.035, 0.03, 0.024, 0.01][i] }));
     list.push(blade(st, (u, side, ac) => (side > 0 ? between(P.leaf, P.leafLit, u < 0.4 ? 0.1 : ac ? 0.35 + 0.4 * u : 0.8, 0.92 + 0.14 * h(k + 15)) : between(P.leafUnder, P.leaf, 0.35, 0.92)), 0.62));
   }
   if (paddle)
@@ -297,7 +305,7 @@ export function cushion(x: number, y: number, z: number, r: number, bloom: strin
     const a = k * 2.39996 + hash(seed + k),
       e = 0.35 + (0.95 * (k + 0.5)) / 11,
       d = Math.cos(e) * r * 0.98;
-    list.push(painted(new T.IcosahedronGeometry(0.05, 0).translate(Math.cos(a) * d, r * 0.35 + Math.sin(e) * r * 0.58, Math.sin(a) * d), () => between(bloom, '#f5efe0', 0.2 * hash(seed * 3 + k))));
+    list.push(painted(new T.IcosahedronGeometry(0.046, 1).translate(Math.cos(a) * d, r * 0.35 + Math.sin(e) * r * 0.58, Math.sin(a) * d), () => between(bloom, '#f5efe0', 0.2 * hash(seed * 3 + k))));
   }
   for (const g of list) if (!g.getAttribute('normal')) g.computeVertexNormals();
   return merged(list).translate(x, y, z);

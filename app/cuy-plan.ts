@@ -159,19 +159,21 @@ export const arrival = stroke([onAxis(1.8), onAxis(ARRIVAL.deck0 + 0.2)], WALK.m
 export const LOOKOUTS = {
   /** Over the penguins' pool. */ pool: { at: [-7.0, 3.95] as XZ, r: 1.0 },
   /** On the crest behind the cuys' town: the bench where the keeper plays. */ crest: { at: polar(0.2, 8.45) as XZ, r: 0.95 },
-  /** Before the aviary. */ aviary: { at: [7.85, 1.15] as XZ, r: 0.95 },
+  /** Before the aviary. */ aviary: { at: [7.62, 0.92] as XZ, r: 0.92 },
 };
 const half = WALK.half;
 export const costaWalk = union(0.5, stroke(LOOP.costa, half), disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r));
 export const sierraWalk = stroke(LOOP.sierra, half);
-export const selvaWalk = union(0.5, stroke(LOOP.selva, half), disc(...LOOKOUTS.aviary.at, LOOKOUTS.aviary.r));
+/** The boardwalk swells before the aviary: its half-width at a point of its line. */
+export const boardHalf = (x: number, z: number) => half + 0.42 * Math.exp(-((hypot(x - LOOKOUTS.aviary.at[0], z - LOOKOUTS.aviary.at[1]) / 0.95) ** 2));
+export const selvaWalk = stroke(LOOP.selva, LOOP.selva.map((p) => boardHalf(...p)));
 export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
 
 /* ---- the zoo's house ---- */
 export const HOUSE = { x: -4.5, z: 1.7, w: 4.2, d: 3.1 };
 export const house = box(HOUSE.x, HOUSE.z, HOUSE.w, HOUSE.d);
 /** Its forecourt: paving between the house, the plaza and the walk. */
-export const forecourt = union(0.3, box(-4.0, 3.55, 5.2, 0.9, 0, 0.1), box(-1.75, 1.95, 1.5, 3.4, 0, 0.1));
+export const forecourt = union(0.3, box(-3.95, 3.84, 5.5, 1.2, 0, 0.12), box(-1.75, 1.95, 1.5, 3.4, 0, 0.1));
 
 /* ---- relief ---- */
 /**
@@ -270,7 +272,7 @@ const at = (x: number, z: number, s: number, seed: number): Spot => ({ x, z, s, 
 const on = (phi: number, r: number, s: number, seed: number): Spot => at(...polar(phi, r), s, seed);
 export const PLANTS = {
   /** Columnar cacti, in three clumps on the desert. */
-  cactus: [at(-3.55, 7.0, 1.15, 1), at(-2.75, 7.45, 0.8, 2), at(-10.6, 1.9, 1.2, 3), at(-10.1, 0.85, 0.85, 4), at(-10.95, 0.75, 0.7, 5), at(-0.55, 6.1, 0.75, 6)],
+  cactus: [at(-3.75, 6.9, 1.12, 1), at(-2.95, 7.4, 0.78, 2), at(-10.6, 1.7, 1.15, 3), at(-10.1, 0.6, 0.82, 4), at(-0.75, 6.35, 0.74, 6)],
   agave: [at(-4.45, 7.35, 1, 1), at(-2.15, 6.65, 0.85, 2), at(-9.75, 2.35, 0.9, 3), at(-9.6, -0.35, 0.8, 4), at(-0.1, 4.6, 0.8, 5), at(-1.15, 5.45, 0.7, 6)],
   /** Small gnarled quenua trees on the meadow's rim and by the bridges. */
   quenua: [on(-0.24, 10.35, 1.1, 1), on(-0.02, 10.75, 0.95, 2), on(0.62, 10.3, 1.05, 3), on(-0.5, 9.7, 0.85, 4), on(0.86, 9.75, 0.85, 5)],
@@ -282,9 +284,9 @@ export const PLANTS = {
   /** Small flowering cushions by the walks. */
   cushions: [on(-0.42, 7.05, 1, 1), on(0.7, 7.45, 1.05, 2), on(0.9, 7.1, 0.8, 3), on(-0.18, 9.35, 0.9, 4), on(0.5, 10.35, 1, 5), at(-1.75, 5.2, 0.9, 6), at(-8.9, 2.0, 0.8, 7), at(-6.95, -0.35, 0.9, 8), at(-6.95, 0.35, 0.75, 9)],
   /** The forest: tall canopy at the back, cecropias on its light edges, big leaves below. */
-  canopy: [at(9.85, -4.7, 1.1, 1), at(11.0, -2.2, 0.95, 2), at(8.0, -7.05, 0.85, 3), at(11.35, 0.15, 0.75, 4)],
-  cecropia: [at(7.5, 4.5, 1.0, 1), at(11.3, 3.4, 0.8, 2), at(5.9, 5.9, 0.85, 3), at(9.45, -1.55, 0.95, 4), at(6.45, -2.9, 0.75, 5)],
-  leaves: [at(9.35, -2.4, 1, 1), at(9.5, -0.7, 0.9, 2), at(6.55, -4.1, 0.9, 3), at(5.7, -3.6, 0.8, 4), at(6.75, -1.2, 0.95, 5), at(7.2, 3.1, 1, 6), at(6.0, 4.3, 1, 7), at(4.7, 5.0, 0.9, 8), at(5.7, 6.6, 0.8, 9), at(9.3, 4.9, 0.85, 10), at(8.75, -5.6, 1, 11), at(7.1, -6.0, 0.9, 12), at(10.35, 1.2, 0.8, 13), at(4.1, 3.6, 0.85, 14), at(7.6, 5.6, 0.9, 15), at(8.9, 3.4, 0.8, 16)],
+  canopy: [at(10.0, -4.75, 1.12, 1), at(11.15, -2.35, 0.98, 2), at(8.05, -7.0, 0.86, 3), at(11.45, 0.05, 0.8, 4), at(8.95, -5.95, 0.72, 6), at(6.1, 4.75, 0.72, 5)],
+  cecropia: [at(8.0, 4.95, 0.95, 1), at(9.3, -1.55, 0.95, 4), at(6.3, -3.05, 0.78, 5), at(5.05, 6.35, 0.75, 3)],
+  leaves: [at(9.35, -2.7, 1, 1), at(9.6, -0.5, 0.95, 2), at(6.6, -4.2, 0.9, 3), at(5.7, -3.7, 0.8, 4), at(6.75, -1.5, 0.95, 5), at(6.9, 3.25, 1, 6), at(5.2, 3.6, 1.05, 8), at(4.35, 4.5, 0.95, 7), at(6.9, 6.0, 0.85, 9), at(9.2, 4.55, 0.95, 10), at(8.55, -4.9, 1, 11), at(7.0, -6.0, 0.9, 12), at(11.3, 1.75, 0.95, 13), at(4.0, 3.45, 0.85, 14), at(7.55, 5.75, 0.95, 15), at(8.45, 3.6, 0.9, 16), at(10.55, 3.65, 0.95, 18), at(5.9, 6.95, 0.8, 17), at(10.4, -1.2, 0.95, 19), at(10.6, -3.6, 1, 20), at(9.5, -6.3, 0.85, 21), at(6.95, -0.35, 0.8, 22), at(3.95, 5.6, 0.75, 23), at(7.3, -3.0, 0.0001, 24)].filter((q) => q.s > 0.01),
 };
 /** Lamps: low, five, where the ways part. */
 export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.95, -1.55], polar(1.3, 9.15), polar(2.35, 4.4)];
