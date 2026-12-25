@@ -1049,7 +1049,7 @@ export function createBatch(ctx: TownContext) {
       if (normals.length < used * 3) normals = new Float32Array(used * 3);
       turnNormals(source.normal, turn.getNormalMatrix(piece.toG).elements, normals, used);
       if (due((used + source.corners.length) / 6 + 60)) yield;
-      if (out.uv && writeUV(piece, normals, out.uv) && due(used)) yield;
+      if (out.uv && writeUV(piece, normals, out.uv) && due(used * 2)) yield;
       // The night wash, where a solid asks for it, or its geometry brings its own (the rest of its batch stays at 0).
       if (o.userData.wash && solid && !glass) writeWash(o.userData.wash, inv.clone().multiply(o.parent!.matrixWorld), at, normals, used, out.wash!, start);
       else if (source.wash) out.wash!.set(source.wash.subarray(0, used * 4), start * 4);
