@@ -388,7 +388,7 @@ await check('by an address in the city', async () => {
 // and is waited for again.
 await check('a busy browser, told only when it asks outright', async () => {
   const ats = [];
-  for (const late of [0, 80]) {
+  for (const late of [0, 120]) {
     const it = visit({ gpu: { tells: 'asked', late } });
     ats.push(await it.opens(5000));
     assert(page.asks.length <= 3, `Still asked outright after that has proved needed: ${page.asks.length} times.`);

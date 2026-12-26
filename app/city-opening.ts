@@ -108,17 +108,16 @@ export function breathe(hurried: () => boolean): Promise<number> {
 }
 
 /**
- * How long a look at the GPU goes without an answer before the browser is asked outright (ms): about a
- * program, about a fence, and about either once such an ask has brought one. For Chrome doesn't always
- * say that a program is linked or a fence passed. While its GPU process has its hands full (other windows
- * draw, or a weak graphics card can't keep up with the page's own frames), a canvas that isn't on the page
- * goes untold, for minutes. A round trip to that process (gl.getError) brings the answer, but the page
- * stands still until the GPU has got that far: so it is asked late, and seldom, as it may truly be at work
- * (a slow phone's first visit takes up to half a second over a program, and two over the studio light).
- * Only when two asks in a row have brought what no look had said is nothing looked at any more: what comes
- * next is asked outright as it is drawn, as it would be without all this.
+ * How long a look at the GPU goes without an answer before the browser is asked outright (ms). For Chrome
+ * doesn't always say that a program is linked or a fence passed. While its GPU process has its hands full
+ * (other windows draw, or a weak graphics card can't keep up with the page's own frames), a canvas that
+ * isn't on the page goes untold, for minutes. A round trip to that process (gl.getError) brings the answer,
+ * but the page stands still until the GPU has got that far: so it is asked late, and seldom, as it may truly
+ * be at work (a slow phone's first visit takes up to half a second over a program, and nearly two over the
+ * studio light). Only when two asks have brought what no look had said is nothing looked at any more: what
+ * comes next is asked outright as it is drawn, as it would be without all this.
  */
-const PATIENCE = { program: 600, fence: 2000, again: 100 };
+const PATIENCE = { program: 600, fence: 2000 };
 /**
  * How long the GPU is waited for (ms): all the waits that keep the town from the page together
  * (countWaits), and before and after them any time without an answer. Then, too, nothing is looked at.
@@ -127,7 +126,7 @@ const LONGEST_WAIT = 8000;
 /**
  * What a renderer's waits have come to: how much longer its GPU is waited for (0: everything counts as
  * ready), whether they add up, when it was last looked at; when it was last asked outright, how long that
- * held the page, and how many asks in a row have brought an answer.
+ * held the page, and how many asks have brought an answer.
  */
 const waits = new WeakMap<T.WebGLRenderer, { left: number; together: boolean; looked: number; asked: number; held: number; brought: number }>();
 /** From now on the waits for the GPU add up (`together`: the town is built, and only they keep it from the page), or are counted afresh, each by itself (it is there, and the browser may well say again). */
@@ -150,18 +149,17 @@ function waited(renderer: T.WebGLRenderer, what: 'program' | 'fence', look: () =
     // (A long time between two looks is no waiting: the page had other work, or slept.)
     if (its.left > 0) its.left = yes && !its.together ? LONGEST_WAIT : its.left - Math.min(now - its.looked, 100);
     its.looked = now;
-    // What an ask brought: about a program, by the next look; about a fence, some frames later, as the card
-    // itself has to get there, and it says nothing if it held the page for long (it was at work until then).
-    if (asked && (yes || what === 'program' || silent > 100)) {
-      if (!yes) its.brought = 0;
-      else if (what === 'program' || its.held < asked / 4) its.brought++;
-      asked = 0;
+    // What an ask brought: about a program, by the next look. A fence passes in the end, asked about or not:
+    // it is the ask that brought its answer if that came soon, for how long there had been none.
+    if (asked) {
+      if (yes && (what === 'program' || its.held + silent < Math.max(250, asked / 3))) its.brought++;
+      else if (what === 'program') asked = its.brought = 0;
     }
     if (its.brought > 1) its.left = 0;
     if (yes || its.left <= 0 || now - began > limit) return true;
     // (Asked by whichever of the waits under way comes to it first, once for all of them; and never for
     // more than a fifth of the time.)
-    if (!asked && silent > Math.max(PATIENCE[its.brought ? 'again' : what], 4 * its.held)) {
+    if (silent > Math.max(PATIENCE[its.brought ? 'program' : what], 4 * its.held)) {
       renderer.getContext().getError();
       its.asked = performance.now();
       its.held = its.asked - now;
