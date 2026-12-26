@@ -31,7 +31,7 @@ export const CUY_LOOK = {
   loma: '#87a34f',
   plaza: '#cfc6b5',
   kerb: '#a9a090',
-  shell: '#f3eadb',
+  shell: '#e8dcc5',
   shellKerb: '#c9b592',
   sett: '#c2baa9',
   settDark: '#aaa294',
@@ -1153,7 +1153,7 @@ export function createCuyLand(ctx: TownContext) {
     );
     yield;
 
-    /* the Costa's: crushed shell between light stone kerbs, wide where it looks over the pool */
+    /* the Costa's: broad flags in crushed shell between light stone kerbs, wide where it looks over the pool */
     const shell = rgb(L.shell),
       kerbTone = rgb(L.shellKerb),
       floorY: Field = (x, z) => C.low(x, z) + F.shell,
@@ -1186,6 +1186,8 @@ export function createCuyLand(ctx: TownContext) {
       ),
     );
     yield;
+    costaFlags(stone, way, sides);
+    yield;
 
     /* the forest's boardwalk stands on a dark strip (its planks are the zoo's) */
     const under = rgb(L.boardUnder),
@@ -1202,6 +1204,55 @@ export function createCuyLand(ctx: TownContext) {
         });
       }),
     );
+  }
+  /**
+   * The flags of the Costa's walk, between its two edges: two rows that go round with it and fan out to the lookout's
+   * rim, their joints broken, each stone a shade of its own. A hand of the shell stays open round them, a finger of it
+   * between them.
+   */
+  function costaFlags(stone: Sheet, way: Stop[], sides: Stop[][]) {
+    const [open, joint, stride] = [0.17, 0.045, 0.62],
+      last = way.length - 1,
+      /** How far a place lies out over the shell that stays open, along the walk's own kerbs (0.1 wide) and the forecourt's. */
+      over: Field = (x, z) => max(shellEdge(x, z) + open, open - 0.1 - C.paving(x, z)),
+      long = way.reduce<number[]>((l, p, i) => [...l, i ? l[i - 1] + hypot(p.x - way[i - 1].x, p.z - way[i - 1].z) : 0], []),
+      // How far its two edges stand off its line, and off that line the joint between the rows: midway between them, eased where the round begins.
+      [near, far] = sides.map((s) => s.map((q, i) => abs((q.x - way[i].x) * way[i].nx + (q.z - way[i].z) * way[i].nz)));
+    let middle = near.map((d, i) => (far[i] - d) / 2);
+    for (let k = 0; k < 8; k++) middle = middle.map((m, i) => (middle[max(0, i - 1)] + 2 * m + middle[min(last, i + 1)]) / 4);
+    /** A corner of a flag: `d` along the walk, on the outer (`e` 0) or the inner edge of row `row`. */
+    const corner = (d: number, row: number, e: number, c: RGB, k: number) => {
+        const i = max(0, min(last - 1, long.findIndex((l) => l > d) - 1)),
+          t = clamp01((d - long[i]) / (long[i + 1] - long[i])),
+          along = (l: number[]) => l[i] + (l[i + 1] - l[i]) * t,
+          [[ax, az], [bx, bz]] = sides.map((s): XZ => [s[i].x + (s[i + 1].x - s[i].x) * t, s[i].z + (s[i + 1].z - s[i].z) * t]),
+          wide = along(near) + along(far),
+          split = along(near) + along(middle),
+          f = (row ? (e ? split + joint / 2 : wide - open) : e ? split - joint / 2 : open) / wide;
+        let [x, z] = [ax + (bx - ax) * f, az + (bz - az) * f];
+        // (Where they begin, on the round, that alone would bring them out on the forecourt's kerb.)
+        for (let n = 0; n < 4 && over(x, z) > 0; n++) {
+          const out = over(x, z),
+            [u, v] = [over(x + 0.01, z) - over(x - 0.01, z), over(x, z + 0.01) - over(x, z - 0.01)];
+          x -= (u / hypot(u, v)) * out;
+          z -= (v / hypot(u, v)) * out;
+        }
+        return stone.at(x, C.low(x, z) + C.FLOOR.flagged, z, 0, 1, 0, c, k);
+      },
+      // (From where the round is wide enough for them to the bank's wall.)
+      from = long[way.findIndex((_, i) => near[i] + far[i] > 0.75)],
+      run = long[last] - 0.03 - from,
+      n = round(run / stride),
+      cuts = Array.from({ length: n + 1 }, (_, k) => from + (run * (k + (k && k < n ? 0.3 * (hash(k * 5.3) - 0.5) : 0))) / n),
+      // (The other row's joints lie about the middles of these.)
+      between = [cuts[0], ...cuts.slice(1).map((d, k) => cuts[k] + (d - cuts[k]) * (0.5 + 0.16 * (hash(k * 9.1) - 0.5))), cuts[n]];
+    for (const [row, at] of [cuts, between].entries())
+      for (let k = 0; k + 1 < at.length; k++) {
+        const c = mix(rgb(L.sett), rgb(L.plaza), 0.6 * hash(k * 3.1 + row)),
+          light = 0.965 + 0.07 * hash(k * 7.7 + row * 4.3),
+          [a, b] = [at[k] + joint / 2, at[k + 1] - joint / 2];
+        stone.skin([a, (a + b) / 2, b].map((d) => [corner(d, row, 0, c, light), corner(d, row, 1, c, light)]));
+      }
   }
   /** The slabs from the Costa's walk to the foot of the house's outside stair: each a flat stone in the grass with its edges worn round. */
   function stairSlabs(stone: Sheet) {

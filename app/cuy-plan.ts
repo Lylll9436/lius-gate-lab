@@ -408,8 +408,9 @@ export const FLOOR = {
   ring: 0.034,
   inlay: 0.04,
   dip: 0.05,
-  /** The Costa's crushed shell; the crest walk's two rows of flags, the inner a hair the lower (each lies a little over the other's edge). */
+  /** The Costa's walk: its crushed shell, and the flags laid in it; the crest walk's two rows of flags, the inner a hair the lower (each lies a little over the other's edge). */
   shell: 0.017,
+  flagged: 0.027,
   setts: [0.017, 0.021],
   /** The slabs in the lawn before the house's outside stair, a little proud of the walk's kerb. */
   slabs: 0.028,

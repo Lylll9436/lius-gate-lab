@@ -458,7 +458,7 @@ const soles = joints.knees.map((knee) => {
       if (hub < -0.05) return 'paving';
       if (hub < 0.3) return 'its edge';
       if (boards < -0.03) return 'boards';
-      if (C.costaWalk(x, z) < -0.03) return 'shell';
+      if (C.costaWalk(x, z) < -0.03) return 'flags';
       return Math.hypot(x - C.MEADOW.x, z - C.MEADOW.z) < C.MEADOW.r ? 'turf' : 'edges';
     };
   for (const line of Object.values(site.ways)) {
