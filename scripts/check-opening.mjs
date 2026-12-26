@@ -618,4 +618,5 @@ for (const city of [false, true])
     return `the view waits ${(waited / 1000).toFixed(1)} s`;
   });
 
+assert(found.length, `No case has "${only}" in its name.`);
 log(`Opening checks passed. ${found.join('; ')}.`);
