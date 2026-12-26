@@ -1318,7 +1318,8 @@ function matiasDayOf(site: MatiasSite) {
         break;
       }
     }
-    if (act.kind === 'stop' || act.kind === 'gather') m.ground = stand(m.x, m.z, m.heading);
+    // (Standing still; and in the one moment in which he begins to kneel down or to hop up, on his feet yet.)
+    if (act.kind === 'stop' || act.kind === 'gather' || ((act.kind === 'kneel' || act.kind === 'sit') && !m.kneel && !m.sit)) m.ground = stand(m.x, m.z, m.heading);
     // The greens and the camera, whatever his legs are doing.
     if (tt >= greens.from) {
       m.greens = min(1, (tt - greens.from) / (greens.to - greens.from));

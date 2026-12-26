@@ -312,6 +312,13 @@ const soles = joints.knees.map((knee) => {
     return true;
   };
 
+/* ---- the moments in which one thing he does ends and the next begins ---- */
+// (A frame may fall on one of them exactly: in it, too, he stands on his floor.)
+for (const { kind, t0 } of D.acts) {
+  const [y, next] = [t0, t0 + 1e-4].map((t) => (entry.update(t, 0, 0), him.position.y));
+  assert(Math.abs(next - y) < 0.01, `At ${f3(t0)} s, as his '${kind}' begins, Matias is ${f3(next - y)} lower than a moment later.`);
+}
+
 /* ---- his motion, his soles, what comes and goes ---- */
 {
   const most = { root: 0, part: 0, leg: 0, pop: 0, turn: 0, reach: 0, level: 0, edge: 0 },
