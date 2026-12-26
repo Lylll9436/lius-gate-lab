@@ -13189,6 +13189,17 @@ let cuyReport = '';
       assert.equal(both, 0, `${both} faces of ${o.name} on the zoo are drawn both ways in one place: their own shadow hatches them.`);
     }
     cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
+    // The stiff blades, ichu and agave, are not drawn as foliage: its pattern's bump turns the light round on a
+    // leaf that stands steep and narrow, and they were patched near black from behind.
+    for (const s of [...PLANTING.ichu, ...PLANTING.agave]) {
+      const kinds = new Set();
+      for (const o of alone.planting.children) {
+        const { position } = o.geometry.attributes,
+          y = groundAt(s.x, s.z);
+        for (let i = 0; i < position.count; i++) if (Math.hypot(position.getX(i) - s.x, position.getZ(i) - s.z) < 0.07 && Math.abs(position.getY(i) - y) < 0.2) kinds.add(o.material.userData.surfaceKind);
+      }
+      assert(kinds.has('paint'), `The ichu or agave at ${s.x}, ${s.z} is not painted but ${[...kinds].join(' and ') || 'not there'}.`);
+    }
     // The totora by the pool carries its seed as the plant does: on about every fifth stem one small brown tuft,
     // which nods from just under the stem's point (they were flat rust shards at two thirds of its height).
     {

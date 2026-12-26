@@ -14,8 +14,11 @@ import { blade, blend, createSheet, joinRows, limb, skin, spike, toneOf, unit, t
  * quenua trees, cushion plants. Selva: one ceiba over cecropias, a lower canopy, heliconias and big leaves.
  * Evergreen: nothing here reads the season.
  *
- * Every plant goes straight into one of four sheets of shared corners (wood, crowns, low plants, blooms), so
- * the island's planting is four meshes and is built a plant or a few at a time (plantSteps). Triangles go
+ * Every plant goes straight into one of five sheets of shared corners (wood, crowns, low plants, stiff blades,
+ * blooms), so the island's planting is five meshes and is built a plant or a few at a time (plantSteps). The
+ * blades, ichu and agave, are painted and not foliage: on a leaf that stands steep and narrow the leaf
+ * pattern's bump turned the light round, in near-black patches (so they are in the garden's one painted mesh
+ * with its masonry). Triangles go
  * where the island's file and Inspect see them: leaves are shingled over a dome of shade that is closed
  * below only for its shadow, and what lies on the ground or stands behind a crown is left open.
  */
@@ -611,6 +614,7 @@ export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground): St
   const wood = createSheet(),
     crowns = createSheet(),
     low = createSheet(),
+    blades = createSheet(),
     bloom = createSheet(),
     N = PLANTING,
     y = (s: Spot) => ground(s.x, s.z);
@@ -620,20 +624,22 @@ export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground): St
   yield* grow(N.quenua, 1, (s) => quenua(wood, crowns, s, y(s) - 0.02));
   yield* grow(N.leaves, 10, (s) => bigLeaves(low, s, y(s)));
   yield* grow(N.paddles, 4, (s) => paddles(low, s, y(s)));
-  yield* grow(N.ichu, 7, (s) => ichu(low, s, ground));
+  yield* grow(N.ichu, 7, (s) => ichu(blades, s, ground));
   yield* grow(N.cushions, 3, (s) => cushion(low, bloom, s, y(s)));
   yield* grow(N.cactus, 2, (s) => cactus(low, s, ground));
   cactus(low, N.golden, ground, true);
   yield;
-  yield* grow(N.agave, 3, (s) => agave(low, s, y(s)));
+  yield* grow(N.agave, 3, (s) => agave(blades, s, y(s)));
   yield* grow(N.totora, 2, (s) => totora(low, s, Math.min(y(s), 0.05)));
   yield* grow(Array.from({ length: N.lomas.count }), 14, (_, i) => loma(bloom, i, ground));
-  for (const [name, S, kind, shadow] of [['cuy-wood', wood, 'bark', true], ['cuy-crowns', crowns, 'foliage', true], ['cuy-low', low, 'foliage', true], ['cuy-bloom', bloom, 'foliage', false]] as [string, Sheet, SurfaceKind, boolean][]) {
+  for (const [name, S, kind, shadow] of [['cuy-wood', wood, 'bark', true], ['cuy-crowns', crowns, 'foliage', true], ['cuy-low', low, 'foliage', true], ['cuy-blades', blades, 'paint', true], ['cuy-bloom', bloom, 'foliage', false]] as [string, Sheet, SurfaceKind, boolean][]) {
     const m = new T.Mesh(S.geometry(), ctx.material('#ffffff', kind));
     m.name = name;
     m.castShadow = shadow;
     m.receiveShadow = true;
     if (!shadow) m.userData.noShadow = true;
+    // (A sheet of blades is no roof over what stands under it: see batch().)
+    m.userData.band = true;
     g.add(m);
     yield;
   }
