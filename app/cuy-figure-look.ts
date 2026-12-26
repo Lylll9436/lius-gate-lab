@@ -850,25 +850,35 @@ function moving(g: T.Group, pieces: T.BufferGeometry[], material: Material, kind
   g.userData.row = Uint8Array.from(first, (c) => of[c] & 255);
 }
 const corner = new T.Vector3();
+/** (And the way it faces, for a prop whose pieces turn.) */
+const facing = new T.Vector3();
 /**
  * Move a prop's vertices for `now` (the numbers its shape depends on: nothing is done while they stay the
- * same): `place` takes each from where it rests, given its piece and its row.
+ * same): `place` takes each from where it rests, given its piece and its row; and turns its normal, if the prop
+ * keeps those (`userData.faces`).
  */
-export function movePieces(g: T.Object3D, now: number[], place: (p: T.Vector3, piece: number, row: number) => void) {
+export function movePieces(g: T.Object3D, now: number[], place: (p: T.Vector3, piece: number, row: number, n: T.Vector3) => void) {
   const mesh = g.children.find((c): c is T.Mesh => c instanceof T.Mesh),
     rest = g.userData.rest as Float32Array | undefined,
-    { piece, row } = g.userData as { piece: Uint8Array; row: Uint8Array };
+    { piece, row, faces, wide = 0 } = g.userData as { piece: Uint8Array; row: Uint8Array; faces?: Float32Array; wide?: number };
   if (!mesh || !rest) return;
   const at = mesh.geometry.getAttribute('position') as T.BufferAttribute,
+    turns = mesh.geometry.getAttribute('normal') as T.BufferAttribute,
     was = mesh.userData.now as number[] | undefined;
   if (at.count * 3 !== rest.length || (was && was.every((v, i) => v === now[i]))) return;
-  // (The mesh as built holds every vertex at rest, its widest: the bounds it is culled by stay those.)
-  if (!was && !mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+  // (The mesh as built holds every vertex at rest, its widest but for `wide`: the bounds it is culled by stay those.)
+  if (!was) {
+    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+    mesh.geometry.boundingSphere!.radius += wide;
+  }
   for (let i = 0; i < at.count; i++) {
-    place(corner.fromArray(rest, i * 3), piece[i], row[i]);
+    if (faces) facing.fromArray(faces, i * 3);
+    place(corner.fromArray(rest, i * 3), piece[i], row[i], facing);
     at.setXYZ(i, corner.x, corner.y, corner.z);
+    if (faces) turns.setXYZ(i, facing.x, facing.y, facing.z);
   }
   at.needsUpdate = true;
+  if (faces) turns.needsUpdate = true;
   mesh.userData.now = now;
 }
 /**
@@ -1051,15 +1061,16 @@ function cameraPieces() {
 }
 /** How he holds the bass as he plays, in his body's frame (his torso's, upright): its place and its turn. Its neck goes up to his left and a little ahead, its face tipped up. */
 export const MATIAS_PLAYS = { at: [-0.045, 0.4853, 0.1828] as V3, turn: [-0.1479, -0.0601, 0.1261, 0.9791] as [number, number, number, number] };
-/** The strap's rows (its corners carry the row they are on), and the middle of each, in the bass's frame. */
+/** The strap's rows (its corners carry the row they are on); and the middle of each, in the bass's frame, and how it is turned: its x across the band, its y the way its pattern faces, its z back along it. */
 export const STRAP_ROWS = 30;
 /**
  * The bass's woven strap as he wears it, in the bass's frame: a band 0.078 wide from the upper horn over his
  * left shoulder, across his back and round his right side to the tail, lying on what is under it. A
  * charcoal ground between crimson edges, and up and down it a cream stair with mustard or teal under it by
- * turns: flat cells, so it is a weave and never a print.
+ * turns: flat cells, so it is a weave and never a print. On its back, seen when it hangs, the colours without
+ * the stair.
  */
-function* strapSteps(): Steps<{ piece: T.BufferGeometry; middles: T.Vector3[] }> {
+function* strapSteps(): Steps<{ piece: T.BufferGeometry; middles: T.Vector3[]; turns: T.Quaternion[] }> {
   const W = MATIAS_LOOK.weave,
     B = BASS,
     frame = new T.Matrix4().compose(vec(MATIAS_PLAYS.at), new T.Quaternion(...MATIAS_PLAYS.turn).normalize(), new T.Vector3(1, 1, 1)),
@@ -1129,10 +1140,19 @@ function* strapSteps(): Steps<{ piece: T.BufferGeometry; middles: T.Vector3[] }>
       const q = (R: Row, l: number): Corner => ({ ...at(R, s * half, l, tint(W.crimson, 0.8)), n: R.s.clone().multiplyScalar(s).transformDirection(back) });
       m.quad(q(A, 0.009), q(A, -0.004), q(B, -0.004), q(B, 0.009));
     }
+    const under = (R: Row, j: number, hex: string): Corner => {
+      const c = at(R, half * (j - 1.5) * 2 / 3, -0.004, tint(hex, 0.9));
+      return { ...c, n: c.n.negate() };
+    };
+    for (const [j, hex] of [W.crimson, h > 2 ? fill : W.ground, W.crimson].entries()) m.quad(under(A, j, hex), under(A, j + 1, hex), under(B, j + 1, hex), under(B, j, hex));
   }
   const g = m.geometry();
   g.userData.along = m.rows();
-  return { piece: g, middles: rows.map((R) => at(R, 0, 0.004, tint(W.crimson)).p) };
+  return {
+    piece: g,
+    middles: rows.map((R) => at(R, 0, 0.004, tint(W.crimson)).p),
+    turns: rows.map((R) => new T.Quaternion().setFromRotationMatrix(back.clone().multiply(new T.Matrix4().makeBasis(R.s, R.up, new T.Vector3().crossVectors(R.s, R.up))).setPosition(0, 0, 0))),
+  };
 }
 /** Each piece of his moving props, by its number in its mesh. */
 export const PIECES = { greens: { fist: 0, leaves: 1 }, camera: { fist: 0, grip: 1, stick: 2, head: 3 }, strap: { neck: 0, pluck: 1, band: 2 } } as const;
@@ -1254,7 +1274,7 @@ export function* createMatiasSteps(material: Material): Steps<MatiasFigure> {
     // His right hand's fingers, down on the strings.
     pluck = skin(sweep([[-0.036, 0.05, 0.094], [-0.03, 0.02, 0.098], [-0.024, -0.006, 0.078]].map(vec), [0.034, 0.033, 0.026], { radial: 7, steps: 4, caps: [null, 0], flat: 0.5, up: [0, 0.25, 1] }), () => tint(L.skin));
   moving(props.strap, [fingers(MATIAS_HOLDS.neck), pluck, strap.piece], material, 'fabric');
-  props.strap.userData.middles = strap.middles;
+  Object.assign(props.strap.userData, { middles: strap.middles, turns: strap.turns, long: strap.middles.reduce((s, p, i, all) => s + (i ? p.distanceTo(all[i - 1]) : 0), 0), faces: Float32Array.from(props.strap.children.find((c): c is T.Mesh => c instanceof T.Mesh)!.geometry.getAttribute('normal').array), wide: 0.3 });
   yield;
   const { grip, stick, head } = cameraPieces();
   moving(props.camera, [fingers(MATIAS_HOLDS.camera), ...[grip, stick, head].map((p) => shownOnly(p))], material, 'paint');

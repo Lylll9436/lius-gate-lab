@@ -28,6 +28,8 @@ import { timeSteps } from './pace.mjs';
 //   his camera from under his arm, not through his chest;
 // - his bench: he sinks over his flat soles before he hops up, and his head goes on down as he lands; coming down
 //   he slides off it, his feet on the ground first, and then his knees give; and he is on its boards, not in them;
+// - his bass's strap: there all day and as long from first to last (hanging off the bench, under the bass in his
+//   hands, round him), and clear of the ground;
 // - held (Pause) he is at rest within a second and then never moves, raising the frame's `moved` while he
 //   does; within a quarter of a second under reduced motion; from time 0 he never moves; and under reduced
 //   motion with Play he goes about his day;
@@ -390,7 +392,7 @@ const soles = joints.knees.map((knee) => {
         { index, attributes: { position: q } } = mesh.geometry,
         three = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
       for (let i = 0; i < (index?.count ?? q.count); i++) {
-        // (A triangle drawn in to a point shows nothing: his strap, before it goes round him.)
+        // (A triangle drawn in to a point shows nothing.)
         if (i % 3 === 0) three.forEach((p, k) => p.fromBufferAttribute(q, index ? index.getX(i + k) : i + k).applyMatrix4(mesh.matrixWorld));
         if (tri.set(...three).getArea() < 1e-8) continue;
         v.copy(three[i % 3]);
@@ -406,7 +408,7 @@ const soles = joints.knees.map((knee) => {
     most.turn = Math.max(most.turn, turn);
     [was, before] = [now, delta];
   }
-  assert.deepEqual([...flips].sort((a, b) => a.localeCompare(b)), ['camera', 'camera', 'greens', 'greens', 'strap', 'strap'], `Of Matias's things come or go: ${flips.join(', ')}.`);
+  assert.deepEqual([...flips].sort((a, b) => a.localeCompare(b)), ['camera', 'camera', 'greens', 'greens'], `Of Matias's things come or go: ${flips.join(', ')}.`);
   slides.sort((a, b) => a - b);
   const median = slides[slides.length >> 1];
   assert(median <= 0.01 && slides.at(-1) <= 0.075, `Matias's boot slides over the ground ${f3(median)} a step, ${f3(slides.at(-1))} at the most.`);
@@ -537,12 +539,13 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
     for (let k = 0; k < now.at.length; k += 3) {
       if (Number.isNaN(now.at[k])) continue;
       const m = meshes[who[k / 3]];
-      // (His bass lies on the bench until he takes it; his seat is on it.)
-      if (m.parent === props.bass && day.bass < 0.35) continue;
+      // (His bass lies on the bench until he takes it, its strap over the edge of it; his seat is on it.)
+      const lies = day.bass < 0.35;
+      if (m.parent === props.bass && lies) continue;
       v.set(now.at[k], now.at[k + 1], now.at[k + 2]);
       // (A boot goes over a step as near as it likes: his soles are measured against the floor drawn, above.)
       const boot = joints.knees.includes(m.parent) ? 0.1 : 0.06,
-        near = nearest(v, 0.06, (q, o) => ground(q, boot) || (seated && bench(o)) || (day.greens > 0 && day.greens < 1 && heap(o)));
+        near = nearest(v, 0.06, (q, o) => ground(q, boot) || ((seated || (m.parent === props.strap && lies)) && bench(o)) || (day.greens > 0 && day.greens < 1 && heap(o)));
       if (!near) continue;
       if (near.of.leaf) {
         if (near.d < 0.02) leaf(near.at, near.d, t, `his ${m.parent.name}`);
@@ -702,6 +705,39 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
   const span = ([a, b]) => b - a;
   assert(span(range.along) > 0.06 && span(range.stroke) > 0.008 && span(range.foot) > 0.2, `Matias hardly plays (his left hand ${f3(span(range.along))} along the neck, his right ${f3(span(range.stroke))} over the strings, his foot ${f3(span(range.foot))}).`);
   said.push(`his left hand on the neck, going ${f3(span(range.along))} along it, his right on the strings, his foot tapping`);
+}
+
+/* ---- his bass's strap ---- */
+{
+  // A band and not a thing that grows: its rows' middles on a line of one length, wherever the bass is.
+  const mesh = props.strap.children.find((c) => c.isMesh),
+    q = mesh.geometry.attributes.position,
+    { piece, row } = props.strap.userData,
+    band = Array.from({ length: q.count }, (_, i) => i).filter((i) => piece[i] === L.PIECES.strap.band),
+    middles = Array.from({ length: L.STRAP_ROWS + 1 }, () => new T.Vector3()),
+    many = middles.map((_, r) => band.filter((i) => row[i] === r).length),
+    at = (t) => {
+      entry.update(t, 0, 0);
+      parent.updateMatrixWorld(true);
+      let low = Infinity;
+      for (const p of middles) p.set(0, 0, 0);
+      for (const i of band) {
+        v.fromBufferAttribute(q, i).applyMatrix4(mesh.matrixWorld);
+        low = Math.min(low, v.y - floor(v.x, v.z));
+        middles[row[i]].addScaledVector(v, 1 / many[row[i]]);
+      }
+      return { long: middles.reduce((sum, p, r) => sum + (r ? p.distanceTo(middles[r - 1]) : 0), 0), low };
+    },
+    worn = at((D.times.play[0] + D.times.play[1]) / 2).long,
+    range = [Infinity, -Infinity];
+  let least = Infinity;
+  for (let t = 0; t < P; t += /take|sit/.test(D.acts.find((a) => t < a.t1)?.kind) ? 2 * frame : 0.71) {
+    const { long, low } = at(t);
+    assert(props.strap.visible && Math.abs(long / worn - 1) < 0.1, `At ${f3(t)} s the strap of Matias's bass is ${f3(long)} long, and ${f3(worn)} as he wears it.`);
+    assert(low > 0.04, `At ${f3(t)} s the strap of Matias's bass hangs ${f3(low)} over the ground.`);
+    [range[0], range[1], least] = [Math.min(range[0], long / worn), Math.max(range[1], long / worn), Math.min(least, low)];
+  }
+  said.push(`its strap ${f3(worn)} long and never less than ${f3(range[0])} or more than ${f3(range[1])} of that, ${f3(least)} or more over the ground`);
 }
 
 /* ---- held, and under reduced motion ---- */

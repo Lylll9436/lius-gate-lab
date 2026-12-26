@@ -746,7 +746,8 @@ type MatiasPlaces = { heap: Place; rest: Place; knees: [number, number]; stood: 
  */
 function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places: MatiasPlaces): number {
   atEase(j);
-  props.greens.visible = props.camera.visible = props.strap.visible = false;
+  props.greens.visible = props.camera.visible = false;
+  props.strap.visible = true;
   let y: number,
     pitch = 0,
     yaw = 0,
@@ -876,7 +877,113 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
   if (m.bass > 0) takeBass({ joints: j, props } as MatiasFigure, m, places.lying);
   return y;
 }
-/** The bass from the bench into his hands (its neck in his left: it goes where that hand takes it, round before him), its strap over his shoulder and round him, and his hands on it as he plays. */
+/** The strap's rows at a moment, in the bass's frame: where the middle of each is, and how it is turned. */
+type StrapRows = { p: T.Vector3[]; q: T.Quaternion[] };
+/**
+ * The bass's strap: a woven band, as long from first to last, fast to the bass at its horn and its tail. As the
+ * bass lies on the bench it hangs over the front edge between them (`clear` of the wood); in his hands it hangs
+ * under it in a loop, one side of it `apart` before the other, leaning `back` to his shins from the stones that
+ * stand before the bench; until he wears it, as it was made. It goes round him row after row from the horn on,
+ * each going for `goes` of the time, behind the bass and out over his shoulder. `on`: when, in seconds from when
+ * he starts to sit down; and `off`, from when he stands again.
+ */
+const STRAP = { clear: 0.02, apart: 0.035, back: 0.5, goes: 0.5, on: [-0.55, 0.32] as [number, number], off: [-0.4, 0.5] as [number, number] };
+/** A line with the strap's rows on it, as far apart from one end to the other, its pattern looking to `face`. */
+function rowsOn(line: T.Vector3[], face: T.Vector3): StrapRows {
+  const far = line.map(() => 0),
+    p: T.Vector3[] = [];
+  for (let i = 1; i < line.length; i++) far[i] = far[i - 1] + line[i].distanceTo(line[i - 1]);
+  for (let r = 0, i = 1; r <= STRAP_ROWS; r++) {
+    const d = (far[far.length - 1] * r) / STRAP_ROWS;
+    while (i < line.length - 1 && far[i] < d) i++;
+    p.push(line[i - 1].clone().lerp(line[i], min(1, (d - far[i - 1]) / (far[i] - far[i - 1]))));
+  }
+  const q = p.map((_, r) => {
+    const back = p[max(0, r - 1)].clone().sub(p[min(STRAP_ROWS, r + 1)]).normalize(),
+      up = face.clone().addScaledVector(back, -back.dot(face)).normalize();
+    return new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3().crossVectors(up, back), up, back));
+  });
+  return { p, q };
+}
+/** A band `long` from one point to another, hanging `down`, rounder at its foot than a rope, one side of it `apart` before the other (`ahead`): a line of it. */
+function hanging(from: T.Vector3, to: T.Vector3, down: T.Vector3, long: number, ahead?: T.Vector3, apart = 0) {
+  const n = 24,
+    chord = to.clone().sub(from),
+    [falls, goes] = [chord.dot(down), ahead ? chord.dot(ahead) : 0],
+    aside = max(0, chord.lengthSq() - falls * falls - goes * goes) / (n * n),
+    sag = (s: number) => 1 - abs(2 * s - 1) ** 2.5,
+    bow = (s: number) => apart * sin(2 * PI * s),
+    /** How long it is, `deep` as it hangs. */
+    of = (deep: number) => {
+      let sum = 0;
+      for (let i = 0; i < n; i++) sum += Math.sqrt(aside + (falls / n + deep * (sag((i + 1) / n) - sag(i / n))) ** 2 + (goes / n + bow((i + 1) / n) - bow(i / n)) ** 2);
+      return sum;
+    };
+  let [least, most] = [0, long];
+  for (let k = 0; k < 14; k++) {
+    const deep = (least + most) / 2;
+    if (of(deep) < long) least = deep;
+    else most = deep;
+  }
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const p = from.clone().addScaledVector(chord, i / n).addScaledVector(down, least * sag(i / n));
+    return ahead ? p.addScaledVector(ahead, bow(i / n)) : p;
+  });
+}
+/** The strap's rows with the bass at a place (`down` and `ahead` there, in its frame), `lifted` off the bench and the strap `worn` so far. */
+function strapRows(strap: T.Object3D, down: T.Vector3, ahead: T.Vector3, lifted: number, worn: number): StrapRows {
+  const { middles, turns, long } = strap.userData as { middles: T.Vector3[]; turns: T.Quaternion[]; long: number },
+    [horn, tail] = [middles[0], middles[STRAP_ROWS]];
+  // On the bench (its boards' top at `top`, their front edge at `edge`): from the horn over the edge, from the tail along the boards to it, and down before it.
+  const lies = (strap.userData.lies ??= (() => {
+    const top = -BASS.thick / 2,
+      edge = (MATIAS_SEAT.front - MATIAS_SEAT.ahead) / S - LYING.z,
+      at = (x: number, y: number, z: number) => new T.Vector3(x, y, top + z),
+      fromHorn = [horn, at(horn.x + 0.003, edge, 0.05), at(horn.x + 0.005, edge + STRAP.clear, 0)],
+      toTail = [at(tail.x - 0.005, edge + STRAP.clear, 0), at(tail.x - 0.004, edge - 0.02, 0.012), at(tail.x, tail.y + 0.05, 0.012), tail],
+      over = [fromHorn, toTail].reduce((sum, way) => way.reduce((s, p, i) => s + (i ? p.distanceTo(way[i - 1]) : 0), sum), 0),
+      line = [...fromHorn.slice(0, -1), ...hanging(fromHorn[2], toTail[0], new T.Vector3(0, 0, -1), long - over), ...toTail.slice(1)];
+    return rowsOn(new T.CatmullRomCurve3(line, false, 'centripetal').getPoints(120), new T.Vector3(0, 1, 1));
+  })()) as StrapRows;
+  if (lifted <= 0) return lies;
+  // (Its pattern looks ahead and up, whichever way the bass is turned.)
+  const hangs = down.clone().addScaledVector(ahead, -STRAP.back * smooth(lifted, 0.25, 0.5)).normalize(),
+    before = ahead.clone().addScaledVector(hangs, -ahead.dot(hangs)).normalize(),
+    loop = rowsOn(hanging(horn, tail, hangs, long, before, STRAP.apart), ahead.clone().sub(down)),
+    free = smooth(lifted, 0.02, 0.4);
+  for (let r = 0; r <= STRAP_ROWS; r++) {
+    const on = smooth(worn, ((1 - STRAP.goes) * r) / STRAP_ROWS, ((1 - STRAP.goes) * r) / STRAP_ROWS + STRAP.goes);
+    loop.p[r].lerpVectors(lies.p[r], loop.p[r], free).lerp(middles[r], on);
+    loop.q[r].slerpQuaternions(lies.q[r], loop.q[r], free).slerp(turns[r], on);
+  }
+  return loop;
+}
+/** Set the strap: its rows, and on it the fingers of his two hands (`closed` on the neck and the strings, `slide` up the neck and `stroke` over the strings). (`lifted` as he turns from facing along the bench to sit on it: so the bench's front is ahead of him.) */
+function setStrap(strap: T.Object3D, held: Place, lifted: number, worn: number, closed = 0, slide = 0, stroke = 0) {
+  const { middles, turns } = strap.userData as { middles: T.Vector3[]; turns: T.Quaternion[] },
+    P = PIECES.strap,
+    // (On him, or on the bench, it does not hang.)
+    loose = lifted > 0 && worn < 1,
+    into = held.q.clone().invert(),
+    aside = ((1 - lifted) * PI) / 2,
+    down = new T.Vector3(0, -1, 0).applyQuaternion(into),
+    ahead = new T.Vector3(-sin(aside), 0, cos(aside)).applyQuaternion(into);
+  // (Worked out only if something of it has moved.)
+  let rows: StrapRows | null = null;
+  movePieces(strap, [closed, slide, stroke, lifted, worn, ...(loose ? down.toArray() : [0, 0, 0])], (p, piece, row, n) => {
+    if (piece === P.neck) closing(p, PALMS.neck, closed, 0).x += slide;
+    else if (piece === P.pluck) closing(p, PALMS.pluck, closed, 0).y += stroke;
+    else if (worn < 1) {
+      if (!rows) {
+        rows = strapRows(strap, down, ahead, lifted, worn);
+        rows = { p: rows.p, q: rows.q.map((q, r) => q.clone().multiply(turns[r].clone().invert())) };
+      }
+      p.sub(middles[row]).applyQuaternion(rows.q[row]).add(rows.p[row]);
+      n.applyQuaternion(rows.q[row]);
+    }
+  });
+}
+/** The bass from the bench into his hands (its neck in his left: it goes where that hand takes it, round before him), its strap round him, and his hands on it as he plays. */
 function takeBass({ joints: j, props }: MatiasFigure, m: MatiasMoment, lying: Place) {
   const w = TAKE.lift(m.bass),
     plays = onTrunk(j, PLAYS),
@@ -899,21 +1006,7 @@ function takeBass({ joints: j, props }: MatiasFigure, m: MatiasMoment, lying: Pl
   // His right on the strings, plucking twice a beat.
   const stroke = MATIAS_TUNE.pluck * m.play * (tapping(m.beat * 2) - 0.5);
   toward(j, 0, pointOf(held, [MATIAS_PLUCK[0], MATIAS_PLUCK[1] + stroke, MATIAS_PLUCK[2]]), STRINGS.bend, TAKE.pluck(m.bass));
-  if (closed <= 0) return;
-  // The strap goes from the bass's horn over his shoulder and round his back: each row opens out as it is laid.
-  props.strap.visible = true;
-  const open = 3,
-    worn = m.strap * (STRAP_ROWS + open),
-    P = PIECES.strap,
-    middles = props.strap.userData.middles as T.Vector3[],
-    i = min(STRAP_ROWS - 1, whole(worn)),
-    tip = middles[i].clone().lerp(middles[i + 1], min(1, worn - i));
-  movePieces(props.strap, [closed, slide, stroke, worn], (p, piece, row) => {
-    if (piece === P.neck) closing(p, PALMS.neck, closed).x += slide;
-    else if (piece === P.pluck) closing(p, PALMS.pluck, closed).y += stroke;
-    else if (row >= worn) p.copy(tip);
-    else if (worn - row < open) p.lerp(middles[row], 1 - smoothstep((worn - row) / open));
-  });
+  setStrap(props.strap, held, w, m.strap, closed, slide, stroke);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1145,6 +1238,13 @@ function matiasDayOf(site: MatiasSite) {
     }
     return { look, nod };
   };
+  /** How far his strap is round him, `into` his taking the bass or his sitting down with it, or his getting up or laying it back. */
+  const wearing = (act: { kind: 'take' | 'sit'; up: boolean }, into: number) => {
+    const t = into - (act.kind === 'take' && act.up ? M.take : act.kind === 'sit' && !act.up ? M.sit : 0),
+      [a, b] = act.up ? STRAP.on : STRAP.off,
+      p = T.MathUtils.clamp((t - a) / (b - a), 0, 1);
+    return act.up ? p : 1 - p;
+  };
   /**
    * Matias at time `time` of his day (pure: the same time always gives the same answer; time 0 has him on his
    * knee among the cuys, the greens held out, still).
@@ -1196,14 +1296,14 @@ function matiasDayOf(site: MatiasSite) {
         turning(east, seat.heading, TAKE.lift(p));
         // (His eyes on it from when he bends to it: at his left, then round before him.)
         const { look, nod } = overStrings(0);
-        Object.assign(m, { bass: p, look: mix(0.6 * smooth(p, 0, 0.18), look, smooth(p, 0.28, 0.85)), nod: mix(GAZE.level, nod, smooth(p, 0, 0.18)) });
+        Object.assign(m, { bass: p, look: mix(0.6 * smooth(p, 0, 0.18), look, smooth(p, 0.28, 0.85)), nod: mix(GAZE.level, nod, smooth(p, 0, 0.18)), strap: wearing(act, into) });
         break;
       }
       case 'sit': {
         const p = act.up ? share : 1 - share,
           down = act.up ? 0 : 1,
           back = hopAt(p, down, places.seated, places.far).back / places.far;
-        Object.assign(m, { x: mix(before[0], seat.x, back), z: mix(before[1], seat.z, back), heading: seat.heading, sit: p, down, bass: 1, strap: smoothstep(p), ...overStrings(0) });
+        Object.assign(m, { x: mix(before[0], seat.x, back), z: mix(before[1], seat.z, back), heading: seat.heading, sit: p, down, bass: 1, strap: wearing(act, into), ...overStrings(0) });
         break;
       }
       case 'play': {
@@ -1248,11 +1348,14 @@ function matiasDayOf(site: MatiasSite) {
       m.offer = min(m.kneel, m.greens);
       [m.x, m.z] = m.kneel ? [feed.x, feed.z] : up;
     }
+    // (Standing with his bass he has its strap round him or not, whichever is nearer; sitting he has.)
     if (m.sit > 0 && m.sit < 1) {
-      m.sit = m.strap = nearer(m.sit);
+      m.sit = nearer(m.sit);
+      m.strap = m.sit || nearer(m.strap);
       [m.x, m.z] = m.sit ? [seat.x, seat.z] : before;
     } else if (m.bass > 0 && m.bass < 1) {
       m.bass = nearer(m.bass);
+      m.strap = min(m.bass, nearer(m.strap));
       m.heading = m.bass ? seat.heading : east;
     }
     if (!m.kneel && !m.sit) m.ground = stand(m.x, m.z, m.heading);
@@ -1323,7 +1426,11 @@ function matiasClock(him: MatiasFigure, plan: MatiasPlan) {
       root.rotation.y = m.heading;
       root.position.set(m.x, y, m.z);
       // The bass on the bench, whatever he does elsewhere.
-      if (m.bass <= 0) put(props.bass, seenFrom(places.bassAt, m.x, y, m.z, m.heading));
+      if (m.bass <= 0) {
+        const lies = seenFrom(places.bassAt, m.x, y, m.z, m.heading);
+        put(props.bass, lies);
+        setStrap(props.strap, lies, 0, 0);
+      }
     },
   });
 }
