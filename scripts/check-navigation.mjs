@@ -4780,7 +4780,8 @@ const laneD3 = {};
       // the other, in the town's order, each built, then its shaders and then its vertices made ready, and
       // only then landed; and none of it before the town's own lights stand. The one that waits (the zoo:
       // check-town holds which it is) is not begun before the town is on screen, however long that takes;
-      // but at once where the page opens with them all, or where nobody looks.
+      // but at once where the page opens with them all, or where nobody looks. Its code is a file of its own:
+      // it is built when that is here, and the town does without it if it never comes.
       {
         const code = [];
         (function collect(node) {
@@ -4788,14 +4789,18 @@ const laneD3 = {};
           if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => d.name.getText(syntax) === 'shows')) code.push(node.getText(syntax));
           ts.forEachChild(node, collect);
         })(syntax);
-        assert.equal(code.length, 2, 'The check of how the islands are raised must find raiseIslands and shows.');
+        const opens = ts.createSourceFile('city-opening.ts', await fs.readFile(path.join(root, 'app/city-opening.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
+        for (const s of opens.statements) if (ts.isFunctionDeclaration(s) && s.name?.text === 'arrival') code.push(s.getText(opens).replace(/^export /, ''));
+        assert.equal(code.length, 3, 'The check of how the islands are raised must find raiseIslands, shows and arrival.');
         const ids = ['sky-island', ...seas.map((n) => n.id)],
           text = ts.transpileModule(code.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
           raise = (now) => {
             const told = [],
+              file = {},
               place = (id) => ({
                 id,
                 waits: id === 'cuy-island',
+                code: id === 'cuy-island' ? () => ({ then: (came, failed) => (told.push('zoo sent for'), Object.assign(file, { came, failed })) }) : undefined,
                 *build() {
                   told.push(`${id} begun`);
                   yield;
@@ -4813,6 +4818,9 @@ const laneD3 = {};
                 neighbours: Object.fromEntries(ids.map((id) => [id, {}])),
                 options: {},
                 WAITING: 'waiting',
+                console: { error() {} },
+                gaveUp: false,
+                release: () => told.push('no more waiting'),
                 city: { add() {} },
                 warmUp: { materials: tell('compiled'), buffers: tell('handed over') },
                 *programsReady() {},
@@ -4836,11 +4844,11 @@ const laneD3 = {};
                 for (let k = 0; k < n; k++) step = steps.next();
                 return step.value === 'waiting';
               };
-            return { told, world, on };
+            return { told, world, on, file };
           },
           all = (id) => ['begun', 'built', 'compiled', 'handed over', 'landed'].map((what) => `${id} ${what}`),
-          order = [...ids.flatMap(all), `lamps for ${ids.length}`],
-          two = ids.slice(0, 2).flatMap(all);
+          two = ids.slice(0, 2).flatMap(all),
+          order = [...two, 'zoo sent for', ...all(ids[2]), `lamps for ${ids.length}`];
         const opening = raise();
         assert(opening.on(600), 'Before the town is on screen the raising of the islands does not wait.');
         assert.deepEqual(opening.told, two, 'Before the town is on screen something of the zoo is begun, or the first two islands are not raised one after the other.');
@@ -4848,10 +4856,21 @@ const laneD3 = {};
         assert(opening.on(), 'The zoo is begun before the first frame is drawn.');
         assert.deepEqual(opening.told, two, 'The zoo is begun before the first frame is drawn.');
         opening.world.frameIndex = 1;
+        assert(opening.on(600), 'The zoo is built before its code is here.');
+        assert.deepEqual(opening.told, [...two, 'zoo sent for'], 'The zoo is built before its code is here, or its code is not sent for.');
+        opening.file.came();
         opening.on();
-        assert.deepEqual(opening.told, order, 'Once the town is on screen, the zoo is not built, compiled, handed over and landed after the others, the lamps\' shaders last.');
+        assert.deepEqual(opening.told, order, 'Once the town is on screen and its code is here, the zoo is not built, compiled, handed over and landed after the others, the lamps\' shaders last.');
+        const without = raise({ skyKnown: true, frameIndex: 1 });
+        without.on();
+        without.file.failed(new Error('offline'));
+        without.on();
+        assert.deepEqual(without.told, [...two, 'zoo sent for', 'no more waiting', 'lamps for 2'], 'Where the zoo\'s code never comes, the town does not go on without it.');
+        assert(without.world.gaveUp, 'Where the zoo\'s code never comes, the page goes on waiting for it.');
         for (const [why, now] of [['the page opens with them all', { options: { neighbours: () => true } }], ['the tab is hidden', { skyKnown: true, document: { hidden: true } }], ['the stage is scrolled away', { skyKnown: true, inViewport: false }]]) {
-          const { told, on } = raise(now);
+          const { told, on, file } = raise(now);
+          on();
+          file.came();
           on();
           assert.deepEqual(told, order, `The islands are not all raised at once where ${why}.`);
         }

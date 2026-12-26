@@ -33,8 +33,6 @@ import { createSde4, type Sde4Build } from './town-sde4';
 import { createTropicGarden, tropicGardenSite } from './town-tropic-garden';
 import { placeFilipSteps } from './tropic-figure';
 import { createCuyLand, worldGround } from './cuy-land';
-import { createCuyHouse } from './cuy-house';
-import { createCuyZoo } from './cuy-zoo';
 import { createBuildings } from './town-buildings';
 import { createMovers } from './town-movers';
 import { createCountry } from './town-country';
@@ -87,10 +85,11 @@ export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
  * - cuy-plan.ts and cuy-land.ts: the cuy island off the east shore, CUY Lab's open zoo: its plan (its
  *   coast, water, terraces and walks, in its own frame) and its ground, in its own group, `cuyLand`,
  *   with its shallows and its own foam; setShown takes the whole island away and brings it back;
- * - cuy-house.ts: the zoo's house, a model (model 'zoo') whose root stands at the island's middle;
- * - cuy-zoo.ts: all else that stands on it, of cuy-built.ts (the gate, the bridges, the lamps, the
- *   aviary), cuy-town.ts (the cuys' town), cuy-plants.ts, cuy-animals.ts with cuy-herd.ts (the cuys'
- *   day) and cuy-figure-look.ts with cuy-figure.ts (Matias Quintana and his day);
+ * - cuy-zoo.ts: all that stands on it: cuy-house.ts (the zoo's house, a model (model 'zoo') whose root
+ *   stands at the island's middle), cuy-built.ts (the gate, the bridges, the lamps, the aviary),
+ *   cuy-town.ts (the cuys' town), cuy-plants.ts, cuy-animals.ts with cuy-herd.ts (the cuys' day) and
+ *   cuy-figure-look.ts with cuy-figure.ts (Matias Quintana and his day). It is the one part of the town
+ *   that comes in a file of its own (fetchZoo);
  * - town-buildings.ts: the gate, the Town Hall, the studio and the archive;
  * - town-movers.ts: the balloon, the tram, the boat and the bicycle;
  * - town-country.ts: the Highland herd and its paddock, the sheep, the standing stones and the
@@ -135,10 +134,11 @@ export type SkyIsland = { root: T.Group; land: T.Group; rock: T.Group; shell: T.
  * neighbour island is one more LaterId, one more entry in buildTownInSteps' `later` (its groups made by
  * generators, its moving parts in a context of its own) and one more in city-scene's `neighbours`.
  * The first two fill what time the browser and the GPU leave idle as the town opens; one that `waits` is
- * not begun before the town shows.
+ * not begun before the town shows. `code` fetches what of its code is not in the town's own file: that
+ * has to be there before it is built.
  */
 export type LaterId = 'sky-island' | 'tropic-island' | 'cuy-island';
-export type LaterPlace = { id: LaterId; waits?: boolean; build: () => Steps<PlaceBuilt> };
+export type LaterPlace = { id: LaterId; waits?: boolean; code?: () => Promise<void>; build: () => Steps<PlaceBuilt> };
 /**
  * What an island hands the town once it is built and batched: its groups, for the town's own
  * (`city`); its moving parts, for the town's `animated`; and its building, where that is one of the
@@ -155,7 +155,12 @@ type TownOptions = {
 };
 export type Town = ReturnType<typeof buildTown>;
 
-/** The whole town at once, its neighbour islands in it (the checks, and anything that cannot wait). */
+/** The zoo's own code (cuy-zoo), once it is here. */
+let zoo: typeof import('./cuy-zoo') | undefined, fetching: Promise<void> | undefined;
+/** Fetches it, once: before the zoo is built, one of the neighbour islands or in a town built all at once. */
+export const fetchZoo = () => (fetching ??= import('./cuy-zoo').then((code) => void (zoo = code)));
+
+/** The whole town at once, its neighbour islands in it (the checks, and anything that cannot wait), when the zoo's code is here (fetchZoo). */
 export function buildTown(options: TownOptions = {}) {
   return finish(buildTownInSteps(options));
 }
@@ -233,8 +238,10 @@ export function* buildTownInSteps(options: TownOptions = {}) {
   const { buildSde4Steps } = createSde4(tropicCtx, kit, props, nature);
   const tropicGarden = createTropicGarden(tropicCtx, kit);
   const cuyGrounds = createCuyLand(cuyCtx);
-  const { buildCuyHouseSteps } = createCuyHouse(cuyCtx);
-  const { cuyZooSteps } = createCuyZoo(cuyCtx);
+  const cuyZoo = plan.once(() => {
+    if (!zoo) throw new Error('The zoo is built before its code is here (fetchZoo).');
+    return zoo.createCuyZoo(cuyCtx);
+  });
   const { buildGateSteps, buildHallSteps, buildStudioSteps, buildArchiveSteps } = createBuildings(ctx, kit, nature, props);
   const { hotAirBalloon, buildTramSteps, buildBoatSteps, buildPlaneSteps, bicycle } = createMovers(ctx, kit);
   const { highlandPaddockSteps, blackfaceSheep, standingStoneRingSteps, pondDucks } = createCountry(ctx, kit);
@@ -393,14 +400,14 @@ export function* buildTownInSteps(options: TownOptions = {}) {
     },
     /** The zoo's house, in the island's own frame (its root is at the island's middle). It goes and comes with the island. */
     *building(shell: T.Group): Steps {
-      yield* buildCuyHouseSteps(shell);
+      yield* cuyZoo().cuyHouseSteps(shell);
     },
     /**
      * All else that stands on it: the zoo, and its keeper, each in a group of its own in the island's
      * frame, handed to the island so they go and come with it.
      */
     *garden(): Steps {
-      keeper = yield* cuyZooSteps(cuyGarden, cuyFigures);
+      keeper = yield* cuyZoo().cuyZooSteps(cuyGarden, cuyFigures);
       cuy.join(cuyGarden, cuyFigures);
     },
     /** Contact shade from its own terraces and beaches (cuy-land's worldGround), not the sea. */
@@ -790,6 +797,7 @@ export function* buildTownInSteps(options: TownOptions = {}) {
         {
           id: 'cuy-island',
           waits: true,
+          code: fetchZoo,
           *build() {
             const model = modelAt('cuy-island'),
               groups = [cuyLand, model.root, cuyGarden, cuyFigures];

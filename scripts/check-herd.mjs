@@ -302,7 +302,7 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
 }
 
 /* ---- the island as it is drawn, in its own frame, but for what goes about on it ---- */
-const model = buildCityModel(),
+const model = await buildCityModel(),
   town = model.city,
   D = H.herdDay(times),
   P = times.period,

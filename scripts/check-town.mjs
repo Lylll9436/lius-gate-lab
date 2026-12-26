@@ -716,7 +716,7 @@ const originalWarn = console.warn,
 // (Nothing the build does may warn: three warns of a bad attribute, a missing index and the like.)
 console.warn = console.error = (...args) => warnings.push(args.join(' '));
 const start = performance.now();
-const model = buildCityModel();
+const model = await buildCityModel();
 const ms = performance.now() - start;
 console.warn = originalWarn;
 console.error = originalError;
@@ -1046,7 +1046,8 @@ const inTime = (what, { paced, ms, pace, runs }, limit) =>
 // The page builds the same town a phase at a time, handing the main thread back in between. (Timed
 // builds, above: the town is built in phases three times over, a yardstick between every two
 // phases, each phase at its fastest.)
-const { buildTownInPhases } = await load('town-build');
+const { buildTownInPhases, fetchZoo } = await load('town-build');
+await fetchZoo();
 const phaseNames = [],
   stepRuns = [];
 let phased;
@@ -1122,6 +1123,7 @@ let stepReport;
     for (const n of built.sea.values()) n.setShown(false);
     assert.deepEqual(built.later.map((place) => place.id), ['sky-island', 'tropic-island', 'cuy-island'], 'The neighbour islands built later, and their order (it sets which pane claims which time of the night).');
     assert.deepEqual(built.later.filter((place) => place.waits).map((place) => place.id), ['cuy-island'], 'The islands not begun before the town is on screen.');
+    assert.deepEqual(built.later.filter((place) => place.code).map((place) => place.id), ['cuy-island'], 'The islands whose code is fetched before they are built.');
     for (const id of built.later.map((place) => place.id)) assert(!built.models.has(id), `The town built without ${id} has a model of it.`);
     built.city.traverse((o) => assert(!GROUNDS.includes(o.name), `The town built without its neighbour islands has ${o.name} in it.`));
     for (const place of built.later) {

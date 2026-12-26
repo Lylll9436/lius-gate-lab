@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   buildTown,
   buildTownInSteps,
+  fetchZoo,
   followDrift,
   type LaterId,
   type Model,
@@ -16,7 +17,7 @@ import { CUY_EXTENT, CUY_SEEN } from './cuy-land';
 import { cuy } from './cuy-plan';
 import { createCityInk } from './city-ink';
 import { nextTask } from './next-task';
-import { breathe, createWarmUp, gpuDone, gpuThrough, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
+import { arrival, breathe, createWarmUp, gpuDone, gpuThrough, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
 import { createIslandWater, createSeaShadow, MOON_POSITION } from './city-water';
 import { createStreetLighting } from './city-lighting';
 import {
@@ -173,7 +174,8 @@ export const WIDEST = { wide: 0.4, tall: 0.45 };
 const CONTEXT_GRACE_MS = 4000;
 
 /** Build the town model only, all at once: used by the checks. */
-export function buildCityModel() {
+export async function buildCityModel() {
+  await fetchZoo();
   return buildTown();
 }
 
@@ -3454,12 +3456,17 @@ export async function createCity(
    * The islands built, one after the other, each handed to the town hidden (its groups, its moving
    * parts, its building), made ready on the GPU there, and landed. Last, the lamps' shaders for what is
    * theirs alone. (One that `waits` is not begun before the town shows, but for a page that opens with
-   * them all.)
+   * them all; and where its code does not come, the town does without it.)
    */
   function* raiseIslands(): Steps {
     const groups: T.Object3D[] = [];
-    for (const { id, waits, build } of model.later) {
+    for (const { id, waits, code, build } of model.later) {
       while (waits && !shows() && !options.neighbours?.()) yield WAITING;
+      if (code && !(yield* arrival(code()))) {
+        gaveUp = true;
+        release();
+        break;
+      }
       const built = yield* build();
       groups.push(...built.groups);
       city.add(...built.groups);
@@ -3585,7 +3592,12 @@ export async function createCity(
   /* ---------------------------------------------------------------- */
   /* The first frame, made ready                                        */
   /* ---------------------------------------------------------------- */
-  const islands = raiseIslands();
+  const islands = raiseIslands(),
+    // (The code that is not here yet sets out ahead of its island's turn: as the town comes on screen, or at once for a page that opens with them all.)
+    sendForCode = () => {
+      for (const { code } of model.later) code?.().catch(() => {});
+    };
+  if (options.neighbours?.()) sendForCode();
   // The rehearsal's shaders first: while the browser still compiles them (a first visit's takes it a
   // second or more), the islands go up.
   await inSlices(islands, { aside: rehearsal, stop: () => rehearsed });
@@ -3635,6 +3647,7 @@ export async function createCity(
   if (renderer.getContext().isContextLost()) contextLost();
   setClocks();
   raf = requestAnimationFrame(frame);
+  sendForCode();
   inSlices(islands, { pause: () => breathe(visitorWaits), stop: () => disposed, spent: lend }).catch((error) => {
     console.error(error);
     gaveUp = true;

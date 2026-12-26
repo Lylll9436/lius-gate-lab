@@ -20,19 +20,33 @@ await access(path.join(dir, shareImage[1])).catch(() =>
 );
 const manifest = JSON.parse(await readFile(path.join(dir, '.vite/manifest.json'), 'utf8'));
 assert(manifest['index.html'].dynamicImports.includes('app/city-scene.ts'), 'Scene must remain lazy-loaded.');
+/** The files of some chunks and of every chunk they import statically. */
+const downloads = (...chunks) => {
+  const files = new Set();
+  for (const queue = chunks; queue.length; ) {
+    const entry = manifest[queue.pop()];
+    if (files.has(entry.file)) continue;
+    files.add(entry.file);
+    queue.push(...(entry.imports || []));
+  }
+  return files;
+};
 // The first download is the entry chunk plus every chunk it imports statically.
-const firstDownload = new Set();
-for (const queue = ['index.html']; queue.length; ) {
-  const entry = manifest[queue.pop()];
-  if (firstDownload.has(entry.file)) continue;
-  firstDownload.add(entry.file);
-  queue.push(...(entry.imports || []));
-}
+const firstDownload = downloads('index.html');
 for (const file of firstDownload)
   assert(
     !(await readFile(path.join(dir, file), 'utf8')).includes('WebGLRenderer'),
     `three.js must stay out of the first download; ${file} contains WebGLRenderer. Import sky/clock helpers from app/glasgow-sun.ts (not city-atmosphere or other three-backed modules) and keep app/city-scene.ts behind its dynamic import.`,
   );
+// The town's files are asked for in the page's head, all of them, so none waits for another to name it; the zoo's
+// own (cuy-zoo) is not among them: it sets out once the town is on screen (town-build's fetchZoo).
+const townDownload = downloads('app/town-plan.ts', 'app/city-scene.ts'),
+  ahead = [...(await readFile(path.join(dir, 'index.html'), 'utf8')).matchAll(/<link rel="modulepreload"[^>]*href="[^"]*\/(assets\/[^"]+)"/g)].map((m) => m[1]);
+assert.deepEqual(new Set([...ahead, ...firstDownload]), new Set([...townDownload, ...firstDownload]), 'The page does not ask ahead for the files the town needs, or asks for others.');
+assert(
+  manifest['app/city-scene.ts'].dynamicImports?.includes('app/cuy-zoo.ts') && !townDownload.has(manifest['app/cuy-zoo.ts'].file),
+  "The zoo's code must stay in a file of its own, behind town-build's dynamic import (fetchZoo).",
+);
 // Of the town modules, page code may import only town-plan; the rest is three-backed scene code
 // for the lazy city-scene chunk, and so is all of the cuy island's (its plan too, whose coast is worked
 // out as it loads). The bundle cannot show a slip (Vite folds a module the entry
@@ -64,25 +78,40 @@ const staticImports = (source) =>
     }
     return [];
   });
-const importedBy = new Map([[entryModule, null]]);
-for (const file of importedBy.keys()) {
-  const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest, true);
-  for (const spec of staticImports(source)) {
-    const target =
-      spec === 'next/image'
-        ? path.resolve('app/static-image.tsx')
-        : ts.resolveModuleName(spec, file, compilerOptions, ts.sys).resolvedModule?.resolvedFileName;
-    if (!target || target.includes(`${path.sep}node_modules${path.sep}`)) continue;
-    if (/\.tsx?$/.test(target) && !target.endsWith('.d.ts') && !importedBy.has(target)) importedBy.set(target, file);
+/** Every module that comes with one through static imports, each with the one that brings it. */
+async function brought(module) {
+  const by = new Map([[module, null]]);
+  for (const file of by.keys()) {
+    const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    for (const spec of staticImports(source)) {
+      const target =
+        spec === 'next/image'
+          ? path.resolve('app/static-image.tsx')
+          : ts.resolveModuleName(spec, file, compilerOptions, ts.sys).resolvedModule?.resolvedFileName;
+      if (!target || target.includes(`${path.sep}node_modules${path.sep}`)) continue;
+      if (/\.tsx?$/.test(target) && !target.endsWith('.d.ts') && !by.has(target)) by.set(target, file);
+    }
   }
+  return by;
 }
-const chain = (file) => (file ? [...chain(importedBy.get(file)), path.relative('.', file)] : []);
+const importedBy = await brought(entryModule);
+const chain = (file, by = importedBy) => (file ? [...chain(by.get(file), by), path.relative('.', file)] : []);
 for (const needed of ['app/page.tsx', 'app/chapter-bearings.ts'])
   assert(importedBy.has(path.resolve(needed)), `The import walk never reached ${needed}; module resolution is broken.`);
 for (const file of importedBy.keys())
   assert(
     !/^app\/(?:town-(?!plan\.ts$)|cuy-)[\w-]+\.ts$/.test(path.relative('.', file)),
     `Page code imports ${chain(file).join(' -> ')}. Of the town modules only town-plan may be imported from page code; the rest loads with app/city-scene.ts behind its dynamic import.`,
+  );
+// And of the zoo, what loads with the scene has only its plans and its ground: anything else it imported would be
+// folded into the scene's files (the manifest would not show it) and fetched before the town.
+const withScene = await brought(path.resolve('app/city-scene.ts'));
+for (const needed of ['app/town-build.ts', 'app/cuy-land.ts'])
+  assert(withScene.has(path.resolve(needed)), `The import walk from the scene never reached ${needed}.`);
+for (const file of withScene.keys())
+  assert(
+    !/^app\/cuy-(?!(?:plan|planting|land)\.ts$)[\w-]+\.ts$/.test(path.relative('.', file)),
+    `The scene imports ${chain(file, withScene).join(' -> ')}. Of the zoo's modules only cuy-plan, cuy-planting and cuy-land may load with it; the rest is cuy-zoo's, fetched once the town is on screen.`,
   );
 for (const entry of Object.values(manifest)) {
   for (const file of [entry.file, ...(entry.css || []), ...(entry.assets || [])])
@@ -123,4 +152,4 @@ for (const entry of built) {
 }
 assert(fontFiles > 0, 'The built CSS must load the self-hosted woff2 fonts.');
 await access(path.join(dir, '.nojekyll'));
-console.log('Pages artifact verified: entry, stylesheet, public assets, self-hosted fonts, lazy scene, three-free first download, town modules out of page code and repository base path.');
+console.log('Pages artifact verified: entry, stylesheet, public assets, self-hosted fonts, lazy scene, three-free first download, town modules out of page code, the zoo in a file of its own and repository base path.');

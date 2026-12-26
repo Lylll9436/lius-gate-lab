@@ -12,7 +12,8 @@ if (basePath && !/^\/[a-zA-Z0-9._-]+$/.test(basePath))
  * - the opening view's fonts, so that its text is laid out once, in them, not first in a fallback and
  *   again as they come (pages-entry has them ready before it);
  * - the town's code, after everything the page itself needs (`low`): it is wanted as soon as the page
- *   is up, and on a slow line it was only asked for then.
+ *   is up, and on a slow line it was only asked for then. (Not the zoo's own file, which sets out once
+ *   the town is on screen: town-build's fetchZoo.)
  */
 const openingFonts = /(?:fraunces-latin-opsz|inter-latin-wght|ibm-plex-mono-latin-[45]00)-normal-[\w-]+\.woff2$/;
 const preloadOpening: Plugin = {
@@ -21,12 +22,15 @@ const preloadOpening: Plugin = {
     order: 'post',
     handler: (_html, { bundle }) => {
       const link = (attrs: Record<string, string>) => ({ tag: 'link', attrs: { ...attrs, crossorigin: '' }, injectTo: 'head' as const }),
-        files = Object.values(bundle ?? {});
+        files = Object.values(bundle ?? {}),
+        chunks = files.filter((file) => file.type === 'chunk'),
+        page = chunks.filter((chunk) => chunk.isEntry).map(({ fileName }) => fileName),
+        town = chunks.filter((chunk) => chunk.isDynamicEntry && ['town-plan', 'city-scene'].includes(chunk.name));
       return [
         ...files.filter(({ fileName }) => openingFonts.test(fileName)).map(({ fileName }) => link({ rel: 'preload', as: 'font', type: 'font/woff2', href: `${basePath}/${fileName}` })),
-        ...files
-          .filter((file) => file.type === 'chunk' && file.isDynamicEntry && ['town-plan', 'city-scene'].includes(file.name))
-          .map(({ fileName }) => link({ rel: 'modulepreload', fetchpriority: 'low', href: `${basePath}/${fileName}` })),
+        ...[...new Set(town.flatMap(({ fileName, imports }) => [...imports, fileName]))]
+          .filter((fileName) => !page.includes(fileName))
+          .map((fileName) => link({ rel: 'modulepreload', fetchpriority: 'low', href: `${basePath}/${fileName}` })),
       ];
     },
   },
@@ -46,5 +50,10 @@ export default defineConfig({
       ),
     },
   },
-  build: { outDir: 'dist/pages', manifest: true },
+  build: {
+    outDir: 'dist/pages',
+    manifest: true,
+    // (What the scene's file and the zoo's both need, three and the town's common parts: named for what it is.)
+    rolldownOptions: { output: { chunkFileNames: ({ name, moduleIds }) => `assets/${moduleIds.some((id) => id.includes('/three/build/')) ? 'three' : name}-[hash].js` } },
+  },
 });

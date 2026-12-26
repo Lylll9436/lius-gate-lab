@@ -2,7 +2,7 @@ import * as T from 'three';
 import { readsUV, type SurfaceKind } from './city-materials';
 import * as C from './cuy-plan';
 import type { Field, XZ } from './cuy-plan';
-import { FOREST_SHADE, lomaDrift } from './cuy-plants';
+import { FOREST_SHADE, lomaDrift } from './cuy-planting';
 import { palette, hash, noise2, WATER, type Steps, type TownContext } from './town-shared';
 import { SHORE_PROFILE, addShallowsSteps, shoreHeight, type SeaRing } from './town-ground';
 import { hullRing, type TropicIsland } from './town-tropic';

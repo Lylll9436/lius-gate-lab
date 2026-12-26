@@ -135,6 +135,20 @@ export function* gpuThrough(renderer: T.WebGLRenderer, limit?: number): Steps {
   while (!through()) yield WAITING;
 }
 
+/** The same for what comes over the line (a file): whether it came. */
+export function* arrival(coming: Promise<unknown>): Steps<boolean> {
+  let came: boolean | undefined;
+  coming.then(
+    () => (came = true),
+    (error) => {
+      console.error(error);
+      came = false;
+    },
+  );
+  while (came === undefined) yield WAITING;
+  return came;
+}
+
 /** three's program, as far as this needs it: whether the browser has linked it, and its uniforms and attributes, asked for at its first use (which waits for the link). */
 type Program = { isReady: () => boolean; getUniforms: () => unknown; getAttributes: () => unknown };
 /** The programs looked up already (programsReady). */

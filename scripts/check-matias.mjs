@@ -61,7 +61,7 @@ const frame = 1 / 60,
   elsewhere = [];
 
 /* ---- the island as it is built, in its own frame, without him and without what goes about ---- */
-const model = buildCityModel(),
+const model = await buildCityModel(),
   town = model.city ?? model.root ?? model.scene;
 town.updateMatrixWorld(true);
 const own = town.getObjectByName('matias');
