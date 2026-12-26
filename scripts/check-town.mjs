@@ -849,7 +849,8 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
 }
 // A merged mesh's raycast passes over the blocks of its triangles that a ray goes by (town-batch's
 // MergedMesh): what it finds is what three's own finds, hit for hit, on each of them, from the view's
-// side, from above, level along an axis and from close by; and so once its vertices have moved.
+// side, from above, level along an axis and from close by; and so once its vertices or its index have
+// changed, or others have taken their place.
 {
   const ray = new T.Raycaster(),
     from = new T.Vector3(),
@@ -888,6 +889,16 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
   moved.updateMatrixWorld(true);
   through(moved, 0);
   moved.geometry.translate(0, 7, 0);
+  through(moved, 0);
+  // (Other vertices, then another index, each at the version of the one before it; then that index rewritten.)
+  moved.geometry = large.geometry.clone().setIndex(moved.geometry.index).translate(0, -7, 0);
+  through(moved, 0);
+  const index = moved.geometry.index.clone();
+  index.array.reverse();
+  moved.geometry.setIndex(index);
+  through(moved, 0);
+  index.array.reverse();
+  index.needsUpdate = true;
   through(moved, 0);
 }
 // The People chapter's name tags stand 0.3 over the middle of their homes' chimney pots: the mean of the
@@ -1167,6 +1178,7 @@ let stepReport;
     [phased.animated.length, phased.lamps.length, phased.clocks.length, new Set(phased.models.keys())],
     'Built with its islands later, the town has other moving parts, lamps, clocks or models.',
   );
+  assert.deepEqual(town.tropicSde4, phased.tropicSde4, 'Built with its islands later, the town hands back another plan or height of SDE4, or none.');
   stepReport = `or in ${steps.length} steps, the longest ${steps[slowest].paced.toFixed(1)} ms at the limits' pace, its neighbour islands after it, the same ${compared} meshes vertex by vertex`;
 }
 // The visitor's pan limit holds the target within PAN.lift of the subject's ground, sliding it along
