@@ -3532,7 +3532,7 @@ export async function createCity(
     }, ISLANDS_WAIT_MS);
     return true;
   }
-  /** Whether the visitor waits for the islands: in City mode or on the way there, or with the view in their own hands. */
+  /** Whether the visitor waits for the islands: in City mode or on the way there, or with the view in their own hands. (Not once the views go without them: the frames come first again.) */
   const visitorWaits = () => !overdue && awaited.size > landed.size && skyKnown && (kept.length > 0 || cityMode || !(autoFocus || parkSelected));
   /** The calls that waited, made now, in their order. */
   function release() {

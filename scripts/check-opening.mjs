@@ -37,7 +37,7 @@ const TICK = 0.25,
   FRAME = 16,
   { setImmediate: nextTurn } = globalThis,
   { log } = console,
-  page = { clock: 0, turn: 0, hidden: false, loaded: 0, jobs: new Set(), errors: [] };
+  page = { clock: 0, turn: 0, tasks: 0, hidden: false, loaded: 0, jobs: new Set(), errors: [] };
 // (What the town reports is for the case to judge; three's word that a context was lost, for nobody.)
 console.log = () => {};
 console.error = (error) => page.errors.push(error);
@@ -145,7 +145,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: drop,
   MessageChannel: class {
     port1 = {};
-    port2 = { postMessage: () => later('task', page.clock, () => this.port1.onmessage({})) };
+    port2 = { postMessage: () => (page.tasks++, later('task', page.clock, () => this.port1.onmessage({}))) };
   },
   matchMedia: (query) => Object.assign(new EventTarget(), { matches: /coarse/.test(query) && page.coarse }),
   ResizeObserver: class {
@@ -572,8 +572,9 @@ for (const [name, moves] of Object.entries(hand))
     return `the map is the hand's (zoom ${camera.zoom.toFixed(2)}, ${by.toFixed(1)} away)`;
   });
 // An island that is long in coming: no view waits for it longer than 2.5 s, from the moment the visitor asks
-// for City mode, or the town itself is ready for a page opened there. The view goes without it, and has it
-// fade in once it is there. Inspect of its building opens then, unless the visitor has left it.
+// for City mode, or the town itself is ready for a page opened there. The view goes without it, has the
+// frames to itself, and the island fades in once it is there. Inspect of its building opens then, unless the
+// visitor has left it.
 for (const city of [false, true])
   await check(`an island long in coming, ${city ? 'by an address in the city' : 'on the reading page'}`, async () => {
     let there = false;
@@ -597,7 +598,10 @@ for (const city of [false, true])
       waited = page.clock - asked;
     }
     assert(waited > 2400 && waited < 2700, `The view waits ${(waited / 1000).toFixed(1)} s for an island that does not come.`);
+    const { tasks } = page;
     await pass(3000);
+    // (Work in a hurry goes from task to task, else it waits for idle time.)
+    assert(page.tasks < tasks + 50, 'The view gone without it, the island still goes up in a hurry.');
     assert(it.state().skyShown && !it.state().tropicShown && globalThis.__city.camera.zoom < 0.7, 'City mode is not entered with the island that stands and without the other.');
     if (city) it.api.enter('tropic-island');
     it.api.zoom(1.1);
