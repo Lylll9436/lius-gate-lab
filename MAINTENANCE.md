@@ -69,7 +69,7 @@ pnpm content remove events example-event
 
 `upsert` 是整条替换，不是部分字段合并。删除或隐藏仍被已发布记录引用的人员会被拒绝；成员离开时加 `departure`，不要删除或隐藏。`content/examples/` 下是 draft 示例，不会进入网站。
 
-内容地址示例：`#read/person:example-person`、`#city/research:example-research`。创始成员沿用 `#read/pengyuan-liu` 等短地址。
+内容地址示例：`#read/person:example-person`、`#city/research:example-research`。创始成员沿用 `#read/pengyuan-liu` 等短地址。在地址栏里输入一个地址，和点一个链接一样会滚到它那里，哪怕就在正在读的一章里（比如「关于」末尾的近邻卡片）；浏览器的前进、后退回到读者离开的地方。两者触发同样的事件，所以页面给自己写的每条历史记录都标上 `ENTRY`（`app/page.tsx`），没有标记的就是刚输入的；新加 `pushState` / `replaceState` 时也要带上它（`check-navigation` 会查）。
 
 ## 文案
 

@@ -195,6 +195,74 @@ for (const island of neighbourIslands) assert.deepEqual(nav.pickRoute('reading',
     ).length === 1;
   assert(routed, 'A pick on the model no longer goes through pickRoute (page.tsx, createCity’s pick callback): the sky island would not open in the city from the reading page.');
 }
+// An address typed into the bar goes to its place, from within its own chapter too: a neighbour's card is
+// at the end of About, and #read/cuy-island typed while About was open did nothing. The browser fires
+// the same events for it as for Back and Forward, which keep the place the reader left: the page marks
+// its own history entries (page.tsx, ENTRY), and an entry the browser has just made carries no mark. Run
+// here on page.tsx's own effect, against a history that behaves as a browser's.
+{
+  const file = 'app/page.tsx',
+    tree = ts.createSourceFile(file, await fs.readFile(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX),
+    effects = [],
+    marks = [],
+    writes = [];
+  (function find(node) {
+    if (ts.isCallExpression(node)) {
+      const called = node.expression.getText(tree);
+      if (called === 'useEffect' && /\bconst sync = \(first/.test(node.arguments[0].getText(tree))) effects.push(node.arguments[0].getText(tree));
+      if (/^window\.history\.(push|replace)State$/.test(called)) writes.push(node.arguments[0].getText(tree));
+    }
+    if (ts.isVariableDeclaration(node) && node.name.getText(tree) === 'ENTRY') marks.push(node.initializer.getText(tree));
+    ts.forEachChild(node, find);
+  })(tree);
+  assert(
+    effects.length === 1 && marks.length === 1 && writes.length > 3 && writes.every((state) => state === 'ENTRY'),
+    'The page writes a history entry without its mark (page.tsx, ENTRY): Back to it would be taken for a typed address.',
+  );
+  const scrolled = [],
+    listeners = {},
+    mark = runInNewContext(marks[0]),
+    window = {
+      location: { href: '', hash: '' },
+      history: { state: null, replaceState: (state) => void (window.history.state = state) },
+      addEventListener: (type, call) => void (listeners[type] = call),
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+    },
+    // An entry the browser stands on, and the events it fires for it: popstate, and hashchange with a new hash.
+    goTo = (hash, state) => {
+      const changed = window.location.hash !== hash;
+      window.location.hash = hash;
+      window.location.href = 'https://liugate.uk/' + hash;
+      window.history.state = state;
+      scrolled.length = 0;
+      listeners.popstate?.();
+      if (changed) listeners.hashchange?.();
+    };
+  goTo('#read/town-hall', null);
+  runInNewContext(ts.transpileModule(`(${effects[0]});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, {
+    window,
+    ENTRY: mark,
+    WIDE: '',
+    parseLocation: nav.parseLocation,
+    onReadingPage: () => true,
+    applyView() {},
+    setWide() {},
+    scrollToContent: (id, instant, restored) => void scrolled.push([id, instant, restored].join(' ')),
+  })();
+  await new Promise((done) => setTimeout(done));
+  // Each way to a place: [how, its address, the entry's state, the one scroll asked for: place, at once, put back by the browser].
+  assert.equal(scrolled.join(), 'town-hall true false', 'A page opened at an address does not go straight to its chapter.');
+  for (const [how, hash, state, scroll] of [
+    ['The address of the zoo’s card, typed while About is open,', '#read/cuy-island', null, 'cuy-island false false'],
+    ['Back to About', '#read/town-hall', mark, 'town-hall false true'],
+    ['Forward to the zoo’s card', '#read/cuy-island', mark, 'cuy-island false true'],
+    ['The same address typed again', '#read/cuy-island', null, 'cuy-island false false'],
+  ]) {
+    goTo(hash, state);
+    assert.equal(scrolled.join(), scroll, how + ' asks for another scroll than its own (place, at once, put back by the browser).');
+    assert.equal(window.history.state, mark, how + ' leaves its entry without the page’s mark.');
+  }
+}
 // The read-through ends on the whole island once the footer is more than a pixel into the window
 // (page.tsx: the argument of the setEnding that reads the footer, from its syntax tree, run against
 // footers about the window's foot). The last chapter is at least a screen tall, and opened at its
