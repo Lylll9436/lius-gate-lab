@@ -855,6 +855,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     locale,
     mode,
     content,
+    pick,
     building: b,
     ready,
     error,

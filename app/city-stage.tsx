@@ -43,6 +43,8 @@ export type StageController = {
   locale: Locale;
   mode: BrowseMode;
   content: ContentId;
+  /** Counts the city's picks: each one opens its place's file anew. */
+  pick: number;
   building?: Building;
   ready: boolean;
   error: boolean;
@@ -502,7 +504,10 @@ export function CityStage({
                 <ChevronUp size={18} aria-hidden="true" />
               </button>
             </div>
-            <div className="dossier-body" id="dossier-body">
+            {/* A pick opens its place's file at the top, its folds closed: kept from the file before,
+                the body would stay scrolled and unfolded as that one was left. Hidden and shown again,
+                or read in the other language, a file stays where the reader left it. */}
+            <div className="dossier-body" id="dossier-body" key={ctl.pick}>
               <LabContent
                 id={ctl.content}
                 locale={locale}

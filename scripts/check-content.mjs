@@ -749,8 +749,12 @@ for (const name of [
   'lab-content',
   'site-chrome',
   'chapters',
+  'glasgow-sun',
+  'use-sky',
+  'city-districts',
+  'city-stage',
 ]) {
-  const ext = ['lab-content', 'site-chrome', 'chapters'].includes(name) ? 'tsx' : 'ts';
+  const ext = ['lab-content', 'site-chrome', 'chapters', 'city-stage'].includes(name) ? 'tsx' : 'ts';
   const source = await fs.readFile(
     path.join(root, 'app', name + '.' + ext),
     'utf8',
@@ -839,6 +843,58 @@ const { SiteFooter, chapterMeta, onReadingPage } = await import(
 const { Chapters } = await import(
   pathToFileURL(path.join(output, 'chapters.mjs')).href
 );
+// City mode's stage: a static render leaves its effects out, so they are collected, for a check to run.
+await fs.writeFile(
+  path.join(output, 'react-effects.mjs'),
+  "export { useRef } from 'react';export const effects = [];export const useEffect = (run) => void effects.push(run);",
+);
+{
+  const stage = path.join(output, 'city-stage.mjs');
+  await fs.writeFile(stage, (await fs.readFile(stage, 'utf8')).replace("from 'react'", "from './react-effects.mjs'"));
+}
+const { CityStage } = await import(
+  pathToFileURL(path.join(output, 'city-stage.mjs')).href
+);
+const { effects } = await import(
+  pathToFileURL(path.join(output, 'react-effects.mjs')).href
+);
+/**
+ * City mode's stage in a state of the page, the zoo's file open unless it says otherwise: its elements
+ * as it hands them to React, their keys with them, its effects run as after a render (`mount` holds the
+ * canvas).
+ */
+const stageIn = (state = {}, mount = { current: null }) => {
+  const ctl = {
+    locale: 'en',
+    mode: 'city',
+    content: 'cuy-island',
+    pick: 1,
+    ready: true,
+    error: false,
+    hovered: null,
+    sky: { clock: '12:00', hours: 12, night: 0, elevation: 1, azimuth: 0 },
+    skyMode: 'day',
+    rain: false,
+    inspect: false,
+    tour: -1,
+    plan: false,
+    district: null,
+    paused: false,
+    panelOpen: true,
+    sheetFull: false,
+    directory: false,
+    ...state,
+  };
+  let tree;
+  renderToStaticMarkup(
+    React.createElement(() => {
+      tree = CityStage({ mount, ctl: { ...ctl, building: nav.buildingForContent(ctl.content) } });
+      return null;
+    }),
+  );
+  for (const run of effects.splice(0)) run();
+  return tree;
+};
 const data = await import(
   pathToFileURL(path.join(output, 'city-data.mjs')).href
 );
@@ -1408,6 +1464,44 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
     }
   }
 }
+/** An element tree's elements that match, function components named in `open` called to see theirs (none of them use hooks). */
+const find = (node, match, open = [], out = []) => {
+  if (Array.isArray(node)) for (const n of node) find(n, match, open, out);
+  else if (node && typeof node === 'object' && 'props' in node) {
+    if (match(node)) out.push(node);
+    if (typeof node.type === 'function' && open.includes(node.type.name)) find(node.type(node.props), match, open, out);
+    find(node.props.children, match, open, out);
+  }
+  return out;
+};
+// A place's file opens at its top with its folds closed, whichever file was open before and however far
+// it was read: each pick gives the file's body a key of its own, so React builds it anew (it kept the
+// element, its scroll and its open folds with it, and the zoo's file opened at its end after the sky
+// island's was read to its). Put away and shown again, pulled up on a phone, or read in the other
+// language, a file stays where the reader left it. A pick is counted whenever a place opens in the city.
+{
+  const body = (state) => {
+      const [element, ...more] = find(stageIn(state), (e) => e.props.id === 'dossier-body');
+      assert(element && !more.length, 'City mode’s stage does not hold one file body (#dossier-body).');
+      return element.key;
+    },
+    zoo = body();
+  for (const [what, state] of [
+    ['of another place', { pick: 2, content: 'sky-island' }],
+    ['of the same place, its file put away meanwhile,', { pick: 2 }],
+  ])
+    assert.notEqual(body(state), zoo, 'A pick ' + what + ' keeps the last file’s body: the file opens scrolled and unfolded as that one was left (app/city-stage.tsx, #dossier-body’s key).');
+  for (const [what, state] of [
+    ['read in the other language', { locale: 'zh' }],
+    ['put away', { panelOpen: false }],
+    ['pulled up on a phone', { sheetFull: true }],
+  ])
+    assert.equal(body(state), zoo, 'A file ' + what + ' starts again from its top.');
+  assert(
+    /if\(next\.mode==='city'\)\{[^}]*setPick\(\(count\)=>count\+1\);\}/.test((await fs.readFile(path.join(root, 'app/page.tsx'), 'utf8')).replace(/\s+/g, '')),
+    'A place opened in the city no longer counts as a pick (app/page.tsx, applyView).',
+  );
+}
 // The reading page's one way to each neighbour: a compact Neighbours card at the end of About (the
 // Town Hall's chapter), after its own sections and before the building's note, one for each in their
 // order (Alison's, Filip's, Matias's). Each card's heading says where its island lies, beside its
@@ -1420,16 +1514,6 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
 // site) names every island in its Layout, before the causeway's closing sentence.
 {
   const hall = buildings.find((b) => b.id === 'town-hall');
-  /** An element tree's elements that match, function components named in `open` called to see theirs (none of them use hooks). */
-  const find = (node, match, open = [], out = []) => {
-    if (Array.isArray(node)) for (const n of node) find(n, match, open, out);
-    else if (node && typeof node === 'object' && 'props' in node) {
-      if (match(node)) out.push(node);
-      if (typeof node.type === 'function' && open.includes(node.type.name)) find(node.type(node.props), match, open, out);
-      find(node.props.children, match, open, out);
-    }
-    return out;
-  };
   for (const locale of ['en', 'zh']) {
     const zh = locale === 'zh',
       chapter = renderToStaticMarkup(React.createElement(LabContent, { id: 'town-hall', locale, onOpen() {}, reading: true, onExplore() {} })),
