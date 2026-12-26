@@ -173,6 +173,14 @@ export class Pen {
 /* ------------------------------------------------------------------ */
 /* Blocks                                                               */
 /* ------------------------------------------------------------------ */
+/**
+ * How much wider than deep an upright edge's chamfer is cut on the left hand of a front (and of a back,
+ * each as one looks at it), and how much narrower on its right: all of a block's are turned a little one
+ * way round. Cut evenly they looked half a right angle off its sides, a degree short of edge-on to the
+ * camera where the page has swayed its furthest, from any stop; and along a face it sees edge-on the
+ * ring round a place shows through whoever stands before it (city-ink).
+ */
+const ASKEW = 1.35;
 const SIDE: Record<string, [number, number]> = { l: [0, 0], r: [0, 1], d: [1, 0], u: [1, 1], b: [2, 0], f: [2, 1] };
 const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 /**
@@ -188,7 +196,11 @@ export function block(pen: Pen, x0: number, x1: number, y0: number, y1: number, 
     seen = [[true, true], [true, true], [true, true]];
   for (const k of o.hide ?? 'd') seen[SIDE[k][0]][SIDE[k][1]] = false;
   const e = min(o.bevel ?? 0.025, 0.33 * min(x1 - x0, y1 - y0, z1 - z0)),
-    ins = ext.map((r, a) => [seen[a][0] ? r[0] + e : r[0], seen[a][1] ? r[1] - (a === 1 ? e * (o.drop ?? 1) : e) : r[1]]),
+    /** Along axis `a`, where the face on side `t` of axis `f` ends toward `s`: short of the edge by its chamfer, or on it. */
+    ins = (a: number, s: number, f: number, t: number) => {
+      const w = !seen[a][s] ? 0 : a === 0 && f === 2 ? (s === t ? e / ASKEW : e * ASKEW) : a === 1 && s ? e * (o.drop ?? 1) : e;
+      return ext[a][s] + (s ? -w : w);
+    },
     [mx, mz] = [(x0 + x1) / 2, (z0 + z1) / 2],
     at = (a: number, va: number, b: number, vb: number, d: number, vd: number): V3 => {
       const p: V3 = [0, 0, 0];
@@ -208,8 +220,9 @@ export function block(pen: Pen, x0: number, x1: number, y0: number, y1: number, 
       if (!seen[a][s]) continue;
       const b = (a + 1) % 3,
         d = (a + 2) % 3,
-        v = ext[a][s];
-      pen.face([at(a, v, b, ins[b][0], d, ins[d][0]), at(a, v, b, ins[b][1], d, ins[d][0]), at(a, v, b, ins[b][1], d, ins[d][1]), at(a, v, b, ins[b][0], d, ins[d][1])], way(a, s), a === 1 && s ? shade(c, o.top ?? 1) : c);
+        v = ext[a][s],
+        [b0, b1, d0, d1] = [ins(b, 0, a, s), ins(b, 1, a, s), ins(d, 0, a, s), ins(d, 1, a, s)];
+      pen.face([at(a, v, b, b0, d, d0), at(a, v, b, b1, d, d0), at(a, v, b, b1, d, d1), at(a, v, b, b0, d, d1)], way(a, s), a === 1 && s ? shade(c, o.top ?? 1) : c);
     }
   if (e <= 0) return;
   for (let a = 0; a < 2; a++)
@@ -219,14 +232,15 @@ export function block(pen: Pen, x0: number, x1: number, y0: number, y1: number, 
           if (!seen[a][s] || !seen[b][t]) continue;
           const d = 3 - a - b,
             up = a === 1 ? s : b === 1 ? t : -1,
-            [p, q] = [way(a, s), way(b, t)];
-          pen.face([at(a, ext[a][s], b, ins[b][t], d, ins[d][0]), at(a, ext[a][s], b, ins[b][t], d, ins[d][1]), at(a, ins[a][s], b, ext[b][t], d, ins[d][1]), at(a, ins[a][s], b, ext[b][t], d, ins[d][0])], [p, p, q, q], shade(c, up === 1 ? 1.1 : up === 0 ? 0.82 : 1.05));
+            [p, q] = [way(a, s), way(b, t)],
+            [u, v] = [ins(b, t, a, s), ins(a, s, b, t)];
+          pen.face([at(a, ext[a][s], b, u, d, ins(d, 0, a, s)), at(a, ext[a][s], b, u, d, ins(d, 1, a, s)), at(a, v, b, ext[b][t], d, ins(d, 1, b, t)), at(a, v, b, ext[b][t], d, ins(d, 0, b, t))], [p, p, q, q], shade(c, up === 1 ? 1.1 : up === 0 ? 0.82 : 1.05));
         }
   for (let s = 0; s < 2; s++)
     for (let t = 0; t < 2; t++)
       for (let u = 0; u < 2; u++)
         if (seen[0][s] && seen[1][t] && seen[2][u])
-          pen.face([at(0, ext[0][s], 1, ins[1][t], 2, ins[2][u]), at(0, ins[0][s], 1, ext[1][t], 2, ins[2][u]), at(0, ins[0][s], 1, ins[1][t], 2, ext[2][u])], [way(0, s), way(1, t), way(2, u)], shade(c, t ? 1.1 : 0.85));
+          pen.face([at(0, ext[0][s], 1, ins(1, t, 0, s), 2, ins(2, u, 0, s)), at(0, ins(0, s, 1, t), 1, ext[1][t], 2, ins(2, u, 1, t)), at(0, ins(0, s, 2, u), 1, ins(1, t, 2, u), 2, ext[2][u])], [way(0, s), way(1, t), way(2, u)], shade(c, t ? 1.1 : 0.85));
 }
 
 /** The underside of what floats, one plain face through these corners: nobody sees it, but the shadow is drawn from it. */
@@ -234,8 +248,8 @@ export const under = (pen: Pen, line: V3[], c: RGB) => pen.face(line, [0, -1, 0]
 /** The same under a level rectangle. */
 export const underside = (pen: Pen, x0: number, x1: number, y: number, z0: number, z1: number, c: RGB) => under(pen, [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], c);
 
-/** An outline's points moved `e` in from its edges (a miter at each corner); it runs anticlockwise. */
-function inset(line: P2[], e: number): P2[] {
+/** An outline's points moved in from its edges (a miter at each corner), by `e` or by each edge's own (by its first corner's number); it runs anticlockwise. */
+function inset(line: P2[], e: number | readonly number[]): P2[] {
   const n = line.length;
   return line.map((p, i) => {
     const a = line[(i + n - 1) % n],
@@ -243,8 +257,11 @@ function inset(line: P2[], e: number): P2[] {
       la = hypot(p[0] - a[0], p[1] - a[1]) || 1,
       lb = hypot(b[0] - p[0], b[1] - p[1]) || 1,
       [ax, ay, bx, by] = [(p[1] - a[1]) / la, -(p[0] - a[0]) / la, (b[1] - p[1]) / lb, -(b[0] - p[0]) / lb],
-      k = e / max(0.35, 1 + ax * bx + ay * by);
-    return [p[0] - (ax + bx) * k, p[1] - (ay + by) * k];
+      [u, v] = typeof e === 'number' ? [e, e] : [e[(i + n - 1) % n], e[i]],
+      turn = ax * bx + ay * by,
+      k = (u + v) / 2 / max(0.35, 1 + turn),
+      q = (u - v) / 2 / max(0.35, 1 - turn);
+    return [p[0] - (ax + bx) * k - (ax - bx) * q, p[1] - (ay + by) * k - (ay - by) * q];
   });
 }
 /**
@@ -279,12 +296,13 @@ export const trapezoid = (w: number, h: number, grow = 0, lean = 0.06): P2[] => 
 };
 /**
  * A frame round an opening: from its outer outline to its inner one (both from the lower left,
- * anticlockwise, corner for corner), out to z1 from z0, its reveal running back to `back`. `open`: a
+ * four corners each, anticlockwise), out to z1 from z0, its reveal running back to `back`. `open`: a
  * doorway's, with no foot.
  */
 export function frame(pen: Pen, outer: P2[], inner: P2[], z0: number, z1: number, c: RGB, o: { bevel?: number; open?: boolean; back?: number } = {}) {
   const e = o.bevel ?? 0.02,
-    out = inset(outer, e),
+    // (Its two jambs' chamfers askew, as a block's are.)
+    out = inset(outer, [e, e / ASKEW, e, e * ASKEW]),
     n = outer.length;
   for (let i = o.open ? 1 : 0; i < n; i++) {
     const j = (i + 1) % n,
