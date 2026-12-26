@@ -8,10 +8,11 @@ import { cloud, crownOf, shadeOf, type Cloud, type LeafLook, type LeafRow } from
 import { blade, blend, createSheet, joinRows, limb, skin, spike, toneOf, unit, type Row, type Sheet, type Tone, type V3 } from './cuy-shapes';
 
 /*
- * CUY island's planting: Peru's three landscapes, each plant in its real form. Costa: columnar cacti and
- * agaves on open sand, totora rushes at the pool, and the lomas, the fog's green flush of golden amancaes
- * that comes over the coast's desert. Sierra: golden ichu in drifts, quenua trees, cushion plants. Selva: one
- * ceiba over cecropias, a lower canopy, heliconias and big leaves. Evergreen: nothing here reads the season.
+ * CUY island's planting: Peru's three landscapes, each plant in its real form. Costa: clumps of its own
+ * columnar cactus, a low golden one and agaves on open sand, totora rushes at the pool, and the lomas, the
+ * fog's green flush of golden amancaes that comes over the coast's desert. Sierra: golden ichu in drifts,
+ * quenua trees, cushion plants. Selva: one ceiba over cecropias, a lower canopy, heliconias and big leaves.
+ * Evergreen: nothing here reads the season.
  *
  * Every plant goes straight into one of four sheets of shared corners (wood, crowns, low plants, blooms), so
  * the island's planting is four meshes and is built a plant or a few at a time (plantSteps). Triangles go
@@ -19,7 +20,7 @@ import { blade, blend, createSheet, joinRows, limb, skin, spike, toneOf, unit, t
  * below only for its shadow, and what lies on the ground or stands behind a crown is left open.
  */
 const PLANT_LOOK = {
-  cactus: '#7c9e69', cactusLit: '#adc48e', cactusDark: '#587a52', cactusFlower: '#f3e8d2', cactusHeart: '#d9a857',
+  cactus: '#9bb18a', cactusLit: '#cdd8ba', cactusDark: '#6d8a69', cactusFoot: '#b0956f', golden: '#63824f', goldenRib: '#c4ad5e', goldenTip: '#f2d88f',
   agave: '#6d8f80', agaveLit: '#a8c0a6', agaveFoot: '#42625a', agaveEdge: '#cfd3a2',
   ichu: '#cf9f42', ichuTip: '#f2d88f', ichuFoot: '#a0843a',
   quenuaBark: '#b56c4a', quenuaDeep: '#86483a', quenuaPale: '#e6c09e', quenuaLeaf: '#84976c', quenuaLeaf2: '#90a27a', quenuaTop: '#b9c49d', quenuaUnder: '#46553a',
@@ -28,7 +29,7 @@ const PLANT_LOOK = {
   cecropiaBark: '#c2b8a4', cecropiaRing: '#968a76', cecropiaLeaf: '#73a254', cecropiaLit: '#aac87c', cecropiaUnder: '#a9b79a', cecropiaDeep: '#47713a',
   leaf: '#42773f', leafLit: '#78a654', leafFoot: '#223f26', paddle: '#5f9046', paddleLit: '#a3bf62', bract: '#b9604c', bractTip: '#d9a857',
   totora: '#7f9c55', totoraTip: '#cbc67c', totoraHead: '#87603f',
-  cushion: '#8bab58', cushion2: '#98b664', cushionLit: '#c3d389', cushionUnder: '#55703c', cushionBloom: '#efe0d6', cushionBloom2: '#d99a92',
+  cushion: '#8bab58', cushion2: '#98b664', cushionLit: '#c3d389', cushionUnder: '#55703c', cushionBloom: '#efe0d6', cushionBloom2: '#d99a92', cushionHeart: '#d9a857',
   amancay: '#e3cf3f', amancayHeart: '#a9922b', nolana: '#9a89c4', nolanaHeart: '#e4dcee', lomaLeaf: '#87a34f', lomaFoot: '#5f7a3a',
 };
 type Name = keyof typeof PLANT_LOOK;
@@ -338,62 +339,78 @@ export function cushion(S: Sheet, bloom: Sheet, s: Spot, y: number) {
     const a = h(2) * 6 + i * 2.2,
       d = r * (0.2 + 0.45 * h(5 + i)),
       q = d / r;
-    flower(bloom, [s.x + Math.cos(a) * d, y + 0.2 * s.s * (1 - q * q) + 0.045, s.z + Math.sin(a) * d], 0.06, 5, P(i % 2 ? 'cushionBloom2' : 'cushionBloom'), P('cactusHeart'), i, [Math.cos(a) * q * 0.5, 1, Math.sin(a) * q * 0.5]);
+    flower(bloom, [s.x + Math.cos(a) * d, y + 0.2 * s.s * (1 - q * q) + 0.045, s.z + Math.sin(a) * d], 0.06, 5, P(i % 2 ? 'cushionBloom2' : 'cushionBloom'), P('cushionHeart'), i, [Math.cos(a) * q * 0.5, 1, Math.sin(a) * q * 0.5]);
   }
 }
 
 /* ------------------------------------------------------------------ */
 /* Costa                                                                */
 /* ------------------------------------------------------------------ */
-/** A columnar cactus: ribbed columns with round heads branching from a stout foot and turning up, pale flowers on the tallest. */
-export function cactus(S: Sheet, bloom: Sheet, s: Spot, y: number) {
+/**
+ * A column of a cactus: where its foot stands from the plant's middle, how high it is, how thick (its
+ * radius), and how far it leans out, the way its foot lies, before it goes straight up (radians).
+ */
+type Column = readonly [x: number, z: number, up: number, r: number, lean: number];
+/**
+ * The coast's big cactus is Peru's own, Neoraimondia arequipensis: no trunk and no arms, but a clump of
+ * columns that all rise from one foot in the sand. Each plant's columns, by its seed: the tallest off
+ * the middle, two or three about it of half to three quarters of its height, the young ones at the edge.
+ */
+const CLUMPS: Record<number, readonly Column[]> = {
+  1: [[-0.09, -0.01, 2.24, 0.13, 0.05], [0.09, -0.22, 1.64, 0.122, 0.13], [-0.22, 0.19, 1.34, 0.12, 0.16], [0.17, 0.07, 1.06, 0.118, 0.12], [0.03, 0.29, 0.45, 0.1, 0.17], [0.34, -0.09, 0.31, 0.095, 0.17]],
+  3: [[0.14, -0.04, 2.2, 0.13, 0.08], [-0.13, 0.07, 1.62, 0.125, 0.14], [0.13, 0.22, 1.14, 0.12, 0.15], [-0.1, -0.21, 1.38, 0.118, 0.16], [-0.12, 0.33, 0.42, 0.1, 0.17], [0.36, 0.12, 0.56, 0.1, 0.17]],
+  4: [[-0.08, -0.05, 1.62, 0.115, 0.07], [0.15, -0.1, 1.14, 0.11, 0.14], [0.06, 0.17, 0.84, 0.105, 0.14], [-0.2, 0.16, 0.34, 0.09, 0.17]],
+  6: [[0.07, -0.09, 1.52, 0.115, 0.06], [-0.16, -0.05, 1.08, 0.11, 0.14], [-0.03, 0.16, 0.8, 0.105, 0.14], [0.2, 0.13, 0.36, 0.09, 0.17], [0.27, -0.12, 0.27, 0.088, 0.17]],
+};
+/** The low one before them, a Haageocereus: short stout stems that lean out on all sides, golden with spines along their ribs and at their tips. */
+const GOLDEN: readonly Column[] = [[-0.05, -0.02, 0.5, 0.078, 0.1], [0.1, -0.07, 0.43, 0.075, 0.3], [-0.11, 0.1, 0.39, 0.075, 0.36], [0.09, 0.08, 0.33, 0.072, 0.34], [-0.01, -0.17, 0.37, 0.072, 0.4], [0.0, 0.18, 0.26, 0.07, 0.5]];
+/** A clump of columns, each out of the sand by itself: deep ribs, round over their crests, that run up it and over its head. No flowers: they would be specks in the air. */
+export function cactus(S: Sheet, s: Spot, ground: Ground, golden = false) {
   const h = (n: number) => hash(s.seed * 19.3 + n * 2.7),
-    k = s.s,
-    tall = 2.0 * k,
-    R = 0.185 * Math.sqrt(k);
-  /** A column: rings along a path in the upright plane of `a`, a round head on it. */
-  const column = (a: number, path: [out: number, up: number, turn: number, k: number][], r: number, ribs: number) => {
-    const c = Math.cos(a),
-      q = Math.sin(a),
-      n = ribs * 2;
-    let last: number[] = [];
-    path.forEach(([d, yy, e, w], i) => {
-      const ring = Array.from({ length: n }, (_, j) => {
-        const b = (j / n) * TAU,
-          ridge = j % 2 === 0,
-          rr = r * w * (ridge ? 1.07 : 0.85),
-          across = Math.cos(b) * rr,
-          inward = Math.sin(b) * rr,
-          // Across the way it runs (`e` from level): the plane's own side, and square to both.
-          p: V3 = [s.x + c * (d - inward * Math.sin(e)) - q * across, y + yy + inward * Math.cos(e), s.z + q * (d - inward * Math.sin(e)) + c * across],
-          head = i === path.length - 1 ? 0.75 : 0,
-          m = unit([-c * Math.sin(b) * Math.sin(e) - q * Math.cos(b), Math.sin(b) * Math.cos(e) + head, -q * Math.sin(b) * Math.sin(e) + c * Math.cos(b)]),
-          up = sstep(yy / tall, 0.05, 0.9);
-        return S.corner(p, m, blend(P(ridge ? 'cactus' : 'cactusDark'), P('cactusLit'), (ridge ? 0.62 : 0.2) * up, 0.9 + 0.14 * up));
-      });
-      ring.push(ring[0]);
-      if (i) joinRows(S, last, ring);
+    ribs = 6,
+    half = Math.PI / ribs,
+    [skinOf, furrow, lit, foot] = (golden ? (['goldenRib', 'golden', 'goldenTip', 'cactusFoot'] as const) : (['cactus', 'cactusDark', 'cactusLit', 'cactusFoot'] as const)).map(P);
+  (golden ? GOLDEN : CLUMPS[s.seed]).forEach(([x0, z0, up, r, lean], k) => {
+    const a = Math.atan2(z0, x0),
+      [c, q] = [Math.cos(a), Math.sin(a)],
+      turn = h(k) * TAU,
+      y0 = ground(s.x + x0, s.z + z0),
+      // Straight up from its knee, or, a short stem, still leaning out a little.
+      [knee, rest] = golden ? [up, lean] : [Math.min(0.46, 0.5 * up), 0.035 * h(k + 9)],
+      young = up < 0.6,
+      // How much of the skin's own colour is left in its corky foot (a short stem has less of it).
+      cork = golden ? 0.75 : young ? 0.45 : 0,
+      /** A ring: its height, how thick it is there, and how far its light leans up. */
+      rows: (readonly [y: number, w: number, lift: number])[] = [[-0.05 - r * Math.sin(lean), 0.9, 0], ...(young ? [] : [[knee, 1, 0] as const]), [up - 0.95 * r, 1.02, 0.12], [up - 0.3 * r, 0.72, 0.8]];
+    let last: number[][] = [];
+    const out = (y: number) => Math.tan(lean) * Math.min(y, knee) + Math.tan(rest) * Math.max(0, y - knee);
+    for (const [i, [y, w, lift]] of rows.entries()) {
+      const tilt = y < knee ? lean : y === knee ? (lean + rest) / 2 : rest,
+        [ct, st] = [Math.cos(tilt), Math.sin(tilt)],
+        d = out(y),
+        high = y / up,
+        paint = (crest: boolean) => blend(blend(foot, crest ? skinOf : furrow, y > 0 ? 1 : cork), lit, (crest ? 0.7 : 0.3) * sstep(high, 0.15, 1), 0.96 + 0.08 * high),
+        put = (b: number, rr: number, n: number, crest: boolean) => {
+          const e1 = Math.cos(b) * rr * w * r,
+            e2 = Math.sin(b) * rr * w * r,
+            [n1, n2] = [Math.cos(n), Math.sin(n)];
+          // Its own axes: level across the way it leans, square to both, and along it.
+          return S.corner(
+            [s.x + x0 + c * (d + e2 * ct) - q * e1, y0 + y - e2 * st, s.z + z0 + q * (d + e2 * ct) + c * e1],
+            unit([-q * n1 + c * (n2 * ct + lift * st), lift * ct - n2 * st, c * n1 + q * (n2 * ct + lift * st)]),
+            paint(crest),
+          );
+        },
+        ring = Array.from({ length: ribs }, (_, j) => {
+          const b = turn + 2 * half * j;
+          return [put(b - half, 0.78, b - 1.1, false), put(b, 1.12, b, true), put(b + half, 0.78, b + 1.1, false)];
+        });
+      if (i) ring.forEach((rib, j) => joinRows(S, last[j], rib));
       last = ring;
-    });
-    const [d, yy] = path[path.length - 1];
-    joinRows(S, last, [S.corner([s.x + c * d, y + yy + 0.42 * r, s.z + q * d], [0, 1, 0], blend(P('cactus'), P('cactusLit'), 0.75))]);
-    return [s.x + c * d, y + yy + 0.36 * r, s.z + q * d] as V3;
-  };
-  const heads: { at: V3; r: number }[] = [];
-  const up = Math.PI / 2;
-  heads.push({ at: column(h(0) * 6, [[0, -0.08, up, 0.86], ...(k > 1 ? [[0, tall * 0.5, up, 1.05] as [number, number, number, number]] : []), [0, tall - R * 0.95, up, 1], [0, tall - R * 0.3, up, 0.66]], R * 1.06, 7), r: R });
-  const arms = k > 1 ? 4 : k > 0.78 ? 3 : 2;
-  for (let i = 0; i < arms; i++) {
-    const a = h(1) * TAU + (i / arms) * TAU + (h(5 + i) - 0.5) * 0.5,
-      y0 = tall * (0.16 + 0.18 * h(10 + i)),
-      out = 0.36 + 0.09 * h(15 + i),
-      top = tall * (0.6 + 0.3 * h(20 + i)),
-      r = R * (0.8 + 0.1 * h(25 + i));
-    heads.push({ at: column(a, [[0.05, y0, 0.1, 0.8], [out * 0.72, y0 + 0.05, 0.35, 0.95], [out, y0 + 0.3, up, 1], [out + 0.01, top - r * 0.95, up, 1], [out + 0.01, top - r * 0.3, up, 0.66]], r, 5), r });
-  }
-  heads.forEach((g, i) => {
-    if (h(30 + i) < 0.55) return;
-    for (let j = 0; j < 2; j++) flower(bloom, [g.at[0] + Math.cos(j * 2.6 + h(i)) * g.r * 0.45, g.at[1] + 0.03, g.at[2] + Math.sin(j * 2.6 + h(i)) * g.r * 0.45], 0.075, 5, P('cactusFlower'), P('cactusHeart'), i + j);
+    }
+    const d = out(up),
+      crown = S.corner([s.x + x0 + c * d, y0 + up, s.z + z0 + q * d], unit([c * Math.sin(rest), Math.cos(rest), q * Math.sin(rest)]), blend(skinOf, lit, 0.85));
+    for (const rib of last) joinRows(S, rib, [crown]);
   });
 }
 /** A small open flower: narrow pointed petals that cross in its heart, a shallow star facing up. */
@@ -538,7 +555,9 @@ export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground, pot
   yield* grow(N.paddles, 4, (s) => paddles(low, s, y(s)));
   yield* grow(N.ichu, 7, (s) => ichu(low, s, ground));
   yield* grow(N.cushions, 3, (s) => cushion(low, bloom, s, y(s)));
-  yield* grow(N.cactus, 2, (s) => cactus(low, bloom, s, y(s) - 0.02));
+  yield* grow(N.cactus, 2, (s) => cactus(low, s, ground));
+  cactus(low, N.golden, ground, true);
+  yield;
   yield* grow(N.agave, 3, (s) => agave(low, s, y(s)));
   yield* grow(pots, 2, (p, i) => agave(low, { x: p.x, z: p.z, s: 0.72, seed: i + 40 }, p.y, 9));
   yield* grow(N.totora, 2, (s) => totora(low, s, Math.min(y(s), 0.05)));

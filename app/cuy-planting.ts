@@ -41,7 +41,9 @@ export const PLANTING = {
     at(-5.51, -3.39, 0.85, 25), at(-5.25, -3.05, 0.95, 26), at(-4.85, -2.75, 0.75, 27), at(-4.4, -2.5, 0.65, 28),
   ],
   cushions: [on(0.13, 10.65, 1.15, 1), on(-0.21, 10.35, 1, 2), on(0.47, 9.75, 0.85, 3), at(2.02, -6.62, 0.75, 4), at(-5.42, -3.68, 0.8, 5)],
-  cactus: [at(-3.75, 6.9, 1.12, 1), at(-2.95, 7.4, 0.8, 2), at(-10.6, 1.7, 1.12, 3), at(-10.1, 0.6, 0.82, 4), at(-0.75, 6.35, 0.76, 6)],
+  /** The coast's two cacti: Peru's tall columnar one in clumps, and one low golden one (cuy-plants' CLUMPS and GOLDEN are their columns). */
+  cactus: [at(-3.75, 6.9, 1.12, 1), at(-10.6, 1.7, 1.12, 3), at(-10.1, 0.6, 0.82, 4), at(-0.75, 6.35, 0.76, 6)],
+  golden: at(-2.95, 7.4, 0.8, 2),
   agave: [at(-4.5, 7.4, 1, 1), at(-2.3, 6.75, 0.85, 2), at(-9.85, 2.4, 0.9, 3), at(-9.75, -0.1, 0.8, 4), at(-0.1, 5.95, 0.8, 5)],
   totora: [pool(1.15, -1.02, 1, 1), pool(0.72, -1.38, 0.8, 2), pool(2.46, -0.42, 0.8, 3), pool(-2.75, -0.35, 0.75, 4)],
   /** The desert in flower: a drift of amancaes on the sand's seaward shoulder, along a line and so wide to either side. */

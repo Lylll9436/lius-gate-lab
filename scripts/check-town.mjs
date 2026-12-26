@@ -12998,6 +12998,8 @@ let cuyReport = '';
     for (const [kind, sum] of Object.entries(own)) assert(sum[0] === town[kind][0] && sum.every((n, i) => Math.abs(n - town[kind][i]) < 1e-3 * sum[0] ** 0.5), `Built on its own, the cuy island's ${kind} is not the town's.`);
     cuyReport += `, built in ${runs[0].length} steps (${whole.toFixed(0)} ms in all, the longest ${slowest.toFixed(1)})`;
   }
+  /** What stands on it, each part as it is built alone (its house, the works, the cuys' town, the planting), before the town batches it. */
+  const alone = {};
   {
     // The zoo's budget: 90,000 triangles and 48 meshes in all, its ground included (the prototype the owner
     // chose had 228,000), and each part its own share of them, so one that grows takes nothing from the
@@ -13041,6 +13043,7 @@ let cuyReport = '';
         runs.push(times.map((ms) => atPace(ms, before, after).paced));
         before = after;
         own[name] = count(g).triangles;
+        alone[name] = g;
       }
       longest[name] = Math.max(...runs[0].map((_, k) => Math.min(...runs.map((r) => r[k]))));
       assert(runs[0].length >= 10 && longest[name] <= 6, `The zoo's ${name} is built in ${runs[0].length} steps, the longest ${longest[name].toFixed(1)} ms at the limits' pace.`);
@@ -13064,6 +13067,68 @@ let cuyReport = '';
     assert(light?.parent.name === 'cuy-night' && !more.length && light.parent.userData.keepSeparate && !light.castShadow && light.material.blending === T.CustomBlending && light.material.blendSrc === T.DstColorFactor && light.material.blendDst === T.OneFactor && light.material.blendSrcAlpha === T.ZeroFactor && light.material.blendDstAlpha === T.OneFactor && !light.material.depthWrite, 'The zoo\'s lamps light its ground otherwise than by one mesh that multiplies it and leaves its alpha.');
     for (const g of parts.slice(1)) g.traverse((o) => assert(!o.isMesh || o === light || o.material.userData.surfaceKind === 'glass' || (o.material.side !== T.DoubleSide && !o.material.transparent && !patchedShader(o.material).fragmentShader.includes('discard')), `${o.material?.name} on the zoo is two-sided, see-through or cuts holes.`));
     cuyReport += `; the zoo on it ${sum(zoo)} triangles in all in ${meshes} meshes (built ${zoo.built}: the house ${own.house}, the cuys' town ${own.town}, the gate, bridges and the rest ${own.works}; planting ${zoo.planting}, animals ${zoo.animals}, their keeper ${zoo.keeper}), built in steps of at most ${Math.max(...Object.values(longest)).toFixed(1)} ms`;
+  }
+
+  /* ---------------- what stands on it, as it is built ---------------- */
+  {
+    /** A mesh's pieces, each the corners that hang together by its faces (those in one place are one). */
+    const piecesOf = ({ geometry }) => {
+        const { position } = geometry.attributes,
+          corner = (i) => geometry.index?.getX(i) ?? i,
+          at = Array.from({ length: position.count }, (_, i) => new T.Vector3().fromBufferAttribute(position, i)),
+          first = new Map(),
+          of = at.map((q, i) => {
+            const key = q.toArray().map((n) => Math.round(n * 1e4)).join();
+            if (!first.has(key)) first.set(key, i);
+            return first.get(key);
+          }),
+          root = (i) => {
+            while (of[i] !== i) i = of[i] = of[of[i]];
+            return i;
+          },
+          pieces = new Map();
+        for (let i = 0; i < (geometry.index?.count ?? position.count); i += 3) for (const k of [1, 2]) of[root(corner(i + k))] = root(corner(i));
+        at.forEach((q, i) => {
+          if (!pieces.has(root(i))) pieces.set(root(i), []);
+          pieces.get(root(i)).push(q);
+        });
+        // (A corner no face uses is a piece of one.)
+        return [...pieces.values()].filter((piece) => piece.length > 2);
+      },
+      /** The ground as it is drawn at a place of the island. */
+      down = new T.Raycaster(),
+      drawnAt = (x, z) => {
+        down.set(new T.Vector3(x + P.x, 6, z + P.z), new T.Vector3(0, -1, 0));
+        return down.intersectObject(land, true)[0].point.y;
+      };
+    // The coast's cacti are Peru's: Neoraimondia, a clump of columns that all rise from one foot in the sand,
+    // with neither trunk nor arms, and a low golden Haageocereus. So whatever stands at a cactus's place is a
+    // column of it, its whole foot under the sand drawn there: no arm starts in the air, no flower hangs over
+    // a head. The big ones have five to eight, their neighbours four or five, the tallest off the middle and
+    // well over the next, a young one or two among them; no two plants alike.
+    const { PLANTING } = await load('cuy-planting'),
+      grown = alone.planting.children.flatMap(piecesOf).map((piece) => {
+        const low = Math.min(...piece.map((q) => q.y)),
+          foot = piece.filter((q) => q.y < low + 0.08),
+          [x, z] = ['x', 'z'].map((axis) => foot.reduce((n, q) => n + q[axis], 0) / foot.length);
+        return { foot, x, z, top: Math.max(...piece.map((q) => q.y)) };
+      }),
+      clumps = [...PLANTING.cactus, PLANTING.golden].map((s) => {
+        const columns = grown.filter((c) => Math.hypot(c.x - s.x, c.z - s.z) < 0.5).map((c) => ({ ...c, up: c.top - drawnAt(c.x, c.z) })).sort((a, b) => b.up - a.up),
+          [tallest, next] = columns,
+          name = `The cactus at ${s.x}, ${s.z}`,
+          [least, most] = s === PLANTING.golden ? [5, 6] : s.s > 1 ? [5, 8] : [4, 5];
+        for (const { foot } of columns) {
+          const over = Math.max(...foot.map((q) => q.y - drawnAt(q.x, q.z)));
+          assert(over < -0.005, `${name} is no clump of columns: a part of it starts ${over.toFixed(2)} over the sand, not in it.`);
+        }
+        assert(columns.length >= least && columns.length <= most, `${name} has ${columns.length} columns, not ${least} to ${most}.`);
+        if (s !== PLANTING.golden) assert(tallest.up > 1.25 * next.up && Math.hypot(tallest.x - s.x, tallest.z - s.z) > 0.05 && columns.at(-1).up < 0.46 && columns.at(-1).up > 0.2, `${name} does not have its tallest column off its middle, well over the next, and a young one at its edge (${columns.map((c) => c.up.toFixed(2)).join(', ')}).`);
+        else assert(tallest.up < 0.56, `The golden cactus is ${tallest.up.toFixed(2)} high, not a low one.`);
+        return columns.map((c) => c.up.toFixed(2));
+      });
+    assert.equal(new Set(clumps.map(String)).size, clumps.length, 'Two of the cacti are alike.');
+    cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
   }
 
   /* ---------------- its shallows and its tide line ---------------- */
