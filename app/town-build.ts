@@ -157,8 +157,15 @@ export type Town = ReturnType<typeof buildTown>;
 
 /** The zoo's own code (cuy-zoo), once it is here. */
 let zoo: typeof import('./cuy-zoo') | undefined, fetching: Promise<void> | undefined;
-/** Fetches it, once: before the zoo is built, one of the neighbour islands or in a town built all at once. */
-export const fetchZoo = () => (fetching ??= import('./cuy-zoo').then((code) => void (zoo = code)));
+/** Fetches it, once (and once more for the next that asks, where the line dropped it): before the zoo is built, one of the neighbour islands or in a town built all at once. */
+export const fetchZoo = () =>
+  (fetching ??= import('./cuy-zoo').then(
+    (code) => void (zoo = code),
+    (error) => {
+      fetching = undefined;
+      throw error;
+    },
+  ));
 
 /** The whole town at once, its neighbour islands in it (the checks, and anything that cannot wait), when the zoo's code is here (fetchZoo). */
 export function buildTown(options: TownOptions = {}) {

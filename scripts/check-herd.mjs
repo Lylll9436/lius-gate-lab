@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import * as T from 'three';
+import { timeSteps } from './pace.mjs';
 
 // The cuy island's animals (app/cuy-animals.ts: what they look like; app/cuy-herd.ts: where they are and what
 // they do), held to the island as it is built:
@@ -70,22 +71,14 @@ const library = createCityMaterials(),
   own = { group: new T.Group(), animated: [], day: null };
 {
   const perch = Array.from({ length: 9 }, (_, i) => () => ({ x: 40 + i, y: 0, z: 0 }));
-  // (Each step's best of six builds: the machine may be busy with something else.)
-  const best = [];
-  for (let k = 0; k < 6; k++) {
-    const { animalsSteps } = await load('cuy-herd', '?build=' + k),
-      [group, animated] = [new T.Group(), []],
-      build = animalsSteps({ library, material: library.material, animated, lamps: [], clocks: [], season: 'summer' }, group, perch, times);
-    for (let i = 0; ; i++) {
-      const from = performance.now(),
-        { done, value } = build.next();
-      best[i] = min(best[i] ?? Infinity, performance.now() - from);
-      if (done) {
-        Object.assign(own, { group, animated, day: value });
-        break;
-      }
-    }
-  }
+  // (Each step at its best of six builds, at the limits' pace: the machine may be a slower one, or busy with something else.)
+  const fresh = [];
+  for (let k = 0; k < 6; k++) fresh.push((await load('cuy-herd', '?build=' + k)).animalsSteps);
+  const { best, built } = timeSteps(fresh.length, (k) => {
+    Object.assign(own, { group: new T.Group(), animated: [] });
+    return fresh[k]({ library, material: library.material, animated: own.animated, lamps: [], clocks: [], season: 'summer' }, own.group, perch, times);
+  });
+  own.day = built;
   const longest = max(...best),
     triangles = trianglesOf(own.group),
     herd = own.animated.filter((e) => /^cuy-herd-\d$/.test(e.object.name)),
@@ -93,8 +86,8 @@ const library = createCityMaterials(),
   assert(triangles <= 18000, `The cuy island's animals have ${triangles} triangles: 18,000 at the most.`);
   assert(own.animated.length + 1 <= 16, `The cuy island's animals are ${own.animated.length} moving meshes and those that stay: 16 at the most.`);
   assert(herd.length === 8 && herd.every((e) => e.object.children.length === 1 && e.object.children[0].isMesh) && heavy <= 850, `The eight cuys that go about are not a mesh each of 850 triangles at the most (${heavy}).`);
-  assert(longest <= 8, `The animals' build has a step of ${longest.toFixed(1)} ms (its ${best.indexOf(longest) + 1}th): 8 at the most.`);
-  said.push(`${triangles} triangles, ${own.animated.length} meshes that move and those that stay; built in ${best.length} steps, ${Math.round(best.reduce((a, b) => a + b, 0))} ms in all, the longest ${longest.toFixed(1)}`);
+  assert(longest <= 8, `The animals' build has a step of ${longest.toFixed(1)} ms at the limits' pace (its ${best.indexOf(longest) + 1}th): 8 at the most.`);
+  said.push(`${triangles} triangles, ${own.animated.length} meshes that move and those that stay; built in ${best.length} steps, ${Math.round(best.reduce((a, b) => a + b, 0))} ms in all at the limits' pace, the longest ${longest.toFixed(1)}`);
 }
 
 /* ---- the eyes of the alpacas, the penguins and the macaws lie in their heads: no dome's hem stands off the skin ---- */

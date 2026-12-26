@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import * as T from 'three';
+import { timeSteps } from './pace.mjs';
 
 // Matias Quintana on the zoo island (app/cuy-figure.ts: his day; app/cuy-figure-look.ts: his look), on the
 // rig he shares with Alison and Filip and held to the island as it is built, wherever that stands:
@@ -152,27 +153,13 @@ const library = createCityMaterials(),
   parent = new T.Group(),
   animated = [];
 {
-  let longest = Infinity,
-    steps = 0,
-    whole = 0;
-  for (let k = 0; k < 4; k++) {
-    const { placeMatiasSteps } = await load('cuy-figure', '?build=' + k),
-      build = placeMatiasSteps({ material: library.material, animated: [] }, new T.Group());
-    let most = 0;
-    [steps, whole] = [0, 0];
-    for (;;) {
-      const from = performance.now(),
-        { done } = build.next(),
-        ms = performance.now() - from;
-      most = Math.max(most, ms);
-      whole += ms;
-      steps++;
-      if (done) break;
-    }
-    longest = Math.min(longest, most);
-  }
-  assert(longest <= 8, `The longest step of Matias's build takes ${longest.toFixed(1)} ms (8 at the most, of four builds the best).`);
-  said.push(`built in ${steps} steps, ${Math.round(whole)} ms in all, the longest ${longest.toFixed(1)}`);
+  // (Each step at its best of four builds, at the limits' pace: the machine may be a slower one, or busy with something else.)
+  const fresh = [];
+  for (let k = 0; k < 4; k++) fresh.push((await load('cuy-figure', '?build=' + k)).placeMatiasSteps);
+  const { best } = timeSteps(fresh.length, (k) => fresh[k]({ material: library.material, animated: [] }, new T.Group())),
+    longest = Math.max(...best);
+  assert(longest <= 8, `The longest step of Matias's build takes ${longest.toFixed(1)} ms at the limits' pace (its ${best.indexOf(longest) + 1}th): 8 at the most.`);
+  said.push(`built in ${best.length} steps, ${Math.round(best.reduce((a, b) => a + b, 0))} ms in all at the limits' pace, the longest ${longest.toFixed(1)}`);
 }
 const { root: him, plan: D, figure } = F.placeMatias({ material: library.material, animated }, parent),
   { joints, props } = figure,
