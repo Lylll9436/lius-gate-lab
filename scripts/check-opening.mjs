@@ -287,7 +287,8 @@ function* island(id, build) {
   yield* page.islands[id]?.() ?? [];
   return yield* once(id, build());
 }
-const { createCity } = await load('city-scene');
+const { createCity } = await load('city-scene'),
+  { WAITING } = await load('city-opening');
 const NOON = { night: 0, elevation: 40, azimuth: 180, hours: 12 };
 /**
  * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`).
@@ -301,8 +302,9 @@ function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0,
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
     mount = new Part('div').appendChild(new Part('div')),
-    it = { mount, city, api: null, failed: null, at: 0 };
-  createCity(mount, () => {}, () => {}, { night: () => 0, neighbours: () => it.city }).then(
+    it = { mount, city, api: null, failed: null, ready: 0, at: 0 };
+  // (Whether the first view shows the islands is asked once the town itself is ready.)
+  createCity(mount, () => {}, () => {}, { night: () => 0, neighbours: () => ((it.ready ||= page.clock - began), it.city) }).then(
     (api) => Object.assign(it, { api, at: page.clock - began }),
     (error) => (it.failed = error),
   );
@@ -541,6 +543,44 @@ for (const [name, moves] of Object.entries(hand))
     assert(camera.zoom >= 1, `The view flies out to the overview after all (zoom ${camera.zoom.toFixed(2)}).`);
     await it.leaves();
     return `the map is the hand's (zoom ${camera.zoom.toFixed(2)}, ${by.toFixed(1)} away)`;
+  });
+// An island that is long in coming: no view waits for it longer than 2.5 s, from the moment the visitor asks
+// for City mode, or the town itself is ready for a page opened there. The view goes without it, and has it
+// fade in once it is there.
+for (const city of [false, true])
+  await check(`an island long in coming, ${city ? 'by an address in the city' : 'on the reading page'}`, async () => {
+    let there = false;
+    const it = visit({
+      city,
+      islands: {
+        *'tropic-island'() {
+          while (!there) yield WAITING;
+        },
+      },
+    });
+    await it.opens(20000);
+    let waited = it.at - it.ready;
+    if (!city) {
+      await pass(1000);
+      const asked = page.clock;
+      it.api.setCityMode(true);
+      it.api.overview(true);
+      await goOn(() => !it.state().kept, 20000);
+      waited = page.clock - asked;
+    }
+    assert(waited > 2400 && waited < 2700, `The view waits ${(waited / 1000).toFixed(1)} s for an island that does not come.`);
+    await pass(3000);
+    assert(it.state().skyShown && !it.state().tropicShown && globalThis.__city.camera.zoom < 0.7, 'City mode is not entered with the island that stands and without the other.');
+    it.api.zoom(1.1);
+    assert(!it.state().kept, 'After that the next call waits again.');
+    await pass(2000);
+    there = true;
+    assert(await goOn(() => it.state().veil, 5000), 'Once it is there, the island does not fade in.');
+    await it.stands(1000);
+    await pass(500);
+    assert(it.state().tropicShown, 'Once it is there, the island is not shown.');
+    await it.leaves();
+    return `the view waits ${(waited / 1000).toFixed(1)} s`;
   });
 
 log(`Opening checks passed. ${found.join('; ')}.`);

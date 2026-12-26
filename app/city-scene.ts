@@ -1026,6 +1026,8 @@ function shadeDistricts(zones: T.Group, night: number) {
 
 /** How long the islands take to fade into a frame that shows their places (ms). */
 const DISSOLVE_MS = 280;
+/** How long a view waits for the islands before it goes without them (ms). */
+const ISLANDS_WAIT_MS = 2500;
 /** The page's calls that move the camera or change what it frames: those that wait for the islands with it (patient). */
 const FRAMING = ['select', 'enter', 'reset', 'overview', 'rotate', 'zoom', 'setPlan', 'focusDistrict', 'focusPark', 'focusBuildings', 'setCityMode', 'setYaw', 'setFrameShift'] as const;
 
@@ -3319,7 +3321,7 @@ export async function createCity(
   async function warmLighting() {
     const steps = (function* (): Steps {
       // (The islands come first: they are on their way to being seen.)
-      while (awaited.size > landed.size) yield WAITING;
+      while (awaited.size > landed.size && !overdue) yield WAITING;
       yield* lightings([scene]);
     })();
     await inSlices(steps, { pause: () => breathe(() => false), stop: () => disposed, spent: lend });
@@ -3393,7 +3395,10 @@ export async function createCity(
     return !islandHidden(hides) && Math.max(islandOnScreen(seen).reach, pool ? islandOnScreen(pool.points, pool.on.matrixWorld).reach : 0) > edge;
   };
   // The town is ready to be drawn (and so are the lights the islands' shaders are compiled in).
-  let ready = false;
+  let ready = false,
+    // The islands have been waited for long enough (mayWait).
+    overdue = false,
+    waitTimer = 0;
   /**
    * The islands built, one after the other, and landed; and last, the lamps' shaders for what is theirs
    * alone. Whatever of it fails takes nothing else with it, neither the town nor the other island.
@@ -3509,18 +3514,31 @@ export async function createCity(
     landed.clear();
     if (kept[0]?.name === 'setCityMode') kept.shift()!.call();
   }
+  /**
+   * Whether a view that shows the islands may wait for the ones still to come: from the first that has to,
+   * ISLANDS_WAIT_MS in all. Then the views go without them, the calls that waited first, and an island
+   * that stands later comes in like any other (admitIslands).
+   */
+  function mayWait() {
+    if (!awaited.size || overdue) return false;
+    waitTimer ||= window.setTimeout(() => {
+      overdue = true;
+      release();
+    }, ISLANDS_WAIT_MS);
+    return true;
+  }
   /** Whether the visitor waits for the islands: in City mode or on the way there, or with the view in their own hands. */
-  const visitorWaits = () => awaited.size > landed.size && skyKnown && (kept.length > 0 || cityMode || !(autoFocus || parkSelected));
+  const visitorWaits = () => !overdue && awaited.size > landed.size && skyKnown && (kept.length > 0 || cityMode || !(autoFocus || parkSelected));
   /** The calls that waited, made now, in their order. */
   function release() {
     for (const { call } of kept.splice(0)) call();
   }
   /**
    * The page's calls, of which those that frame the view in City mode, and City mode itself, wait while an
-   * island is still going up. The town and its camera stay as they are until then, and set off as if the
-   * call had only just come, so a visitor who is faster than the build never flies out over a sea without
-   * the islands, nor sees one of them pop up (admitIslands). (The page itself answers at once, and the
-   * visitor's own hand on the map never waits: City mode's gestures are there from the start (setHands),
+   * island is still going up (mayWait). The town and its camera stay as they are until then, and set off as
+   * if the call had only just come, so a visitor who is faster than the build never flies out over a sea
+   * without the islands, nor sees one of them pop up (admitIslands). (The page itself answers at once, and
+   * the visitor's own hand on the map never waits: City mode's gestures are there from the start (setHands),
    * and the first of them, OrbitControls' 'start', releases the calls.)
    */
   function patient(calls: CityAPI): CityAPI {
@@ -3531,7 +3549,7 @@ export async function createCity(
         [name]: (...args: unknown[]) => {
           const mode = name === 'setCityMode' ? !!args[0] : cityMode;
           if (name === 'setCityMode') setHands(mode);
-          if (awaited.size && (kept.length || mode)) kept.push({ name, call: () => call(...args) });
+          if ((kept.length || mode) && mayWait()) kept.push({ name, call: () => call(...args) });
           else {
             // (Any that still wait for the islands to fade in go first.)
             release();
@@ -3577,7 +3595,7 @@ export async function createCity(
   );
   // (While the GPU works through that, the islands go up; and all of them, for a page in City mode.)
   const through = gpuDone(renderer);
-  await inSlices(islands, { stop: () => through() && !(awaited.size && options.neighbours?.()) });
+  await inSlices(islands, { stop: () => through() && !(options.neighbours?.() && mayWait()) });
   while (!through()) await moment(4);
 
   // The canvas on the page, and the page's hands on it.
@@ -3798,6 +3816,7 @@ export async function createCity(
       motionQuery.removeEventListener('change', followMotion);
       window.clearTimeout(warmTimer);
       window.clearTimeout(lostTimer);
+      window.clearTimeout(waitTimer);
       renderer.domElement.removeEventListener('webglcontextlost', contextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', contextRestored);
       exitInspection();
