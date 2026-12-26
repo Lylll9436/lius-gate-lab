@@ -13,19 +13,27 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   load = (name) => import(pathToFileURL(path.join(output, name + '.mjs')).href);
 await fs.mkdir(output, { recursive: true });
 await fs.copyFile(path.join(root, 'content/lab.json'), path.join(output, 'lab.json'));
-// Two of the scene's modules hand one function each to the case at hand (`stand` below): the town's
-// builder and the rehearsal, which can then be given another one, or one that fails.
-const stood = { 'town-build': 'buildTownInSteps', 'city-opening': 'rehearse' };
+// Some modules hand one function each to the case at hand (`stand` below): the town's builder and the
+// rehearsal, which can then be given another one, or one that fails; and the page's sky.
+const stood = { 'town-build': 'buildTownInSteps', 'city-opening': 'rehearse', 'use-sky': 'useGlasgowSky' };
 for (const file of await fs.readdir(path.join(root, 'app'))) {
-  if (!file.endsWith('.ts')) continue;
-  const name = file.slice(0, -3),
-    { outputText } = ts.transpileModule(await fs.readFile(path.join(root, 'app', file), 'utf8'), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-    });
-  await fs.writeFile(path.join(output, stood[name] ? `${name}.own.mjs` : `${name}.mjs`), outputText.replace(/(['"])\.\/([\w-]+)\1/g, "'./$2.mjs'").replace("'../content/lab.json'", "'./lab.json'"));
+  const [, name] = /^([\w-]+)\.tsx?$/.exec(file) ?? [];
+  if (!name) continue;
+  const { outputText } = ts.transpileModule(await fs.readFile(path.join(root, 'app', file), 'utf8'), {
+      fileName: file,
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+    }),
+    // (React is the stand-in below, under which no icon is ever drawn.)
+    code = outputText
+      .replace(/import ({[^}]*}) from 'lucide-react'/, 'const $1 = {}')
+      .replace(/(['"])react(\/jsx-runtime)?\1/g, "'./react.mjs'")
+      .replace(/(['"])\.\/([\w-]+)\1/g, "'./$2.mjs'")
+      .replace("'../content/lab.json'", "'./lab.json'");
+  await fs.writeFile(path.join(output, stood[name] ? `${name}.own.mjs` : `${name}.mjs`), code);
 }
 for (const [name, given] of Object.entries(stood))
   await fs.writeFile(path.join(output, `${name}.mjs`), `import { ${given} as own } from './${name}.own.mjs';\nexport * from './${name}.own.mjs';\nexport const ${given} = (...given) => globalThis.stand.${given}(own, ...given);\n`);
+await fs.writeFile(path.join(output, 'react.mjs'), 'export const { useState, useRef, useCallback, useEffect, useLayoutEffect, useSyncExternalStore, memo, jsx, jsxs, Fragment } = globalThis.react;');
 
 /* ------------------------------------------------------------------ */
 /* The page                                                             */
@@ -137,8 +145,13 @@ const listening = new EventTarget(),
 Object.assign(globalThis, {
   window: globalThis,
   self: globalThis,
-  document: Object.assign(new EventTarget(), { createElement: (tag) => new Part(tag), createElementNS: (_, tag) => new Part(tag) }),
+  document: Object.assign(new EventTarget(), { createElement: (tag) => new Part(tag), createElementNS: (_, tag) => new Part(tag), documentElement: { dataset: {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null }),
   location: { search: '?debug', hash: '', href: 'http://localhost/?debug' },
+  history: {
+    pushState: (_, __, hash) => Object.assign(location, { hash, href: 'http://localhost/?debug' + hash }),
+    replaceState: (...given) => history.pushState(...given),
+  },
+  scrollTo() {},
   devicePixelRatio: 1,
   setTimeout: timer,
   clearTimeout: drop,
@@ -148,7 +161,7 @@ Object.assign(globalThis, {
     port1 = {};
     port2 = { postMessage: () => (page.tasks++, later('task', page.clock, () => this.port1.onmessage({}))) };
   },
-  matchMedia: (query) => Object.assign(new EventTarget(), { matches: /coarse/.test(query) && page.coarse }),
+  matchMedia: (query) => Object.assign(new EventTarget(), { matches: /min-width/.test(query) ? page.size[0] >= parseInt(query.split(': ')[1]) : /coarse/.test(query) && page.coarse }),
   ResizeObserver: class {
     observe() {}
     disconnect() {}
@@ -262,6 +275,83 @@ function graphics(canvas) {
 }
 
 /* ------------------------------------------------------------------ */
+/* The page's own code                                                  */
+/* ------------------------------------------------------------------ */
+// As much of React as page.tsx itself needs, with nothing drawn under it. As in React, its layout effects
+// run with the render that asks for them; the others in a task of their own after it, or as the next render
+// comes, before it.
+let rendering = null;
+const kept = (first) => (rendering.hooks[rendering.at++] ??= first()),
+  same = (was, deps) => !!was && !!deps && deps.every((dep, i) => Object.is(dep, was[i])),
+  effect = (when) => (run, deps) => {
+    const it = kept(() => ({}));
+    if (!same(it.deps, deps)) rendering[when].push(Object.assign(it, { run, deps }));
+  },
+  /** (Of the page's parts only the stage is looked at: it gives the town its place, and has all the page's controls.) */
+  jsx = (_, { mount, ctl }) => {
+    if (ctl) Object.assign(rendering.it, { ctl }) && (mount.current = rendering.it.mount);
+  };
+globalThis.react = {
+  useState(first) {
+    const it = kept(() => ({ value: typeof first === 'function' ? first() : first, changed: rendering.changed }));
+    it.set ??= (next) => {
+      const { value } = it;
+      it.value = typeof next === 'function' ? next(value) : next;
+      if (!Object.is(it.value, value)) it.changed();
+    };
+    return [it.value, it.set];
+  },
+  useRef: (current) => kept(() => ({ current })),
+  useCallback(run, deps) {
+    const it = kept(() => ({}));
+    return (same(it.deps, deps) ? it : Object.assign(it, { run, deps })).run;
+  },
+  useEffect: effect('after'),
+  useLayoutEffect: effect('layout'),
+  memo: (part) => part,
+  jsx,
+  jsxs: jsx,
+};
+/** The page itself on the stage of `it`, by an `address`: its controls are `it.ctl`. */
+function render(Page, it, address) {
+  history.pushState(null, '', address);
+  const hooks = [],
+    after = [],
+    run = (effects) => {
+      for (const { off } of effects) off?.();
+      for (const effect of effects) effect.off = effect.run();
+    },
+    flush = () => run(after.splice(0));
+  let due = null;
+  function draw() {
+    drop(due);
+    due = null;
+    flush();
+    rendering = { it, hooks, at: 0, layout: [], after, changed: () => (due ??= later('task', page.clock, draw)) };
+    Page({});
+    run(rendering.layout);
+    later('task', page.clock + 1, flush);
+  }
+  draw();
+  return Object.assign(it, {
+    /** The visitor presses something: what that changes is on the page with it, effects and all. */
+    press(does) {
+      does(it.ctl);
+      while (due) {
+        draw();
+        flush();
+      }
+    },
+    api: {
+      dispose() {
+        for (const { off } of hooks) off?.();
+        drop(due);
+      },
+    },
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* An opening                                                           */
 /* ------------------------------------------------------------------ */
 // The first opening builds the real town and its islands; the others are lent them, and take as many steps
@@ -294,6 +384,7 @@ globalThis.stand = {
     return { ...town, later: town.later.map((place) => ({ ...place, build: () => island(place.id, place.build) })) };
   },
   rehearse: (own, ...given) => (page.rehearse ?? own)(...given),
+  useGlasgowSky: () => page.sky,
 };
 /** An island's steps, after whatever the case has it do first (`page.islands`). */
 function* island(id, build) {
@@ -301,34 +392,37 @@ function* island(id, build) {
   return yield* once(id, build());
 }
 const { createCity } = await load('city-scene'),
-  { WAITING } = await load('city-opening');
+  { WAITING } = await load('city-opening'),
+  { default: Home } = await load('page');
 /** The sky as the page tells of it, at noon (`night` 0) or at midnight (1). */
-const skyAt = (night) => ({ night, elevation: 40 - 60 * night, azimuth: 180, hours: 12 + 12 * night });
+const skyAt = (night) => ({ night, elevation: 0.7 - night, azimuth: Math.PI, hours: 12 + 12 * night });
 /**
  * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`);
  * by day or by `night` (1). `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what
  * some do (no parallel compile, no idle callback), `idle` whether the page ever is, `loads` when a browser
  * that holds its timers back until the page has loaded lets them go (ms), `islands` and `rehearse` what goes
- * wrong with those.
+ * wrong with those. Given an `address`, it is page.tsx itself that opens the town and calls it (render).
  */
-function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false, idle: rests = true, loads = 0, islands = {}, rehearse } = {}) {
-  Object.assign(page, { hidden: false, loaded: page.clock + loads, idle: rests, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
+function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false, idle: rests = true, loads = 0, islands = {}, rehearse, address } = {}) {
+  Object.assign(page, { sky: skyAt(night), hidden: false, loaded: page.clock + loads, idle: rests, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
     mount = new Part('div').appendChild(new Part('div')),
     it = { mount, city, api: null, failed: null, ready: 0, at: 0, told: [] };
+  if (address) render(Home, it, address);
   // (Whether the first view shows the islands is asked once the town itself is ready.)
-  createCity(mount, () => {}, () => {}, { night: () => night, neighbours: () => ((it.ready ||= page.clock - began), it.city), onLost: (lost) => it.told.push(lost) }).then(
+  else createCity(mount, () => {}, () => {}, { night: () => night, neighbours: () => ((it.ready ||= page.clock - began), it.city), onLost: (lost) => it.told.push(lost) }).then(
     (api) => Object.assign(it, { api, at: page.clock - began }),
     (error) => (it.failed = error),
   );
   return Object.assign(it, {
     /** The page goes on until the town is on it, within `ms`, and makes its first calls. */
     async opens(ms) {
-      await goOn(() => it.api || it.failed, ms);
+      await goOn(() => (address ? it.ctl.ready || it.ctl.error : it.api || it.failed), ms);
       assert(!it.failed, `The city could not load: ${it.failed?.stack}`);
-      assert(it.api, `No town after ${ms / 1000} s.`);
+      assert(address ? it.ctl.ready : it.api, `No town after ${ms / 1000} s.`);
+      if (address) return;
       it.api.setDrift(false);
       it.api.setCityMode(it.city);
       it.api.setSky(skyAt(night));
@@ -678,6 +772,22 @@ for (const city of [false, true])
     assert.equal(inspected() > 0, !city, city ? 'Inspect opens though the visitor had left it.' : 'Inspect does not open once the building stands.');
     await it.leaves();
     return `the view waits ${(waited / 1000).toFixed(1)} s`;
+  });
+
+// The page itself (page.tsx) on its town. Its buttons are let go as the town comes, and one pressed at once
+// is not undone by what the page still has to say to the town then: what the page calls it, the town shows.
+for (const [name, press, shown] of [
+  ['Inspect', (ctl) => ctl.inspectBuilding(), inspected],
+  ['Plan view', (ctl) => ctl.togglePlan(), () => globalThis.__city.scene.getObjectByName('districts').visible],
+])
+  await check(`${name} pressed as the town comes`, async () => {
+    const it = visit({ address: '#city/town-hall' });
+    await it.opens(5000);
+    it.press(press);
+    await pass(500);
+    assert(shown(), `The page says ${name}, and the town does not show it.`);
+    await it.leaves();
+    return 'there';
   });
 
 assert(found.length, `No case has "${only}" in its name.`);
