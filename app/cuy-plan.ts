@@ -249,6 +249,12 @@ export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
 /* ---- the zoo's house ---- */
 export const HOUSE = { x: -4.5, z: 1.7, w: 4.2, d: 3.1 };
 export const house = box(HOUSE.x, HOUSE.z, HOUSE.w, HOUSE.d);
+/**
+ * Its outside stair comes down onto stone: broad slabs from its first riser (x -6.02: cuy-house's `stair`) to the Costa's
+ * walk, square to the flight and as wide as it is with its flank. By their ends, from the stair out: one that fills the
+ * corner as far as the house's own west face, one in the lawn, and one cut to the walk's kerb.
+ */
+export const STAIR_SLABS = { z: [HOUSE.z - 2.1, HOUSE.z - 1.6], x: [[-6.0, -6.63], [-6.705, -6.985], [-7.06]] };
 /** Its front: paving before it that turns in one easy bend to the plaza. */
 const front = stroke([[-7, 3.84], [-4.4, 3.84], [-3.2, 3.73], [-2, 3.3], [-0.6, 2.5]], 0.6);
 /** Its forecourt: that, up to the pool lookout's round, whose line its kerb carries on between flags and shell; and the floor under its porch. */
@@ -403,6 +409,8 @@ export const FLOOR = {
   /** The Costa's crushed shell; the crest walk's two rows of flags, the inner a hair the lower (each lies a little over the other's edge). */
   shell: 0.017,
   setts: [0.017, 0.021],
+  /** The slabs in the lawn before the house's outside stair, a little proud of the walk's kerb. */
+  slabs: 0.028,
   /** The forest's boards. */
   boards: 0.085,
   /** The cuys' earth streets, their square's slab, and the head of the ramp up from the one street to the other (its foot comes in level with the ground). */

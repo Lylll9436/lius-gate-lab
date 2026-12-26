@@ -13016,7 +13016,7 @@ let cuyReport = '';
   assert(parts[0] === land && parts.includes(models.get('cuy-island').root) && parts.includes(model.cuyGarden) && parts.includes(model.cuyFigures) && new Set(parts).size === parts.length, 'The cuy island does not take its ground, its house, its zoo and its keeper with it.');
   for (const g of [models.get('cuy-island').root, model.cuyGarden, model.cuyFigures]) assert(g.position.equals(new T.Vector3(P.x, 0, P.z)) && g.rotation.y === 0, `${g.name} does not stand at the cuy island's middle, unturned.`);
   {
-    // Its ground: at most six meshes and 19,700 triangles (the prototype's was 34,391 in eight; it had
+    // Its ground: at most six meshes and 19,600 triangles (the prototype's was 34,391 in eight; it had
     // 20,500 while its rocks were round): the greens' grass, the sand, the floors' stone and the plaza's
     // paving, which cast nothing, the stone of its walls and rocks, which casts, and its foam. All of it batched with a surface kind,
     // one-sided and opaque, cutting no holes, its shade in its vertices' colours; but the foam, which is
@@ -13032,7 +13032,7 @@ let cuyReport = '';
       assert(m.side !== T.DoubleSide && !m.transparent && m.opacity === 1 && !m.alphaTest && !patchedShader(m).fragmentShader.includes('discard'), `${m.name} on the cuy island is two-sided, see-through or cuts holes.`);
       assert(!o.castShadow || m.userData.surfaceKind === 'stone', `${m.name} of the cuy island's ground casts a shadow.`);
     }
-    assert(meshes.length <= 6 && triangles <= 19700, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
+    assert(meshes.length <= 6 && triangles <= 19600, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
     assert(tide.material === model.land.getObjectByName('tide-foam').material && tide.renderOrder === 3 && !tide.castShadow, 'The cuy island\'s foam is not drawn as the shore\'s is.');
     // Nothing of it in another ground's batch.
     let strange = 0;
@@ -13124,7 +13124,7 @@ let cuyReport = '';
       { createCuyTown } = await load('cuy-town'),
       { plantSteps } = await load('cuy-plants'),
       library = createCityMaterials(),
-      CAPS = { ground: 19700, built: 26900, planting: 17900, animals: 17850, keeper: 7650 },
+      CAPS = { ground: 19600, built: 26900, planting: 18000, animals: 17850, keeper: 7650 },
       ALL = { triangles: 90000, meshes: 48 },
       count = (g) => {
         const c = { triangles: 0, meshes: 0 };
@@ -13376,6 +13376,36 @@ let cuyReport = '';
         assert(Math.abs(wood(...before) - groundAt(...before) - C.FLOOR.boards) < 0.01 && wood(...on) < 0, `The forest's boards do not end along the plaza's kerb: at ${before.map((n) => n.toFixed(2)).join(', ')} ${wood(...on) < 0 ? 'they stop short of it' : 'one lies on its flags'}.`);
       }
       assert(met > 8, 'The forest\'s boards do not come to the plaza.');
+    }
+    // The house's outside stair comes down on stone: from the walk's kerb to its first riser broad slabs as wide as the
+    // flight, a hand of grass between them; and south of them the one low shrub of that lawn, clear of slabs and walk.
+    // (It came down on bare grass, 1.4 from the walk.)
+    {
+      const from = new T.Raycaster(),
+        ways = [];
+      alone.house.updateMatrixWorld(true);
+      for (const z of [C.HOUSE.z - 2.05, C.HOUSE.z - 1.85, C.HOUSE.z - 1.65]) {
+        let x = -8;
+        while (C.costaWalk(x, z) < 0) x += 0.01;
+        from.set(new T.Vector3(x, groundAt(x, z) + 0.08, z), new T.Vector3(1, 0, 0));
+        const riser = from.intersectObject(alone.house, true)[0].point.x,
+          grass = [0];
+        for (; x < riser - 0.005; x += 0.01) {
+          down.set(new T.Vector3(x + P.x, 6, z + P.z), new T.Vector3(0, -1, 0));
+          const { object, point } = down.intersectObject(land, true)[0],
+            bare = object.material.userData.surfaceKind === 'grass';
+          assert(bare || Math.abs(point.y - groundAt(x, z) - C.FLOOR.slabs) < 0.02, `A slab before the house's stair lies ${(point.y - groundAt(x, z)).toFixed(3)} over the ground at ${x.toFixed(2)}.`);
+          if (bare) grass[grass.length - 1] += 0.01;
+          else if (grass.at(-1)) grass.push(0);
+        }
+        ways.push(grass.filter((n) => n > 0.015));
+      }
+      assert(ways.every((g) => g.length === 2 && Math.max(...g) < 0.1), `The house's outside stair does not come down on slabs from the walk: grass for ${ways.map((g) => g.map((n) => n.toFixed(2)).join(' and ')).join('; ')}.`);
+      const s = PLANTING.shrub,
+        leaves = plants.filter((piece) => piece.every((q) => Math.hypot(q.x - s.x, q.z - s.z) < 0.85)).flat(),
+        high = Math.max(...leaves.map((q) => q.y)) - groundAt(s.x, s.z);
+      assert(leaves.length > 60 && high > 0.25 && high < 0.5 && leaves.every((q) => C.costaWalk(q.x, q.z) > 0.05 && q.z > C.STAIR_SLABS.z[1] + 0.05 && C.house(q.x, q.z) > 0), `The shrub by the house's stair is ${high.toFixed(2)} high, or stands in the way.`);
+      cuyReport += `; slabs from the walk to its house's stair, ${Math.max(...ways.flat()).toFixed(2)} of grass between them at the most`;
     }
     // The zoo's house: its adobe is plain up to a moulded course, no beam's round end stands out of it. On its peak,
     // as the highlands set a pair of clay bulls, two clay cuys nobody can take for live ones: side by side and level

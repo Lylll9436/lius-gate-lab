@@ -1187,6 +1187,34 @@ export function createCuyLand(ctx: TownContext) {
       }),
     );
   }
+  /** The slabs from the Costa's walk to the foot of the house's outside stair: each a flat stone in the grass with its edges worn round. */
+  function stairSlabs(stone: Sheet) {
+    const { z, x } = C.STAIR_SLABS,
+      /** Where the walk's kerb begins at that z. */
+      kerbAt = (at: number) => {
+        let to = x[2][0];
+        for (let k = 0; k < 12; k++) to -= C.costaWalk(to, at) + 0.025;
+        return to;
+      };
+    for (const [i, [near, far]] of x.entries()) {
+      // (The first runs on under the house's foot.)
+      const south = z[1] + (i ? 0 : 0.09),
+        line: XZ[] = [[near, z[0]], [near, south], [far ?? kerbAt(south), south], [far ?? kerbAt(z[0]), z[0]]],
+        c = mix(rgb(L.sett), rgb(L.plaza), 0.25 + 0.3 * hash(i * 5.7)),
+        way = (a: XZ, b: XZ): XZ => [(b[0] - a[0]) / hypot(b[0] - a[0], b[1] - a[1]), (b[1] - a[1]) / hypot(b[0] - a[0], b[1] - a[1])],
+        rows = line.map((p, k) => {
+          const [u, v] = [way(line[(k + 3) % 4], p), way(p, line[(k + 1) % 4])],
+            // (Out of a corner: along its two sides' normals together.)
+            f = 1 / (1 + u[0] * v[0] + u[1] * v[1]),
+            [nx, nz] = [(u[1] + v[1]) * f, -(u[0] + v[0]) * f],
+            y = C.low(...p) + C.FLOOR.slabs,
+            at = (out: number, down: number, up: number, k: number) => stone.at(p[0] + nx * out, y - down, p[1] + nz * out, nx, up, nz, c, k);
+          return [at(0.006, 0.09, 0.3, 0.66), at(0, 0.014, 0.9, 1.0), at(-0.024, 0, 6, 1.0)];
+        });
+      stone.skin(rows, true);
+      stone.quad(rows[0][2], rows[1][2], rows[2][2], rows[3][2]);
+    }
+  }
   /** The plaza's inlay: stepped diamonds, one in another, on the arrival's axis. */
   function inlay(stone: Sheet) {
     const s = 0.168;
@@ -1479,6 +1507,7 @@ export function createCuyLand(ctx: TownContext) {
     // The moat's bed, under the feet of its walls and out into its mouths.
     stone.floor([...line.north.filter((_, i) => i % 2 === 0), ...line.south.filter((_, i) => i % 2 === 0).reverse()].map((p): XZ => [p.x - p.nx * 0.1, p.z - p.nz * 0.1]), () => -0.352, rgb(L.bed));
     yield* walks(stone, paving, sand);
+    stairSlabs(stone);
     inlay(stone);
     yield;
     yield* ripples(sand);
