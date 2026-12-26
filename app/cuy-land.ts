@@ -1358,14 +1358,14 @@ export function createCuyLand(ctx: TownContext) {
             rocky = C.cuy.rockiness(Math.atan2(q.x, q.z)),
             broken = noise2(way[i] * 0.9 + salt, 2.3),
             a = alpha * fade[i] * open * (1 - 0.6 * rocky * (1 - step(broken, 0.2, 0.7))),
+            // (Nothing is laid where there is nothing to see: far up a mouth, or off its corners.)
+            shows = a > 0.004,
             half = ((far - near) / 2) * (0.35 + 0.65 * fade[i]);
           for (const d of [-half, half]) {
             p.push(m.x + m.nx * d + C.CUY.x, WATER + 0.006, m.z + m.nz * d + C.CUY.z);
-            c.push(white[0], white[1], white[2], a);
+            c.push(white[0], white[1], white[2], shows ? a : 0);
           }
-          // (No face where there is nothing to see: far up a mouth, or behind the rocks.)
-          const b = p.length / 3 - 2,
-            shows = a > 0.004;
+          const b = p.length / 3 - 2;
           if (b > start && (shows || drawn)) idx.push(b - 2, b, b + 1, b - 2, b + 1, b - 1);
           drawn = shows;
         }
