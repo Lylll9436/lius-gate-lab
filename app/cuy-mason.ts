@@ -45,7 +45,7 @@ export class Stock {
   readonly col: number[] = [];
   readonly uv: number[] = [];
   readonly index: number[] = [];
-  /** A lamp's light on the ground (batch()'s aWash), where any of it is given: see Pen.wash. */
+  /** The lamps' light on what is drawn (batch()'s aWash, four values a corner), where any of it is given: see Pen.lit. */
   readonly wash: number[] = [];
   constructor(readonly kind: SurfaceKind) {}
   get count() {
@@ -118,6 +118,7 @@ export class Pen {
   grain(axis: 0 | 1 | 2, cut = 0) {
     return new Pen(this.to, this.m, axis, cut, this.light);
   }
+  /** The same frame with a lamp's light on whatever is drawn in it. */
   lit(light: (x: number, y: number, z: number, look: V3) => readonly number[]) {
     return new Pen(this.to, this.m, this.axis, this.cut, light);
   }
@@ -484,7 +485,7 @@ export function loaf(pen: Pen, sides: number, rows: readonly (readonly [number, 
       if (rows[i + 1][1]) s.index.push(a + 1, b, b + 1);
     }
 }
-/** A cloth: a grid of points (u, v from 0 to 1) in smooth light, its upper side only. What is to throw its shadow wants an underside, well below it (0.05): the shadow is drawn from that, and one in the cloth's own place hatches the cloth. */
+/** A cloth: a grid of points (u, v from 0 to 1) in smooth light, its upper side only. What is to throw its shadow wants an underside, well below it: the shadow is drawn from that, and one in the cloth's own place hatches the cloth (0.05 below it still does so faintly in a phone's coarser shadow map: the house's awning has 0.14 inside its edges). */
 export function cloth(pen: Pen, nu: number, nv: number, at: (u: number, v: number) => V3, c: (u: number, v: number) => RGB) {
   const s = pen.to,
     e = 1e-3,

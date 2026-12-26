@@ -2,7 +2,6 @@ import * as T from 'three';
 import { hash, mix, sstep, type Steps, type TownContext } from './town-shared';
 import type { SurfaceKind } from './city-materials';
 import { noise3 } from './town-nature';
-import * as C from './cuy-plan';
 import { PLANTING, lomaDrift, type Spot } from './cuy-planting';
 import { cloud, crownOf, shadeOf, type Cloud, type LeafLook, type LeafRow } from './cuy-leafy';
 import { blade, blend, createSheet, joinRows, limb, skin, spike, toneOf, unit, type Row, type Sheet, type Tone, type V3 } from './cuy-shapes';

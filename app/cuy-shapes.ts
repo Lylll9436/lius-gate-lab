@@ -1,48 +1,7 @@
 import * as T from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { taper } from './city-people';
 
-/* The zoo's small shape helpers: tubes, paint and merging for its built things; sheets, blades and limbs for its plants. */
+/* The small shapes of whatever grows on the zoo island: one sheet of corners a mesh, and blades, spikes, limbs and skins in it. (What is built there is drawn with cuy-mason's.) */
 export type V3 = [number, number, number];
-
-const tone = new T.Color(),
-  toneB = new T.Color();
-export const between = (a: string, b: string, f: number, k = 1) => tone.set(a).lerp(toneB.set(b), T.MathUtils.clamp(f, 0, 1)).multiplyScalar(k).clone();
-/** A smooth tube through points with round ends. */
-export function tube(points: V3[], radii: number[], seg: number, radial: number) {
-  const g = taper(points, radii, seg, radial),
-    index = g.getIndex()!;
-  for (let i = 0; i < index.count; i += 3) {
-    const b = index.getX(i + 1);
-    index.setX(i + 1, index.getX(i + 2));
-    index.setX(i + 2, b);
-  }
-  return g;
-}
-export function painted(g: T.BufferGeometry, colour: (p: T.Vector3, n: T.Vector3) => T.Color) {
-  const q = g.getAttribute('position'),
-    m = g.getAttribute('normal'),
-    out = new Float32Array(q.count * 3),
-    p = new T.Vector3(),
-    n = new T.Vector3();
-  for (let i = 0; i < q.count; i++) colour(p.fromBufferAttribute(q, i), n.fromBufferAttribute(m, i)).toArray(out, i * 3);
-  g.setAttribute('color', new T.BufferAttribute(out, 3));
-  return g;
-}
-export function merged(list: T.BufferGeometry[]) {
-  const plain = list.map((g) => {
-    const f = g.index ? g.toNonIndexed() : g;
-    for (const name of Object.keys(f.attributes)) if (!['position', 'normal', 'color'].includes(name)) f.deleteAttribute(name);
-    return f;
-  });
-  const out = mergeGeometries(plain)!;
-  for (const g of new Set([...list, ...plain])) g.dispose();
-  return out;
-}
-
-/* ------------------------------------------------------------------ */
-/* The plants' own: one sheet of corners a mesh, blades and limbs in it */
-/* ------------------------------------------------------------------ */
 /** A colour in the numbers the corners carry (linear red, green, blue). */
 export type Tone = readonly [number, number, number];
 const tones = new Map<string, Tone>();

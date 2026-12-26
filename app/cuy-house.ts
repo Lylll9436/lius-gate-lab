@@ -2,7 +2,7 @@ import * as T from 'three';
 import { WASH_PEAK } from './city-materials';
 import { hash, palette, type Steps, type TownContext } from './town-shared';
 import type { WindowRole } from './town-batch';
-import { Stock, blend, block, cloth, cuts, frame, frustum, loaf, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, under, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
+import { Stock, block, cloth, cuts, frame, frustum, loaf, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, under, underside, type P2, type Pen, type V3 } from './cuy-mason';
 import { agave } from './cuy-plants';
 import { createSheet } from './cuy-shapes';
 import * as C from './cuy-plan';

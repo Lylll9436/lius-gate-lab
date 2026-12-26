@@ -1512,16 +1512,16 @@ const find = (node, match, open = [], out = []) => {
       return element.key;
     },
     zoo = body();
-  for (const [what, state] of [
-    ['of another place', { pick: 2, content: 'sky-island' }],
-    ['of the same place, its file put away meanwhile,', { pick: 2 }],
-  ])
+  for (const [what, state] of Object.entries({
+    'of another place': { pick: 2, content: 'sky-island' },
+    'of the same place, its file put away meanwhile,': { pick: 2 },
+  }))
     assert.notEqual(body(state), zoo, 'A pick ' + what + ' keeps the last file’s body: the file opens scrolled and unfolded as that one was left (app/city-stage.tsx, #dossier-body’s key).');
-  for (const [what, state] of [
-    ['read in the other language', { locale: 'zh' }],
-    ['put away', { panelOpen: false }],
-    ['pulled up on a phone', { sheetFull: true }],
-  ])
+  for (const [what, state] of Object.entries({
+    'read in the other language': { locale: 'zh' },
+    'put away': { panelOpen: false },
+    'pulled up on a phone': { sheetFull: true },
+  }))
     assert.equal(body(state), zoo, 'A file ' + what + ' starts again from its top.');
   assert(
     /if\(next\.mode==='city'\)\{[^}]*setPick\(\(count\)=>count\+1\);\}/.test((await fs.readFile(path.join(root, 'app/page.tsx'), 'utf8')).replace(/\s+/g, '')),
@@ -1572,10 +1572,10 @@ const find = (node, match, open = [], out = []) => {
 // one image to a screen reader, is named in the page's language (its canvas comes with an English name).
 {
   for (const locale of ['en', 'zh'])
-    for (const [mode, words] of [
-      ['city', { en: 'Reading view', zh: '阅读视图' }],
-      ['reading', { en: 'City view', zh: '小城视图' }],
-    ]) {
+    for (const [mode, words] of Object.entries({
+      city: { en: 'Reading view', zh: '阅读视图' },
+      reading: { en: 'City view', zh: '小城视图' },
+    })) {
       const html = renderToStaticMarkup(
           React.createElement(Masthead, { locale, mode, active: 'overview', onNavigate() {}, onToggleMode() {}, onToggleLocale() {} }),
         ),

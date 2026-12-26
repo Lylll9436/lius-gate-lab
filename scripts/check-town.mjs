@@ -12535,7 +12535,7 @@ let cuyReport = '';
   const C = await load('cuy-plan'),
     { CUY_LOOK, CUY_EXTENT, CUY_SEEN, CUY_SHALLOWS, createCuyLand, groundAt } = await load('cuy-land'),
     { WATER, MASK_EXTENT, MASK_SIZE, palette } = await load('town-shared'),
-    { SHORE_PROFILE, shoreHeight } = await load('town-ground'),
+    { shoreHeight } = await load('town-ground'),
     { SEA_NEIGHBOURS } = await load('city-scene'),
     { createCityMaterials } = await load('city-materials'),
     HIT = SEA_NEIGHBOURS.find((n) => n.id === 'cuy-island'),
@@ -13107,7 +13107,7 @@ let cuyReport = '';
     }
     assert(meshes.length <= 6 && triangles <= 19600, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
     assert(tide.material === model.land.getObjectByName('tide-foam').material && tide.renderOrder === 3 && !tide.castShadow, 'The cuy island\'s foam is not drawn as the shore\'s is.');
-    const white = (o) => [...o.geometry.attributes.color.array.slice(0, 3)],
+    const white = (o) => Array.from(o.geometry.attributes.color.array.slice(0, 3)),
       { SHORE_COLOUR } = await load('town-ground'),
       laid = await fs.readFile(path.join(root, 'app/cuy-land.ts'), 'utf8');
     assert.deepEqual(white(tide), white(model.land.getObjectByName('tide-foam')), 'The cuy island\'s foam is another white than the shore\'s.');
@@ -13165,7 +13165,7 @@ let cuyReport = '';
     const slowest = Math.max(...runs[0].map((_, k) => Math.min(...runs.map((r) => r[k].paced)))),
       whole = Math.min(...runs.map((r) => r.reduce((s, t) => s + t.paced, 0)));
     assert(runs[0].length >= 60 && runs.every((r) => r.length === runs[0].length) && slowest <= 6, `The cuy island's ground is built in ${runs[0].length} steps, the longest ${slowest.toFixed(1)} ms at the limits' pace.`);
-    const corners = (root, skip) => {
+    const corners = (root) => {
       const by = {};
       root.updateMatrixWorld(true);
       root.traverse((o) => {
@@ -13457,7 +13457,11 @@ let cuyReport = '';
       for (let a = -0.4; a < 1.2; a += 0.03) {
         const at = (off) => {
             let [r, far] = [1.5, 4];
-            for (let k = 0; k < 30; k++) C.paving(C.PLAZA.x + ((r + far) / 2) * Math.cos(a), C.PLAZA.z + ((r + far) / 2) * Math.sin(a)) < off ? (r = (r + far) / 2) : (far = (r + far) / 2);
+            for (let k = 0; k < 30; k++) {
+              const mid = (r + far) / 2;
+              if (C.paving(C.PLAZA.x + mid * Math.cos(a), C.PLAZA.z + mid * Math.sin(a)) < off) r = mid;
+              else far = mid;
+            }
             return [C.PLAZA.x + r * Math.cos(a), C.PLAZA.z + r * Math.sin(a)];
           },
           [before, on] = [at(0.02), at(-0.07)];
@@ -13541,7 +13545,7 @@ let cuyReport = '';
         hairs = [];
       sunlit.far = 3;
       // Each eave: its name, how far it runs to either side, how far out it is, its turn, and the middle it is measured from.
-      for (const [eave, wide, out, turn, cx, y, cz] of [['south', 1.1, 1.23, 0, -1.17, 3.55, 0.72], ['east', 1.1, 1.21, Math.PI / 2, -1.17, 3.55, 0.72], ['north', 1.1, 1.23, Math.PI, -1.17, 3.55, 0.72], ['west', 1.1, 1.21, -Math.PI / 2, -1.17, 3.55, 0.72], ["veranda's", 1.4, 2.94, Math.PI / 2, 0, 1.6, 0]])
+      for (const [eave, [wide, out, turn, cx, y, cz]] of Object.entries({ south: [1.1, 1.23, 0, -1.17, 3.55, 0.72], east: [1.1, 1.21, Math.PI / 2, -1.17, 3.55, 0.72], north: [1.1, 1.23, Math.PI, -1.17, 3.55, 0.72], west: [1.1, 1.21, -Math.PI / 2, -1.17, 3.55, 0.72], "veranda's": [1.4, 2.94, Math.PI / 2, 0, 1.6, 0] }))
         for (let u = -wide; u <= wide; u += wide / 6) {
           const shaded = Array.from({ length: 80 }, (_, k) => {
             const r = out - 0.06 + 0.002 * k,

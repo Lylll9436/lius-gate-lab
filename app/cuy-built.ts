@@ -324,7 +324,7 @@ export function createCuyBuilt(ctx: TownContext) {
       underside(f, s > 0 ? inner(0) : -outer(0), s > 0 ? outer(0) : -inner(0), 0.08, -deep(0), deep(0), tone(W.stone[0], 0.5));
       // The inner jamb, set in from the piers' faces: the highlands' double doorway.
       const jamb: P2[] = [[inner(0) - 0.12, -0.16], [inner(0) + 0.02, -0.16], [inner(H) + 0.02, H], [inner(H) - 0.12, H]];
-      plate(f.at(0, 0, 0), s > 0 ? jamb : jamb.map(([a, b]): P2 => [-a, b]).reverse(), -0.25, 0.25, tone(W.stoneLight), { bevel: 0.025, back: true, open: [0, s > 0 ? 1 : 1, 2] });
+      plate(f.at(0, 0, 0), s > 0 ? jamb : jamb.map(([a, b]): P2 => [-a, b]).reverse(), -0.25, 0.25, tone(W.stoneLight), { bevel: 0.025, back: true, open: [0, 1, 2] });
       yield;
     }
     const pale = tone(W.stoneLight);
