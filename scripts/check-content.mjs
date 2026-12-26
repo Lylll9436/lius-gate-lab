@@ -2416,6 +2416,32 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
       ),
     'Up to 960 px the masthead’s chips are out of line with the sky chip, the bars and the tour bar: they share one edge.',
   );
+  // The tour's bar keeps off the island the camera has just framed for it: a row below the sky chip,
+  // across the screen, it hid the top 33 px of the zoo on a tablet and 36 to 43% of it on a phone on its
+  // side. On a tablet it stands in the chip's own row, at the right; on a phone on its side it heads the
+  // side panel, which starts 8 px under it for as long as the tour lasts. (On a phone held upright the
+  // island stands clear of it, between the bar and the sheet.)
+  const TABLET = '@media (min-width: 741px) and (max-width: 960px) and (min-height: 501px)',
+    ON_ITS_SIDE = '@media (max-width: 960px) and (max-height: 500px)',
+    under = (r) => Number(r?.body.match(/(^|;)\s*top: calc\(var\(--masthead\) \+ ([\d.]+)px\);/)?.[2]),
+    [padding, button, border] = [
+      rules.find((r) => !r.at && r.selectors.includes('.tour-control') && /padding:/.test(r.body))?.body.match(/padding: ([\d.]+)px/)?.[1],
+      rule('.tour-control > div button')?.body.match(/height: ([\d.]+)px/)?.[1],
+      surface?.body.match(/border: ([\d.]+)px/)?.[1],
+    ].map(Number),
+    bar = 2 * (padding + border) + button,
+    [tablet, onSide] = [TABLET, ON_ITS_SIDE].map((at) => rule('.is-explore .tour-control', at)),
+    panels = [rule('.mode-explore .dossier', ON_ITS_SIDE), rule('.mode-explore .is-touring .dossier', ON_ITS_SIDE)];
+  assert(
+    has(tablet, 'left: auto') &&
+      under(tablet) === under(rule('.stage-caption', NARROW)) &&
+      has(onSide, 'left: auto') &&
+      under(onSide) === under(panels[0]) &&
+      under(panels[1]) === under(onSide) + bar + 8 &&
+      panels[1].selectors.includes('.mode-explore .is-touring .directory') &&
+      has(rule('.is-explore.has-side .tour-control', ON_ITS_SIDE), 'width: var(--side)'),
+    'The tour’s bar lies across the map on a tablet or on a phone on its side, over the island it has just framed (or on the side panel it heads).',
+  );
 }
 // The board's settle-flip (lab-content.tsx; the static render runs no effects, so its source): it
 // is settled by whatever ends its effect, so 中文 pressed mid-flip cannot leave every cell's flip on
