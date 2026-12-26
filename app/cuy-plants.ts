@@ -342,7 +342,7 @@ const FINE_BIG: LeafRow[] = [
     { n: 13, from: 0.57, long: 0.5, wide: 0.112, lift: 0.1, droop: 0.4 },
     { n: 8, from: 0.28, long: 0.46, wide: 0.1, lift: 0.36, droop: 0.8 },
   ];
-/** A quenua: a low gnarled tree, its few red-brown limbs twisted and flaking pale, under small layered clouds of fine grey-green leaf. */
+/** A quenua: a low gnarled tree, its few red-brown limbs twisted and flaking pale, out of one foot that spreads into the ground, under small layered clouds of fine grey-green leaf. */
 export function quenua(wood: Sheet, leaf: Sheet, s: Spot, y: number) {
   const h = (n: number) => hash(s.seed * 23.7 + n * 3.1),
     k = s.s,
@@ -354,6 +354,8 @@ export function quenua(wood: Sheet, leaf: Sheet, s: Spot, y: number) {
       const flake = sstep(noise3(p[0] * 7 + s.seed, p[1] * 5, p[2] * 7), 0.5, 0.62);
       return blend(blend(P('quenuaDeep'), P('quenuaBark'), ridge ? 1 : 0.35), P('quenuaPale'), (ridge ? 0.8 : 0.25) * flake, mix(1.06, 0.82, sstep(t, 0.75, 1)));
     };
+  // Their foot, in their own shade between them. (Without it they left one point in the grass, and from behind the tree stood on that.)
+  limb(wood, [[s.x, y - 0.12 * k, s.z], [s.x, y + 0.05 * k, s.z], [s.x, y + 0.11 * k, s.z]], [0.25 * k, 0.175 * k, 0.08 * k], 7, 2, (t, ridge, p) => (t < 0.8 ? bark(0.6, ridge, p) : blend(P('quenuaDeep'), P('quenuaDeep'), 0, 0.62)), { rib: 0.08 });
   for (let i = 0; i < stems; i++) {
     const a = spin + (i / stems) * TAU + (h(3 + i) - 0.5) * 0.7,
       c = Math.cos(a),
@@ -363,10 +365,7 @@ export function quenua(wood: Sheet, leaf: Sheet, s: Spot, y: number) {
       top = (1.28 + 0.42 * h(12 + i)) * k,
       p = (d: number, yy: number, w: number): V3 => [s.x + c * d * out - q * w * side * k, y + yy, s.z + q * d * out + c * w * side * k];
     // Out, back over itself and up: an elbow and a kink in every limb.
-    limb(wood, [p(0.02, -0.08, 0), p(0.5, top * 0.26, 0.13), p(0.42, top * 0.52, -0.12), p(0.82, top * 0.76, 0.08), p(1, top, 0)], [0.13 * k, 0.105 * k, 0.085 * k, 0.062 * k, 0.04 * k], 6, 5, bark, { rib: 0.16, twist: 2.2 });
-    // A curl of bark peeling off it.
-    const e = p(0.52, top * (0.3 + 0.2 * h(20 + i)), 0.02);
-    blade(wood, { from: [e[0] + c * 0.09 * k, e[1], e[2] + q * 0.09 * k], heading: a + 0.4, rise: 0.9, droop: 2.6, long: 0.17 * k, rows: [[0, 0.045 * k], [0.5, 0.05 * k], [1, 0.02 * k]], paint: (u) => blend(P('quenuaPale'), P('quenuaBark'), 0.5 - 0.4 * u), twoSided: true });
+    limb(wood, [p(0.06, -0.12 * k, 0), p(0.5, top * 0.26, 0.13), p(0.42, top * 0.52, -0.12), p(0.82, top * 0.76, 0.08), p(1, top, 0)], [0.165 * k, 0.106 * k, 0.086 * k, 0.062 * k, 0.04 * k], 6, 5, bark, { rib: 0.16, twist: 2.2 });
     const tip = p(1, top, 0);
     clouds.push({ at: [tip[0], tip[1] + 0.02 * k, tip[2]], r: (0.49 + 0.07 * h(15 + i)) * k, h: 0.16 * k, tip: [c * 0.12, q * 0.12], seed: 300 + s.seed * 20 + i, stretch: 1.24, turn: a + 0.6 });
     // A lower branch with a smaller cloud, and one more against the limb.
