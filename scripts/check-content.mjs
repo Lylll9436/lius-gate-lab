@@ -1260,8 +1260,9 @@ async function siteOver(name, testCatalog) {
  * The neighbours' islands, in the Directory's order, with what each shows of its neighbour and of
  * itself: its name, its category while its neighbour's record is published (their name and their
  * group's) and its own while none is, its style (the building's), its glyph (its kind, what it is and
- * the icon drawn), its group's website, the heading of its Neighbours card in About, and its sentence
- * in the Gate's Layout.
+ * the icon drawn), its group's names as their heading sets them (a last word they share said once: CUY
+ * Lab's took two lines), its group's website, the heading of its Neighbours card in About, and its
+ * sentence in the Gate's Layout.
  */
 const islands = [
   {
@@ -1276,6 +1277,7 @@ const islands = [
     },
     style: { en: 'Red-brick villa', zh: '红砖别墅' },
     glyph: ['sky', 'the cloud', 'lucide-cloud'],
+    group: 'UIA · Urban Intelligence & Analytics',
     site: { url: 'https://urban-ai.uk/', host: 'urban-ai.uk', label: { en: 'UIA website', zh: 'UIA 官网' } },
     /** Anything of her or UIA's, which the island's own file never shows. */
     theirs: /heppenstall|uia|urban-ai/i,
@@ -1297,6 +1299,7 @@ const islands = [
     },
     style: { en: 'Tropical campus building', zh: '热带校园建筑' },
     glyph: ['tropic', 'the palm', 'lucide-tree-palm'],
+    group: 'UAL · Urban Analytics Lab',
     site: { url: 'https://ual.sg/', host: 'ual.sg', label: { en: 'UAL website', zh: 'UAL 官网' } },
     /** Anything of his or UAL's, which the island's own file never shows. */
     theirs: /biljecki|\bual\b|ual\.sg|urban analytics/i,
@@ -1320,6 +1323,7 @@ const islands = [
     /** Its architecture note's label (the others': "About this building"). */
     note: { en: 'About this zoo', zh: '这座动物园' },
     glyph: ['zoo', 'the paw print', 'lucide-paw-print'],
+    group: 'CUY Lab · Computational Urban Systems',
     site: { url: 'https://cuylab.org/', host: 'cuylab.org', label: { en: 'CUY Lab website', zh: 'CUY Lab 官网' } },
     /** Anything of his or CUY Lab's, which the island's own file never shows (its own name is the cuys', not theirs). */
     theirs: /quintana|cuy ?lab|computational urban/i,
@@ -1376,7 +1380,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         n.role[locale],
         n.affiliation[locale],
         n.summary[locale],
-        group.name[locale] + ' · ' + group.fullName[locale],
+        island.group,
         // The island works as a link to its group's site: the button comes right under the group's
         // name, on the file's first screen on a laptop (1440 × 789, a 1440 × 900 screen's browser,
         // and 1280 × 720).
@@ -1399,6 +1403,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         assert(found > last, 'The file of ' + place + ' (' + locale + ') does not show, in its place: ' + text);
         last = found;
       }
+      assert(textsOf(html).includes(island.group), 'The file of ' + place + ' (' + locale + ') does not head its group just so: ' + island.group);
       // The way out to the group's website: the file's one primary button, opening a new tab.
       const elements = elementsOf(html),
         button = elements.filter((e) => e.name === 'a' && e.classes.includes('button-primary') && e.classes.includes('site-link'));
@@ -1542,9 +1547,9 @@ const find = (node, match, open = [], out = []) => {
     let last = -1;
     for (const text of [
       ...hall.sections.flatMap((s) => [s.heading[locale], s.body[locale]]),
-      ...islands.flatMap(({ n, heading, site }) => [
+      ...islands.flatMap(({ n, heading, group, site }) => [
         heading[locale],
-        n.group.name[locale] + ' · ' + n.group.fullName[locale],
+        group,
         n.group.intro[locale],
         n.group.lead[locale],
         n.group.connection[locale],
@@ -1579,6 +1584,7 @@ const find = (node, match, open = [], out = []) => {
         'The Neighbours card of ' + place + ' (' + locale + ') does not hold its group’s intro as written, followed by its lead.',
       );
       assert(!textsOf(card).some((t) => t.includes(group.summary[locale])), 'The Neighbours card of ' + place + ' holds its group’s whole summary.');
+      assert(textsOf(card).includes(island.group), 'The Neighbours card of ' + place + ' (' + locale + ') does not name its group just so: ' + island.group);
       const cardElements = elementsOf(card),
         [section, heading] = cardElements;
       assert(

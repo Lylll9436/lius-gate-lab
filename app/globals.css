@@ -1703,8 +1703,8 @@ body:has(.mode-explore),
   border-radius: 16px;
   background: color-mix(in oklab, var(--ink) 5%, transparent);
 }
-/* The group's two names; where they do not fit one line (CUY Lab's never do, UIA's on a phone), two
-   even lines, never one word left over. The Neighbours card's likewise. */
+/* The group's two names; where they do not fit one line (CUY Lab's and UIA's on a phone), two even
+   lines, never one word left over. The Neighbours card's likewise. */
 .neighbour-group h3 {
   font-family: var(--font-display);
   font-weight: 500;
