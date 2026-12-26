@@ -804,15 +804,19 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
 }
 // The merged meshes' vertex data (town-batch's notes: every vertex once, each value in the bytes it
 // needs). With every corner of every triangle a vertex of its own, all in floats, the town handed the GPU
-// 110.7 MB; it keeps under 45. Each merged mesh is indexed, in 16 bits unless it holds more than 65,535
+// 110.7 MB; it keeps under 45, and the zoo of it under 4 (3.65 as set). Each merged mesh is indexed, in 16 bits unless it holds more than 65,535
 // vertices, and draws all it holds; its normals are 4 x Int16, its colours 4 half floats (the last 1), and
 // no attribute is a size the browser would have to repack; it has a uv just where its material reads one
 // (readsUV), and it knows its bounds already.
 {
   const { SURFACE_UV_KINDS, readsUV, surfacePattern } = await load('city-materials'),
     coursed = new Set([...SURFACE_UV_KINDS].map(surfacePattern)),
-    seen = new Set();
+    seen = new Set(),
+    ofTheZoo = new Set(),
+    MB = 1024 ** 2;
+  for (const name of ['cuy-land', 'building-cuy-island', 'cuy-garden', 'cuy-figures']) city.getObjectByName(name).traverse((o) => ofTheZoo.add(o));
   let bytes = 0,
+    zoo = 0,
     merged = 0,
     solid;
   city.traverse((o) => {
@@ -822,7 +826,9 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
       { position, normal, color, uv, aBake } = attributes,
       kind = o.material.userData.surfaceKind,
       name = `${o.parent.name || o.parent.parent?.name || 'a part'}'s ${o.material.name}`;
-    for (const a of [...Object.values(attributes), ...(index ? [index] : [])]) bytes += a.array.byteLength;
+    const share = [...Object.values(attributes), ...(index ? [index] : [])].reduce((n, a) => n + a.array.byteLength, 0);
+    bytes += share;
+    if (ofTheZoo.has(o)) zoo += share;
     if (!aBake) return;
     merged++;
     assert(index && index.array instanceof (position.count <= 65535 ? Uint16Array : Uint32Array), `${name} is not indexed, or in more bytes than its ${position.count} vertices need.`);
@@ -840,7 +846,8 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
     assert(own && own.equals(o.geometry.boundingSphere), `${name} does not know its bounds, or knows them wrong.`);
     if (o.material.customProgramCacheKey?.() === 'lius-bake-solid') solid ??= o.material;
   });
-  assert(merged > 200 && bytes < 45 * 1024 ** 2, `The town's vertex data is ${(bytes / 1024 ** 2).toFixed(1)} MB, in ${merged} merged meshes.`);
+  assert(merged > 200 && bytes < 45 * MB, `The town's vertex data is ${(bytes / MB).toFixed(1)} MB, in ${merged} merged meshes.`);
+  assert(zoo > 2 * MB && zoo < 4 * MB, `The zoo's vertex data is ${(zoo / MB).toFixed(2)} MB.`);
   // The kinds named as reading a uv are the ones whose pattern does: a mesh of any other has none, and
   // a pattern that began to read it there would find one place for every vertex.
   const text = patchedShader(solid).fragmentShader,
@@ -1087,13 +1094,15 @@ assert.deepEqual(
 // then; the zoo not before the town is on screen: it `waits`). In the end it is the same town: every mesh of it in the same place of its
 // ground's own order, vertex by vertex, every pane with its own light, the ground masks and all. And
 // every step stays under a frame of a 60 Hz screen (timed builds, above: each step at its fastest of
-// three runs).
+// three runs), and the zoo's under 6 ms, from its first group to its last batch: it is built while the
+// visitor looks at the town.
 let stepReport;
 {
   const { buildTownInSteps } = await load('town-build'),
     // The islands' own groups: what the town built without them has none of.
     GROUNDS = ['sky-island', 'tropic-land', 'building-tropic-island', 'tropic-garden', 'tropic-figure', 'cuy-land', 'building-cuy-island', 'cuy-garden', 'cuy-figures'],
     STEP = 16,
+    ZOO_STEP = 6,
     runs = [],
     names = [];
   let town;
@@ -1127,8 +1136,12 @@ let stepReport;
     town ??= built;
   }
   const steps = runs.map(fastestOf),
-    slowest = steps.reduce((k, t, i) => (t.paced > steps[k].paced ? i : k), 0);
+    slowestOf = (which) => steps.reduce((k, t, i) => (which(names[i]) && (k < 0 || t.paced > steps[k].paced) ? i : k), -1),
+    slowest = slowestOf(() => true),
+    ofZoo = slowestOf((what) => what === 'cuy-island');
   inTime(`Step ${slowest} of ${steps.length} (of ${names[slowest]}'s)`, steps[slowest], STEP);
+  assert(names.filter((what) => what === 'cuy-island').length > 200, 'The zoo is not built in steps of its own.');
+  inTime(`Step ${ofZoo - names.indexOf('cuy-island')} of the zoo's`, steps[ofZoo], ZOO_STEP);
   // Each ground's meshes, in the order they were made.
   const grounds = (of) => {
       const meshesOf = new Map(['town', ...GROUNDS].map((name) => [name, []]));
@@ -1178,7 +1191,7 @@ let stepReport;
     [phased.animated.length, phased.lamps.length, phased.clocks.length, new Set(phased.models.keys())],
     'Built with its islands later, the town has other moving parts, lamps, clocks or models.',
   );
-  stepReport = `or in ${steps.length} steps, the longest ${steps[slowest].paced.toFixed(1)} ms at the limits' pace, its neighbour islands after it, the same ${compared} meshes vertex by vertex`;
+  stepReport = `or in ${steps.length} steps, the longest ${steps[slowest].paced.toFixed(1)} ms at the limits' pace (the zoo's ${steps[ofZoo].paced.toFixed(1)}), its neighbour islands after it, the same ${compared} meshes vertex by vertex`;
 }
 // The visitor's pan limit holds the target within PAN.lift of the subject's ground, sliding it along
 // the line of sight past that (city-scene's holdPan): a pick's framing (its building's middle) and
@@ -12871,8 +12884,10 @@ let cuyReport = '';
   assert(parts[0] === land && parts.includes(models.get('cuy-island').root) && parts.includes(model.cuyGarden) && parts.includes(model.cuyFigures) && new Set(parts).size === parts.length, 'The cuy island does not take its ground, its house, its zoo and its keeper with it.');
   for (const g of [models.get('cuy-island').root, model.cuyGarden, model.cuyFigures]) assert(g.position.equals(new T.Vector3(P.x, 0, P.z)) && g.rotation.y === 0, `${g.name} does not stand at the cuy island's middle, unturned.`);
   {
-    // Its ground: at most six meshes and 20,000 triangles (19,953 as set; the prototype's was 34,391 in
-    // eight): the greens' grass, the sand, the floors' stone and the plaza's paving, which cast nothing,
+    // Its ground: at most six meshes and 20,500 triangles (20,436 as set; the prototype's was 34,391 in
+    // eight. 500 of them came from its animals' and its keeper's shares, for a rounder line of foam, a
+    // rounder shore and rounder rocks at the pool): the greens' grass, the sand, the floors' stone and the
+    // plaza's paving, which cast nothing,
     // the stone of its walls and rocks, which casts, and its foam. All of it batched with a surface kind,
     // one-sided and opaque, cutting no holes, its shade in its vertices' colours; but the foam, which is
     // drawn as the shore's is, over the sea, in the shore's foam's own material.
@@ -12887,7 +12902,7 @@ let cuyReport = '';
       assert(m.side !== T.DoubleSide && !m.transparent && m.opacity === 1 && !m.alphaTest && !patchedShader(m).fragmentShader.includes('discard'), `${m.name} on the cuy island is two-sided, see-through or cuts holes.`);
       assert(!o.castShadow || m.userData.surfaceKind === 'stone', `${m.name} of the cuy island's ground casts a shadow.`);
     }
-    assert(meshes.length <= 6 && triangles <= 20000, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
+    assert(meshes.length <= 6 && triangles <= 20500, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
     assert(tide.material === model.land.getObjectByName('tide-foam').material && tide.renderOrder === 3 && !tide.castShadow, 'The cuy island\'s foam is not drawn as the shore\'s is.');
     // Nothing of it in another ground's batch.
     let strange = 0;
@@ -12941,7 +12956,7 @@ let cuyReport = '';
     }
     const slowest = Math.max(...runs[0].map((_, k) => Math.min(...runs.map((r) => r[k].paced)))),
       whole = Math.min(...runs.map((r) => r.reduce((s, t) => s + t.paced, 0)));
-    assert(runs[0].length >= 60 && runs.every((r) => r.length === runs[0].length) && slowest <= 8, `The cuy island's ground is built in ${runs[0].length} steps, the longest ${slowest.toFixed(1)} ms at the limits' pace.`);
+    assert(runs[0].length >= 60 && runs.every((r) => r.length === runs[0].length) && slowest <= 6, `The cuy island's ground is built in ${runs[0].length} steps, the longest ${slowest.toFixed(1)} ms at the limits' pace.`);
     const corners = (root, skip) => {
       const by = {};
       root.updateMatrixWorld(true);
@@ -12969,7 +12984,7 @@ let cuyReport = '';
     // The zoo's budget: 90,000 triangles and 48 meshes in all, its ground included (the prototype the owner
     // chose had 228,000), and each part its own share of them, so one that grows takes nothing from the
     // rest. What is built is the house, the cuys' town, and the gate, the bridges, the boats, the seats,
-    // the aviary and the lamps. Each part is built on its own here, in its steps, none over 8 ms at the
+    // the aviary and the lamps. Each part is built on its own here, in its steps, none over 6 ms at the
     // limits' pace (each at its fastest of three runs), and together they are the town's to a triangle;
     // the keeper and the animals, whose steps check-matias and check-herd hold, are counted in the town.
     const { createCuyHouse, TERRACE_POTS } = await load('cuy-house'),
@@ -12977,7 +12992,7 @@ let cuyReport = '';
       { createCuyTown } = await load('cuy-town'),
       { plantSteps } = await load('cuy-plants'),
       library = createCityMaterials(),
-      CAPS = { ground: 20000, built: 26000, planting: 18000, animals: 18000, keeper: 8000 },
+      CAPS = { ground: 20500, built: 26000, planting: 18000, animals: 17850, keeper: 7650 },
       ALL = { triangles: 90000, meshes: 48 },
       count = (g) => {
         const c = { triangles: 0, meshes: 0 };
@@ -13010,7 +13025,7 @@ let cuyReport = '';
         own[name] = count(g).triangles;
       }
       longest[name] = Math.max(...runs[0].map((_, k) => Math.min(...runs.map((r) => r[k]))));
-      assert(runs[0].length >= 10 && longest[name] <= 8, `The zoo's ${name} is built in ${runs[0].length} steps, the longest ${longest[name].toFixed(1)} ms at the limits' pace.`);
+      assert(runs[0].length >= 10 && longest[name] <= 6, `The zoo's ${name} is built in ${runs[0].length} steps, the longest ${longest[name].toFixed(1)} ms at the limits' pace.`);
     }
     const drawn = parts.map(count),
       [ground, house, garden, keeper] = parts.map((g) => count(g).triangles),
@@ -13022,6 +13037,7 @@ let cuyReport = '';
     assert.deepEqual(over(zoo, meshes), [], `The zoo is over its budget (${JSON.stringify(zoo)} triangles, ${sum(zoo)} in all, in ${meshes} meshes).`);
     // The rule refuses a part over its own share though the whole is within the budget, one mesh too many,
     // and the eight cuys more that the prototype had.
+    assert.equal(sum(CAPS), ALL.triangles, 'The zoo\'s shares are not the whole of its budget.');
     const share = { ...zoo, planting: CAPS.planting + 1, ground: 0 };
     assert(sum(share) < ALL.triangles && over(share, meshes).join() === 'planting' && over(zoo, ALL.meshes + 1).join() === 'meshes' && over({ ...zoo, animals: zoo.animals + 8 * 760 }, meshes).includes('animals'), 'The zoo\'s budget does not refuse a part over its share, a mesh too many, or the prototype\'s herd.');
     // Batched by surface like the town: nothing two-sided, see-through or cut out but its glass, and the

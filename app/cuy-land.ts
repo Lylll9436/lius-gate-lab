@@ -239,19 +239,17 @@ const curved = (line: Stop[], n: number): Stop[] =>
       return { x: p * a.x + q * b.x - u * a.nz - v * b.nz, z: p * a.z + q * b.z + u * a.nx + v * b.nx, nx: nx / m, nz: nz / m };
     });
   });
-/** The stops of a fine line that hold its shape: one wherever it has turned by `bend` since the last, or gone `stride` on. */
-function telling(line: Stop[], bend: number, stride: number): number[] {
-  const out = [0];
-  let [turned, gone] = [0, 0];
-  for (let i = 1; i + 1 < line.length; i++) {
-    const [a, b, c] = [line[i - 1], line[i], line[i + 1]],
-      [ux, uz, vx, vz] = [b.x - a.x, b.z - a.z, c.x - b.x, c.z - b.z];
-    turned += abs(Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz));
-    gone += hypot(ux, uz);
-    if (turned < bend && gone < stride) continue;
-    out.push(i);
-    [turned, gone] = [0, 0];
-  }
+/** The stops of a fine line that hold its shape: each as far on from the last as the straight line between them stays within `off` of it, but no further than `stride`. */
+function telling(line: Stop[], off: number, stride: number): number[] {
+  const out = [0],
+    holds = (a: number, b: number) => {
+      const [p, q] = [line[a], line[b]],
+        [dx, dz] = [q.x - p.x, q.z - p.z],
+        l = hypot(dx, dz);
+      for (let i = a + 1; i < b; i++) if (abs((line[i].x - p.x) * dz - (line[i].z - p.z) * dx) > off * l) return false;
+      return l <= stride;
+    };
+  for (let i = 2; i < line.length; i++) if (!holds(out[out.length - 1], i)) out.push(i - 1);
   return [...out, line.length - 1];
 }
 /** An arc round the plaza's middle, looking back at it. */
@@ -527,26 +525,20 @@ function fitted(s: Sheet, stops: Stop[], o: Wall) {
 /* ------------------------------------------------------------------ */
 /* Rocks                                                                */
 /* ------------------------------------------------------------------ */
-/** A worn block standing on (or let into) the ground at (x, z): its half sizes, its turn, its own shape by `seed`. */
-type Rock = { x: number; z: number; r: [number, number, number]; seed: number; turn?: number; tones?: string[]; y?: number };
-/**
- * One boulder: a block of a dozen soft planes (the p-norm of its faces' distances, so its edges are worn
- * round and nothing on it is a facet), only what stands above the ground, its lowest row let into it. As many
- * corners round as its size asks; the light goes round it on a softer norm than its shape is cut by (`soft`), so
- * that so few corners do not crease it.
- */
-function boulder(s: Sheet, o: Rock) {
+/** A worn block standing on (or let into) the ground at (x, z): its half sizes, its turn, its own shape by `seed`; `fine`, one seen from close by. */
+type Rock = { x: number; z: number; r: [number, number, number]; seed: number; turn?: number; tones?: string[]; y?: number; fine?: boolean };
+/** How many samples round a row its corners are laid out by. */
+const ROUND = 48;
+/** A rock's shape: a block of a dozen soft planes (the p-norm of its faces' distances, so its edges are worn round and nothing on it is a facet). */
+function worn(o: Rock) {
   const roll = (n: number) => hash(o.seed * 7.7 + n * 3.3),
     [rx, ry, rz] = o.r,
-    big = max(rx, rz),
-    round_ = max(9, min(19, round(8 + big * 15))),
-    rows = max(3, min(6, round(2.4 + ry * 6))),
     turn = o.turn ?? roll(0) * 6.28,
     [ct, st] = [cos(turn), sin(turn)],
     planes: number[][] = [],
     n = 13,
-    sharp = 9,
-    soft = 4;
+    floorY = o.y ?? groundAt(o.x, o.z),
+    middle = floorY + ry * 0.4;
   for (let i = 0; i < n; i++) {
     const y = 1 - (2 * (i + 0.35)) / n,
       a = i * 2.39996 + roll(1) * 6.28,
@@ -556,50 +548,104 @@ function boulder(s: Sheet, o: Rock) {
       d = 0.8 + 0.2 * roll(70 + i) - (i === 0 ? 0.08 : 0);
     planes.push([v[0] / l / d, v[1] / l / d, v[2] / l / d]);
   }
-  const tones = (o.tones ?? L.andesite).map(rgb),
+  /** How far out the point (x, y, z) of a block of half size 1 lies from its heart: 1 on its skin. (A lower norm wears its edges rounder: a big rock's, seen close by, would show their corners.) */
+  const out = (x: number, y: number, z: number) => {
+    let sum = 0;
+    for (const [a, b, c] of planes) {
+      const t = max(0, x * a + y * b + z * c),
+        t3 = t * t * t;
+      sum += o.fine ? t3 * t3 : t3 * t3 * t3;
+    }
+    return sum ** (o.fine ? 1 / 6 : 1 / 9);
+  };
+  /** Its skin on the way (theta from the top, a round it) out of its heart, in its own frame, and that way there. */
+  const skin = (theta: number, a: number) => {
+    const d = [sin(theta) * cos(a), cos(theta), sin(theta) * sin(a)],
+      r = 1 / out(d[0], d[1], d[2]);
+    return { d, p: [d[0] * r * rx, d[1] * r * ry, d[2] * r * rz] };
+  };
+  return {
+    roll,
+    floorY,
+    /** Its skin there, on the island, and the way it looks: on a softer norm than it is cut by, so that few corners do not crease it. */
+    at(theta: number, a: number) {
+      const { d, p } = skin(theta, a);
+      let [gx, gy, gz] = [0, 0, 0];
+      for (const [x, y, z] of planes) {
+        const t = d[0] * x + d[1] * y + d[2] * z;
+        if (t <= 0) continue;
+        gx += t * t * t * x;
+        gy += t * t * t * y;
+        gz += t * t * t * z;
+      }
+      const [nx, ny, nz] = [gx / rx, gy / ry, gz / rz];
+      return { x: o.x + p[0] * ct + p[2] * st, y: middle + p[1], z: o.z - p[0] * st + p[2] * ct, n: [nx * ct + nz * st, ny, -nx * st + nz * ct] as const, up: ny / (hypot(nx, ny, nz) || 1) };
+    },
+    /** `n` ways round it for the corners of a row (`shift` of a corner on): closest together where its outline turns most, so that no straight piece between two of them stands far off it. */
+    round(theta: number, n: number, shift: number) {
+      const ring = Array.from({ length: ROUND }, (_, i) => skin(theta, (i / ROUND) * 2 * PI).p),
+        bends = ring.map((b, i) => {
+          const a = ring[(i + ROUND - 1) % ROUND],
+            c = ring[(i + 1) % ROUND],
+            [ux, uy, uz, vx, vy, vz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - b[0], c[1] - b[1], c[2] - b[2]],
+            [lu, lv] = [hypot(ux, uy, uz), hypot(vx, vy, vz)];
+          return sqrt(acos(max(-1, min(1, (ux * vx + uy * vy + uz * vz) / (lu * lv)))) * (lu + lv));
+        }),
+        mean = bends.reduce((a, b) => a + b) / ROUND,
+        along = [0];
+      for (let i = 0; i < ROUND; i++) along.push(along[i] + 0.2 + (0.8 * (bends[i] + bends[(i + 1) % ROUND])) / 2 / mean);
+      return Array.from({ length: n }, (_, i) => {
+        const u = ((i + shift) / n) * along[ROUND];
+        let k = 0;
+        while (along[k + 1] < u) k++;
+        return ((k + (u - along[k]) / (along[k + 1] - along[k])) / ROUND) * 2 * PI;
+      });
+    },
+    /** How far out from its heart a place on the island lies: 1 on its skin. */
+    within(x: number, y: number, z: number) {
+      const [dx, dz] = [x - o.x, z - o.z];
+      return out((dx * ct - dz * st) / rx, (y - middle) / ry, (dx * st + dz * ct) / rz);
+    },
+  };
+}
+type Worn = ReturnType<typeof worn>;
+/** One boulder, only what stands above the ground, its lowest row let into it, and nothing of it that lies in another (`by`). As many corners round as its size asks. */
+function boulder(s: Sheet, o: Rock, shape: Worn, by: Worn[]) {
+  const { roll, floorY } = shape,
+    [rx, ry, rz] = o.r,
+    [most, tall, fine] = o.fine ? [24, 7, 1.25] : [19, 6, 1],
+    n = max(9, min(most, round((8 + max(rx, rz) * 15) * fine))),
+    rows = max(3, min(tall, round((2.4 + ry * 6) * fine))),
+    tones = (o.tones ?? L.andesite).map(rgb),
     tone = tones[floor(roll(2) * tones.length) % tones.length],
     k = 0.93 + 0.12 * roll(3),
-    floorY = o.y ?? groundAt(o.x, o.z),
-    middle = floorY + ry * 0.4,
     skin: number[][] = [];
   const corner = (theta: number, a: number, last: boolean) => {
-    const [dx, dy, dz] = [sin(theta) * cos(a), cos(theta), sin(theta) * sin(a)];
-    let [sum, gx, gy, gz] = [0, 0, 0, 0];
-    for (const p of planes) {
-      const t = dx * p[0] + dy * p[1] + dz * p[2];
-      if (t <= 0) continue;
-      const q = t ** (soft - 1);
-      sum += t ** sharp;
-      gx += q * p[0];
-      gy += q * p[1];
-      gz += q * p[2];
-    }
-    const r = sum ** (-1 / sharp),
-      [px, py, pz] = [dx * r * rx, dy * r * ry, dz * r * rz],
-      [nx, ny, nz] = [gx / rx, gy / ry, gz / rz],
-      x = o.x + px * ct + pz * st,
-      z = o.z - px * st + pz * ct,
-      y = last ? min(middle + py, groundAt(x, z) - 0.03) : middle + py,
-      l = hypot(nx, ny, nz) || 1,
-      wet = 1 - 0.18 * (1 - step(y, WATER, WATER + 0.14));
-    return s.at(x, y, z, nx * ct + nz * st, ny, -nx * st + nz * ct, tone, k * (0.9 + 0.14 * step(ny / l, -0.1, 0.8)) * (0.82 + 0.18 * step(y - floorY, -0.02, 0.3 * ry + 0.06)) * wet);
-  };
+      const { x, z, n: way, up, ...p } = shape.at(theta, a),
+        y = last ? min(p.y, groundAt(x, z) - 0.03) : p.y,
+        wet = 1 - 0.18 * (1 - step(y, WATER, WATER + 0.14));
+      return s.at(x, y, z, ...way, tone, k * (0.9 + 0.14 * step(up, -0.1, 0.8)) * (0.82 + 0.18 * step(y - floorY, -0.02, 0.3 * ry + 0.06)) * wet);
+    },
+    hidden = (r: Worn) => (i: number) => r.within(s.pos[i * 3], s.pos[i * 3 + 1], s.pos[i * 3 + 2]) < 0.92,
+    face = (...at: [number, number, number]) => {
+      if (!by.some((r) => at.every(hidden(r)))) s.face(...at);
+    };
   const top = corner(0, 0, false);
   for (let j = 1; j <= rows; j++) {
     const theta = (2.02 * j) / rows;
-    skin.push(Array.from({ length: round_ }, (_, i) => corner(theta, ((i + (j % 2) * 0.5) / round_) * 2 * PI, j === rows)));
+    skin.push(shape.round(theta, n, (j % 2) * 0.5).map((a) => corner(theta, a, j === rows)));
   }
-  for (let i = 0; i < round_; i++) s.face(top, skin[0][i], skin[0][(i + 1) % round_]);
+  for (let i = 0; i < n; i++) face(top, skin[0][i], skin[0][(i + 1) % n]);
   for (let j = 0; j + 1 < rows; j++)
-    for (let i = 0; i < round_; i++) {
+    for (let i = 0; i < n; i++) {
       // (Each row stands half a corner on from the last: triangles, never a grid.)
-      const [p, q, i1] = [skin[j], skin[j + 1], (i + 1) % round_];
+      const [p, q, i1] = [skin[j], skin[j + 1], (i + 1) % n];
       if (j % 2 === 0) {
-        s.face(p[i], p[i1], q[i1]);
-        s.face(p[i], q[i1], q[i]);
+        face(p[i], p[i1], q[i1]);
+        face(p[i], q[i1], q[i]);
       } else {
-        s.face(p[i], p[i1], q[i]);
-        s.face(p[i1], q[i1], q[i]);
+        face(p[i], p[i1], q[i]);
+        face(p[i1], q[i1], q[i]);
       }
     }
 }
@@ -858,19 +904,25 @@ export function createCuyLand(ctx: TownContext) {
   /**
    * The beach on the island's rays, from just under the ground's edge out to the shelf's foot, one skin: at each
    * corner its height, its colour and its place on the shore's profile are the plan's own (shoreWidth), so it
-   * turns into the channels' mouths and the pool's outlet and goes down into them. Its rays stand closer there, and
-   * only every other one of them goes on out under the sea.
+   * turns into the channels' mouths and the pool's outlet and goes down into them. Its rays stand closer there and
+   * wherever the shore bends, and only every other one of them goes on out under the sea.
    */
   function* beach(sand: Sheet): Steps {
     const widths = [0, 0.2, 0.32, 1.1, 2.0, 2.5, 2.87, 3.3, 4.6, 7.2],
       near = 8,
-      bearings: number[] = [];
-    for (let b = 0; b < 2 * PI; ) {
+      // (Each ray's bearing, and where in the shore's faint bands of light and dark it lies: they are as wide wherever the rays stand close.)
+      rays: [bearing: number, band: number][] = [];
+    for (let b = 0, band = 0; b < 2 * PI; ) {
       const r = C.cuy.reach(b),
         lean = (C.cuy.reach(b + 0.01) - C.cuy.reach(b - 0.01)) / 0.02,
-        d = min(...[0.9, 0.2].map((back) => C.water(sin(b) * (r - back), cos(b) * (r - back))));
-      bearings.push(b);
-      b += (0.24 + 0.37 * step(d, 0.25, 1.1)) / hypot(r, lean);
+        open = step(min(...[0.9, 0.2].map((back) => C.water(sin(b) * (r - back), cos(b) * (r - back)))), 0.25, 1.1),
+        // (How far the waterline turns over the next 0.6 of it.)
+        [p, q, s] = [0, 0.3, 0.6].map((u) => C.cuy.shorePoint(b + u / hypot(r, lean), 2.87)),
+        turn = abs(Math.atan2((q[0] - p[0]) * (s[1] - q[1]) - (q[1] - p[1]) * (s[0] - q[0]), (q[0] - p[0]) * (s[0] - q[0]) + (q[1] - p[1]) * (s[1] - q[1]))),
+        gap = 0.24 + open * (0.43 - 0.3 * step(turn, 0.02, 0.08));
+      rays.push([b, band]);
+      b += gap / hypot(r, lean);
+      band += (0.47 * gap) / (0.24 + 0.37 * open);
     }
     yield;
     // Its colours by width, on the open shore and by the rocks (damp all over: little of it is ever dry).
@@ -888,9 +940,8 @@ export function createCuyLand(ctx: TownContext) {
         sierra: { ground: CUY_GROUND.punaTop, edge: rgb('#97995a') },
       },
       rows: number[][] = [];
-    for (let j = 0; j < bearings.length; j++) {
-      const b = bearings[j],
-        rocky = C.cuy.rockiness(b),
+    for (const [j, [b, band]] of rays.entries()) {
+      const rocky = C.cuy.rockiness(b),
         [ex, ez] = C.cuy.shorePoint(b, -0.3),
         region = C.region(ex - C.CUY.x, ez - C.CUY.z);
       // It begins 0.3 in from the turf's edge, under the ground's own; on the bar between the pool and the sea, narrower than that, at the pool's edge.
@@ -930,7 +981,7 @@ export function createCuyLand(ctx: TownContext) {
               h = (u: number, v: number) => shoreHeight(max(0, C.shoreWidth(u, v)));
             n = [((y - h(x + e, z)) / e) * tilt, 1, ((y - h(x, z + e)) / e) * tilt];
           }
-          return sand.at(x, y, z, ...n, c, 0.97 + 0.03 * sin(j * 0.47 + w * 2.1), min(7.2, max(0, width)));
+          return sand.at(x, y, z, ...n, c, 0.97 + 0.03 * sin(band + w * 2.1), min(7.2, max(0, width)));
         }),
       );
       if (j % 24 === 23) yield;
@@ -1235,10 +1286,10 @@ export function createCuyLand(ctx: TownContext) {
       [-2.35, -1.45, 0.44, 76, 0.5], [1.5, -1.5, 0.52, 78, 0.55],
     ] as const) {
       const [x, z] = P(a, o);
-      list.push({ x, z, r: [0.68 * s, 0.68 * s * sq, 0.56 * s], seed, tones: L.warm });
+      list.push({ x, z, r: [0.68 * s, 0.68 * s * sq, 0.56 * s], seed, tones: L.warm, fine: s > 0.8 });
     }
     const [px, pz] = P(-0.7, 0.6);
-    list.push({ x: px, z: pz, r: [0.66, 0.3, 0.5], seed: 73, tones: L.warm, y: -0.03, turn: -C.POOL.turn });
+    list.push({ x: px, z: pz, r: [0.66, 0.3, 0.5], seed: 73, tones: L.warm, y: -0.03, turn: -C.POOL.turn, fine: true });
     // A few on the desert and in the meadow.
     for (const [x, z, s, seed] of [[-10.1, 3.35, 0.5, 81], [-9.68, 3.68, 0.3, 83], [-4.1, 7.85, 0.46, 85], [-11.2, 2.6, 0.4, 89]] as const) list.push({ x, z, r: [0.7 * s, 0.5 * s, 0.6 * s], seed, tones: L.warm });
     for (const [p, r, s, seed] of [[-0.34, 10.45, 0.5, 93], [0.7, 10.6, 0.56, 95]] as const) {
@@ -1260,9 +1311,11 @@ export function createCuyLand(ctx: TownContext) {
       ];
     });
   function* rocks(stone: Sheet, list: Rock[]): Steps {
+    const shapes = list.map(worn);
     for (let i = 0; i < list.length; i++) {
-      boulder(stone, list[i]);
-      if (i % 6 === 5) yield;
+      const o = list[i];
+      boulder(stone, o, shapes[i], shapes.filter((_, k) => k !== i && hypot(list[k].x - o.x, list[k].z - o.z) < max(o.r[0], o.r[2]) + max(list[k].r[0], list[k].r[2])));
+      if (i % 3 === 2) yield;
     }
   }
 
@@ -1296,7 +1349,9 @@ export function createCuyLand(ctx: TownContext) {
               d = (near + far) / 2 + wobble * fade[i] * (0.055 * sin((u * 2 * PI) / 3.5 + salt) - 0.035 * sin((u * 2 * PI) / 2.9 + salt));
             return { ...q, x: q.x + q.nx * d, z: q.z + q.nz * d };
           });
-        telling(middle, wobble ? 0.1 : 0.13, 0.8).forEach((i, k) => {
+        // (As round as the closest view shows: the pieces it is laid in stand a pixel off it at the most.)
+        let drawn = false;
+        for (const i of telling(middle, 0.003, 0.8)) {
           const [q, m] = [run[i], middle[i]],
             // (The band beyond it stays outside the mouths, where the two shores' would cross.)
             open = wobble ? 1 : step(C.water(q.x + q.nx * 0.5, q.z + q.nz * 0.5), -0.2, 2.3),
@@ -1308,11 +1363,12 @@ export function createCuyLand(ctx: TownContext) {
             p.push(m.x + m.nx * d + C.CUY.x, WATER + 0.006, m.z + m.nz * d + C.CUY.z);
             c.push(white[0], white[1], white[2], a);
           }
-          if (k) {
-            const b = start + k * 2;
-            idx.push(b - 2, b, b + 1, b - 2, b + 1, b - 1);
-          }
-        });
+          // (No face where there is nothing to see: far up a mouth, or behind the rocks.)
+          const b = p.length / 3 - 2,
+            shows = a > 0.004;
+          if (b > start && (shows || drawn)) idx.push(b - 2, b, b + 1, b - 2, b + 1, b - 1);
+          drawn = shows;
+        }
       }
       yield;
     }

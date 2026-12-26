@@ -471,5 +471,5 @@ export const KEEPER = {
 };
 
 /* ---- the lamps ---- */
-/** Low, five: before the gate, at the forecourt, at the Costa's turn, by the bench on the crest, and where the forest's boards leave the plaza. */
-export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), polar(2.35, 4.47)];
+/** Low, five: before the gate, at the forecourt, at the Costa's turn, by the bench on the crest, and on the grass between the forest's boards and the cuys' day meadow. */
+export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), [5.85, 1.25]];

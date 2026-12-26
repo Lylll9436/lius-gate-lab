@@ -584,8 +584,7 @@ export function createCuyBuilt(ctx: TownContext) {
   /** The lamps (cuy-plan's LAMPS): a stone foot, a short timber post and a small hipped lantern of clay and glass. */
   function lamps(g: T.Object3D, p: Pen) {
     C.LAMPS.forEach(([x, z], k) => {
-      // (One stands on the boardwalk: on its boards.)
-      const q = p.at(x, groundAt(x, z) + (C.boardwalk(x, z) < -0.1 ? C.FLOOR.boards : 0), z, C.AXIS + k * 0.9);
+      const q = p.at(x, groundAt(x, z), z, C.AXIS + k * 0.9);
       frustum(q, -0.12, 0.3, 0.3, 0.13, 0.22, 0.22, tone(W.stoneLight), { top: true, foot: 0.82 });
       block(q, -0.058, 0.058, 0.13, 0.5, -0.058, 0.058, tone(W.timberDark), { bevel: 0.016, hide: 'ud' });
       lantern(g, material, q.at(0, 0.5, 0), 1.25);
