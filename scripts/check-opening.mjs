@@ -491,6 +491,11 @@ for (const [id, other] of [['sky-island', 'tropic-island'], ['tropic-island', 's
 
 // A visitor faster than the islands: City mode asked for while they still go up, and in it a building to
 // inspect that stands on one of them. The calls are made as the islands come in, before they are shown.
+const inspected = () => {
+  let drawn = 0;
+  globalThis.__city.scene.children.find((o) => o.userData.exteriorBounds)?.traverseVisible((o) => (drawn += o.isMesh ? 1 : 0));
+  return drawn;
+};
 await check('Inspect in the wait', async () => {
   const it = visit();
   await it.opens(5000);
@@ -500,9 +505,7 @@ await check('Inspect in the wait', async () => {
   assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
   await it.stands(5000);
   await pass(500);
-  const copy = globalThis.__city.scene.children.find((o) => o.userData.exteriorBounds);
-  let drawn = 0;
-  copy?.traverseVisible((o) => (drawn += o.isMesh ? 1 : 0));
+  const drawn = inspected();
   assert(drawn && !globalThis.__city.model.city.visible, `Inspect opens on ${drawn} of the building's meshes.`);
   await it.leaves();
   return `${drawn} of the building's meshes`;
@@ -546,7 +549,7 @@ for (const [name, moves] of Object.entries(hand))
   });
 // An island that is long in coming: no view waits for it longer than 2.5 s, from the moment the visitor asks
 // for City mode, or the town itself is ready for a page opened there. The view goes without it, and has it
-// fade in once it is there.
+// fade in once it is there. Inspect of its building opens then, unless the visitor has left it.
 for (const city of [false, true])
   await check(`an island long in coming, ${city ? 'by an address in the city' : 'on the reading page'}`, async () => {
     let there = false;
@@ -565,20 +568,24 @@ for (const city of [false, true])
       const asked = page.clock;
       it.api.setCityMode(true);
       it.api.overview(true);
-      await goOn(() => !it.state().kept, 20000);
+      it.api.enter('tropic-island');
+      await goOn(() => globalThis.__city.camera.zoom < 1, 20000);
       waited = page.clock - asked;
     }
     assert(waited > 2400 && waited < 2700, `The view waits ${(waited / 1000).toFixed(1)} s for an island that does not come.`);
     await pass(3000);
     assert(it.state().skyShown && !it.state().tropicShown && globalThis.__city.camera.zoom < 0.7, 'City mode is not entered with the island that stands and without the other.');
+    if (city) it.api.enter('tropic-island');
     it.api.zoom(1.1);
     assert(!it.state().kept, 'After that the next call waits again.');
+    if (city) it.api.overview(true);
     await pass(2000);
     there = true;
-    assert(await goOn(() => it.state().veil, 5000), 'Once it is there, the island does not fade in.');
-    await it.stands(1000);
+    assert(!city || (await goOn(() => it.state().veil, 5000)), 'Once it is there, the island does not fade in.');
+    await it.stands(5000);
     await pass(500);
     assert(it.state().tropicShown, 'Once it is there, the island is not shown.');
+    assert.equal(inspected() > 0, !city, city ? 'Inspect opens though the visitor had left it.' : 'Inspect does not open once the building stands.');
     await it.leaves();
     return `the view waits ${(waited / 1000).toFixed(1)} s`;
   });

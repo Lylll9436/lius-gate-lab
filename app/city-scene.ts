@@ -2702,6 +2702,7 @@ export async function createCity(
     // (followSky), it is left there: it goes home by itself as the view leaves the island.
     if (inspect || !skyCast) shadowFocus();
     clearHover();
+    studyDue = null;
     if (inspect) {
       scene.remove(inspect, studyGround);
       inspect = null;
@@ -3398,7 +3399,9 @@ export async function createCity(
   let ready = false,
     // The islands have been waited for long enough (mayWait).
     overdue = false,
-    waitTimer = 0;
+    waitTimer = 0,
+    // The building Inspect was asked for before its island stood (enter).
+    studyDue: BuildingId | null = null;
   /**
    * The islands built, one after the other, and landed; and last, the lamps' shaders for what is theirs
    * alone. Whatever of it fails takes nothing else with it, neither the town nor the other island.
@@ -3447,6 +3450,7 @@ export async function createCity(
     yield* programsReady(renderer, skyKnown);
     yield* warmUp.buffers(own, true);
     landed.add(id);
+    if (studyDue === id) api.enter(id);
     // (No frame comes to let it in while nobody looks.)
     if (!skyKnown || document.hidden || !inViewport) admitIslands();
     yield;
@@ -3623,6 +3627,8 @@ export async function createCity(
     enter(id) {
       // (The sky island has no Inspect: its copy would stand on the floor by its rock's tip.)
       const m: Model | undefined = models.get(id);
+      // (On an island the views no longer wait for: once it stands.)
+      if (!m && awaited.has(id)) studyDue = id;
       if (!m) return;
       exitInspection();
       inspect = m.root.clone(true);
