@@ -13162,11 +13162,16 @@ let cuyReport = '';
         posts = built.filter((piece) => piece.every((q) => out(q) > 1) && Math.max(...piece.map((q) => q.y)) > beam - 0.2 && Math.min(...piece.map((q) => q.y)) < beam - 1.8);
       for (const piece of built) assert(piece.every((q) => q.y < beam + 0.01) || piece.some((q) => out(q) < 0.2), `Over the macaws' pergola stands more than its tree (up to ${(Math.max(...piece.map((q) => q.y)) - beam).toFixed(2)} over its beam): it is a cage again.`);
       assert.equal(posts.length, 8, `The macaws' pergola has ${posts.length} posts.`);
-      // Every post's stone foot, and the bowl, stand in the ground (it falls to the beach there).
+      // (A post's head stands up into the beam, past its lower edges, which are taken off, or one sees through between them.)
+      for (const piece of posts) assert(Math.max(...piece.map((q) => q.y)) > beam - 0.112, `The head of a post on the macaws' pergola stops ${(beam - 0.11 - Math.max(...piece.map((q) => q.y))).toFixed(3)} short of its beam.`);
+      // Every post's stone foot, and the bowl, stand in the ground (it falls to the beach there), and as the lamps'
+      // feet do 0.1 clear of the forest's boards (one post stood on their ends).
       for (const piece of built.filter((q) => Math.max(...q.map((p) => p.y)) < beam - 1.6)) {
         const low = Math.min(...piece.map((q) => q.y)),
-          over = Math.max(...piece.filter((q) => q.y < low + 0.01).map((q) => q.y - drawnAt(q.x, q.z)));
+          over = Math.max(...piece.filter((q) => q.y < low + 0.01).map((q) => q.y - drawnAt(q.x, q.z))),
+          off = Math.min(...piece.map((q) => C.selvaWalk(q.x, q.z)));
         assert(over < 0 || low > drawnAt(piece[0].x, piece[0].z) + 0.15, `A stone foot on the macaws' pergola hangs ${over.toFixed(2)} over the ground.`);
+        assert(off > 0.1, `A stone foot of the macaws' pergola stands ${off < 0 ? `${(-off).toFixed(2)} in` : `only ${off.toFixed(2)} off`} the forest's boards.`);
       }
       const at = piecesOf(climber).flat(),
         [foot] = [...at].sort((a, b) => a.y - b.y),

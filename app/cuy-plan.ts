@@ -460,8 +460,8 @@ export const boardwalk: Field = (x, z) => max(selvaWalk(x, z), -0.16 - plaza(x, 
 /** Where the low wall round the cuys' day meadow stands, as a point on its ring sees it (positive there): it is open to the water, to the plaza, to the boardwalk and at the foot of their bridge. */
 export const meadowWall: Field = (x, z) => min(channels(x, z) - 0.34, plaza(x, z) - 0.12, selvaWalk(x, z) - 0.1, hypot(x - cuyBridge[0][0], z - cuyBridge[0][1]) - 0.85);
 
-/* ---- the macaws' pergola: open posts and a ring beam they come to by themselves, nothing over it or round it ---- */
-export const PERGOLA = { at: [9.55, 2.0] as XZ, r: 1.3 };
+/* ---- the macaws' pergola: open posts and a ring beam they come to by themselves, nothing over it or round it; every post's foot off the forest's boards ---- */
+export const PERGOLA = { at: [9.93, 2.0] as XZ, r: 1.3 };
 
 /* ---- the keeper's places ---- */
 /** Where he kneels to feed the cuys, on their day meadow, and the bench on the crest, over their roofs, where he plays to them. (Where he films them from he works out for himself, by the gap between their roofs: cuy-figure.) */

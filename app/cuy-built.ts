@@ -519,15 +519,15 @@ export function createCuyBuilt(ctx: TownContext) {
       /** The ground at a place in it, which falls to the beach, against its middle's. */
       low = (px: number, pz: number) => ((q) => groundAt(q[0], q[2]) - at[1])(f.place([px, 0, pz])),
       wood = tone(W.timber),
-      // The beam's section, half as deep and half as high as it is, its edges taken off; a bay's ends are mitred to the next one's.
-      [deep, high, e] = [0.075, 0.065, 0.02],
+      // The beam's section, half as deep and half as high as it is, its edges taken off; a bay's ends are mitred to the next one's, and a post's head stands up into it, all of it.
+      [deep, high, e] = [0.085, 0.065, 0.02],
       round: P2[] = [[deep, e - high], [deep, high - e], [deep - e, high], [e - deep, high], [-deep, high - e], [-deep, e - high], [e - deep, -high], [deep - e, -high]],
       ways: V3[] = [[0, 0, 1], [0, 1, 0], [0, 0, -1], [0, -1, 0]];
     for (let k = 0; k < n; k++) {
       const a = (k / n) * PI * 2,
         [px, , pz] = P(k, R, 0),
         foot = low(px, pz);
-      block(f.at(px, 0, pz, -a).grain(1, k * 1.3), -0.062, 0.062, foot + 0.12, H, -0.062, 0.062, tone(W.timber, 0.94 + 0.12 * hash(k * 3.1)), { bevel: 0.018, hide: 'ud' });
+      block(f.at(px, 0, pz, -a).grain(1, k * 1.3), -0.062, 0.062, foot + 0.12, H + 0.02, -0.062, 0.062, tone(W.timber, 0.94 + 0.12 * hash(k * 3.1)), { bevel: 0.018, hide: 'ud' });
       frustum(m.at(px, foot, pz, -a), -0.08, 0.3, 0.3, 0.15, 0.22, 0.22, tone(W.stoneLight), { top: true, foot: 0.82 });
       const [mx, , mz] = P(k + 0.5, R * cos(PI / n), 0),
         bay = f.at(mx, H + 0.06, mz, PI / 2 - a - PI / n).grain(0, k * 2.3),
