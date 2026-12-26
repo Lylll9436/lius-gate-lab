@@ -2968,7 +2968,9 @@ export const PLANE_LOOP = 3 * LAP;
  * 0.45 at 5pi/4 still saw it climbing toward the frame's bottom 330 out, so it is lost at 112 s, and
  * comes back 240 out, out of the side of an upright tablet's widest frame at 3pi/4. To fly that far
  * at its speeds it leaves 6 s earlier and lands 16 s later than it first did, so it stands 15 s on
- * its stand.
+ * its stand. A frame zoomed right out over a neighbour's island can still reach either place: so the
+ * plane shrinks away over its last second out there and grows in over its first back (planePose's
+ * `size`), and never pops.
  */
 export const PLANE_TIMES = { pushback: [12, 22], taxi: [24, 48], turn: [48, 52], roll: [52, 58], lost: 112, approach: 113, touchdown: 156, rollOut: 161, parked: 177 };
 /**
@@ -3218,20 +3220,21 @@ export function planeTravel(time: number) {
  * The plane at `time` (seconds of town time; city-scene holds it at 0, on its stand, under reduced
  * motion and while paused): its middle (x, y, z; y the airside's top when it stands on its wheels),
  * its heading (rotation.y, the nose along (sin, cos)), its pitch (nose up) and bank (port wing up)
- * in radians, whether it is on its wheels and whether it is to be drawn (not while it is away, lost
- * in the haze between climbing out and coming back). On the ground its main gear follows the
+ * in radians, whether it is on its wheels, whether it is to be drawn (not while it is away, lost
+ * in the haze between climbing out and coming back) and how much of its size it has (all of it, but
+ * in the second before it is lost and the one after it comes back). On the ground its main gear follows the
  * routes (PLANE_PATHS) and it faces its nose wheels a wheelbase further on, as the tram faces from
  * its rear bogie to its front one, so it turns smoothly however the route bends; it pivots about its
  * main gear to line up; it pitches about its main gear (rotating to take off, flaring to land) and
  * banks with its rate of turn in the air. Periodic: ((time % PLANE_LOOP) + PLANE_LOOP) % PLANE_LOOP.
  */
-export function planePose(time: number): { x: number; y: number; z: number; heading: number; pitch: number; bank: number; ground: boolean; visible: boolean; phase: PlanePhase } {
+export function planePose(time: number): { x: number; y: number; z: number; heading: number; pitch: number; bank: number; ground: boolean; visible: boolean; size: number; phase: PlanePhase } {
   const T = PLANE_TIMES,
     R = PLANE_ROUTE,
     F = PLANE_FLIGHT,
     W = PLANE_PATHS,
     { leg, t, d, speed } = planeTravel(time);
-  const at = (on: ReturnType<typeof planeOn>, gear: number, pitch: number, bank: number, ground: boolean, phase: PlanePhase, visible = true) => ({
+  const at = (on: ReturnType<typeof planeOn>, gear: number, pitch: number, bank: number, ground: boolean, phase: PlanePhase, visible = true, size = 1) => ({
     x: on.mx + on.ux * PLANE_BACK * Math.cos(pitch),
     y: gear + PLANE_BACK * Math.sin(pitch),
     z: on.mz + on.uz * PLANE_BACK * Math.cos(pitch),
@@ -3240,11 +3243,12 @@ export function planePose(time: number): { x: number; y: number; z: number; head
     bank,
     ground,
     visible,
+    size,
     phase,
   });
   // Pushed straight back along the lead-in line, nose still east (then a moment's wait there).
   if (leg === 'pushback' || (t >= T.pushback[1] && t < T.taxi[0]))
-    return { x: STAND.x - (leg ? d : STAND.x - R.pushback), y: AIRSIDE, z: STAND.z, heading: STAND.heading, pitch: 0, bank: 0, ground: true, visible: true, phase: 'pushback' };
+    return { x: STAND.x - (leg ? d : STAND.x - R.pushback), y: AIRSIDE, z: STAND.z, heading: STAND.heading, pitch: 0, bank: 0, ground: true, visible: true, size: 1, phase: 'pushback' };
   if (leg === 'taxi') return at(planeOn(W.taxiOut, d), AIRSIDE, 0, 0, true, 'taxi');
   // The turn about onto 27: round through the south (clear of the deck's north edge), on its main gear.
   if (t >= T.turn[0] && t < T.roll[0]) {
@@ -3260,16 +3264,16 @@ export function planePose(time: number): { x: number; y: number; z: number; head
       wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)),
       turning = (wrap(planeOn(W.climbOut, d + 1).heading - planeOn(W.climbOut, d - 1).heading) / 2) * speed,
       bank = d > lift ? Math.max(-F.bank, Math.min(F.bank, -F.bankRate * turning)) : 0;
-    return at(planeOn(W.climbOut, d), AIRSIDE + y, pitch, bank, d <= lift, t >= T.lost ? 'away' : d <= lift ? 'take-off' : 'climb', t < T.lost);
+    return at(planeOn(W.climbOut, d), AIRSIDE + y, pitch, bank, d <= lift, t >= T.lost ? 'away' : d <= lift ? 'take-off' : 'climb', t < T.lost, planeStep(T.lost - t));
   }
   if (leg === 'land') {
     // Coming in: the approach, touchdown with the nose up in the flare, lowering it over the first
     // 2.5 of the roll-out, and the taxi back.
     const r = W.touchdown - d,
       pitch = r > 0 ? 0.02 + (F.flare - 0.02) * (1 - planeStep(r / 6)) : F.flare * (1 - planeStep(-r / 2.5));
-    return at(planeOn(W.comeIn, d), AIRSIDE + (r > 0 ? planeDescent(r) : 0), pitch, 0, r <= 0, r > 0 ? 'approach' : t < T.rollOut ? 'roll-out' : 'taxi-in');
+    return at(planeOn(W.comeIn, d), AIRSIDE + (r > 0 ? planeDescent(r) : 0), pitch, 0, r <= 0, r > 0 ? 'approach' : t < T.rollOut ? 'roll-out' : 'taxi-in', true, planeStep(t - T.approach));
   }
-  return { x: STAND.x, y: AIRSIDE, z: STAND.z, heading: STAND.heading, pitch: 0, bank: 0, ground: true, visible: true, phase: 'parked' };
+  return { x: STAND.x, y: AIRSIDE, z: STAND.z, heading: STAND.heading, pitch: 0, bank: 0, ground: true, visible: true, size: 1, phase: 'parked' };
 }
 /**
  * The dog walk: a slim lap of the open lawn between the corner park's east edge and the south

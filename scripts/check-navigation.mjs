@@ -1746,6 +1746,9 @@ const laneD3 = {};
   // island, the shadow's home or the airport. At 88 s it vanished in view on phones' fitted overview
   // at 5pi/4, on a tablet beside the file and on phones pinched out; at 150 out it came back in
   // view on upright tablets and phones zoomed out at 3pi/4.
+  // The timetable has no slack to send it further, and zoomed right out over a neighbour's island some
+  // frames do reach those places, by their edge. There it does not pop either: it has no size at that
+  // moment, and grows in over the second after (shrinks away over the one before), under a pixel a frame.
   {
     const [fogFar] = /new T\.Fog\('#[0-9a-f]+', \d+, (\d+)\)/.exec(source).slice(1).map(Number),
       give = scene.PAN.lift / (35 / Math.hypot(38, 35)),
@@ -1772,10 +1775,10 @@ const laneD3 = {};
         return !(Math.abs(rel.dot(right)) > (vertical * aspect) / 2 / zoom + reach || Math.abs(rel.dot(up)) > vertical / 2 / zoom + reach || rel.dot(forward) - give >= fogFar);
       };
       // How far into the frame (px, the nearer of its edges; negative: out of it) the plane's middle lies.
-    const depthIn = (w, h, zoom, bearing, centre, p) => {
+    const depthIn = (w, h, zoom, bearing, centre, p, low) => {
         const aspect = w / h,
           vertical = Math.max(53, 76 / aspect),
-          back = scene.viewOffset(bearing, new T.Vector3(), 0),
+          back = scene.viewOffset(bearing, new T.Vector3(), low),
           forward = back.clone().normalize().negate(),
           right = new T.Vector3(Math.cos(bearing), 0, -Math.sin(bearing)),
           up = new T.Vector3().crossVectors(right, forward),
@@ -1783,18 +1786,21 @@ const laneD3 = {};
           perUnit = (h * zoom) / vertical;
         return Math.min((vertical * aspect) / 2 / zoom - Math.abs(rel.dot(right)), vertical / 2 / zoom - Math.abs(rel.dot(up))) * perUnit;
       },
-      // The one exception (as the sky island's on phones at 5pi/4): a phone held upright, zoomed right out
-      // over the tropic island at the 3pi/4 stop, has the plane's return from the east in its frame's
-      // bottom left corner (the island lies so far south that the frame's foot, which looks back toward
-      // the camera, reaches the approach; the timetable has no slack to send it further). How far in.
-      phoneCorner = { worst: -Infinity, frames: 0 };
-    assert(edges.every(([, p]) => p.visible) && plan.planePose(times.lost).phase === 'away' && !plan.planePose(times.lost).visible, 'The check does not look at the last and the first moments the plane shows.');
+      // The frames zoomed right out over a neighbour that reach either place: how many, the furthest in it
+      // lies there and the longest it shows (px).
+      reached = { frames: 0, most: 0, long: 0 };
+    assert(edges.every(([, p]) => p.visible && p.size < 1e-9) && plan.planePose(times.lost).phase === 'away' && !plan.planePose(times.lost).visible, 'The check does not look at the last and the first moments the plane shows, or it has a size then.');
     let frames = 0;
-    const hold = (what, w, h, zoom, bearing, centre, low = 0) => {
+    const hold = (what, w, h, zoom, bearing, centre, { low = 0, neighbour = false } = {}) => {
       for (const [when, p] of edges)
         for (const drift of [-0.16, -0.08, 0, 0.08, 0.16]) {
           frames++;
-          assert(!seen(w, h, zoom, bearing + drift, centre, p, low), `The plane ${when} in view (${p.x.toFixed(0)}, ${p.z.toFixed(0)}) on ${what} at ${w} x ${h}, bearing ${bearing.toFixed(2)} drifted ${drift}.`);
+          if (!seen(w, h, zoom, bearing + drift, centre, p, low)) continue;
+          const depth = depthIn(w, h, zoom, bearing + drift, centre, p, low);
+          assert(neighbour && depth < 100, `The plane ${when} in view (${p.x.toFixed(0)}, ${p.z.toFixed(0)}) on ${what} at ${w} x ${h}, bearing ${bearing.toFixed(2)} drifted ${drift}.`);
+          reached.frames++;
+          reached.most = Math.max(reached.most, depth);
+          reached.long = Math.max(reached.long, (plan.PLANE.length * h * zoom) / Math.max(53, (76 * h) / w));
         }
     };
     for (const [w, h] of [...phones, ...upright, ...wide]) {
@@ -1811,9 +1817,7 @@ const laneD3 = {};
           }
       view.cityMode = false;
       // The sky island's own file, beside its panel or above its sheet, from its own bearing and
-      // every Rotate stop (Rotate keeps it framed); and, but on phones, zoomed out from there to the
-      // widest. (A phone at 5pi/4 zoomed right out over the island would see the plane lost at the
-      // frame's very bottom corner, 0-9 inside it: the timetable has no slack to send it further.)
+      // every Rotate stop (Rotate keeps it framed); and zoomed out from there to the widest.
       // (At the file's own lower pitch, as the camera stands once it has come down; zoomed out to
       // the widest it has risen back to the town's.)
       for (const bearing of [plan.chapterBearings['sky-island'], ...stops])
@@ -1821,8 +1825,8 @@ const laneD3 = {};
           frame(w, h, shift, bearing);
           Object.assign(view, { frameDrop: drop, focusedIds: ['sky-island'], pitch: 1 });
           scene.focusSky();
-          hold('the sky island’s file', w, h, view.targetZoom, bearing, view.target.clone(), 1);
-          if (w >= 768) hold('the widest zoom on the sky island', w, h, widestOf(w, h), bearing, view.target.clone(), 0);
+          hold('the sky island’s file', w, h, view.targetZoom, bearing, view.target.clone(), { low: 1 });
+          hold('the widest zoom on the sky island', w, h, widestOf(w, h), bearing, view.target.clone(), { neighbour: true });
           Object.assign(view, { focusedIds: [], pitch: 0 });
         }
       view.frameDrop = 0;
@@ -1833,9 +1837,7 @@ const laneD3 = {};
         hold('the airport’s framing', w, h, view.targetZoom, plan.chapterBearings.airport, view.target.clone());
       }
       // Each sea neighbour's own file, beside its panel or above its sheet, from its own bearing and
-      // every Rotate stop, and zoomed out from there to the widest. There the plane's return from the east
-      // may stand in the frame's corner on a few frames, at the 3pi/4 stop only: over the tropic island on
-      // phones held upright (as before), over the zoo, nearer the approach, on every upright frame.
+      // every Rotate stop, and zoomed out from there, and from over its middle, to the widest.
       view.frameDrop = 0;
       for (const n of seas)
         for (const bearing of [plan.chapterBearings[n.id], ...stops])
@@ -1844,18 +1846,7 @@ const laneD3 = {};
             Object.assign(view, { frameDrop: drop, focusedIds: [n.id] });
             scene.fitFocused();
             hold(`the ${n.name}’s file`, w, h, view.targetZoom, bearing, view.target.clone());
-            if (n.id === 'tropic-island' ? w >= 768 : w > h) hold(`the widest zoom on the ${n.name}`, w, h, widestOf(w, h), bearing, view.target.clone());
-            else
-              for (const centre of [view.target.clone(), new T.Vector3(n.at[0], 0, n.at[1])])
-                for (const [when, p] of edges)
-                  for (const drift of [-0.16, -0.08, 0, 0.08, 0.16]) {
-                    const depth = depthIn(w, h, widestOf(w, h), bearing + drift, centre, p);
-                    phoneCorner.frames++;
-                    if (depth > -plan.PLANE.length / 2 && seen(w, h, widestOf(w, h), bearing + drift, centre, p)) {
-                      phoneCorner.worst = Math.max(phoneCorner.worst, depth);
-                      assert(when === 'comes back' && Math.abs(bearing - (3 * Math.PI) / 4) < 1e-9 && depth < 100, `The plane ${when} ${depth.toFixed(1)} px into a ${w} x ${h} frame zoomed right out over the ${n.name} at bearing ${bearing.toFixed(2)} drifted ${drift}.`);
-                    }
-                  }
+            for (const centre of [view.target.clone(), new T.Vector3(n.at[0], 0, n.at[1])]) hold(`the widest zoom on the ${n.name}`, w, h, widestOf(w, h), bearing, centre, { neighbour: true });
             Object.assign(view, { focusedIds: [] });
           }
       view.frameDrop = 0;
@@ -1864,7 +1855,7 @@ const laneD3 = {};
         const shift = new T.Vector3(Math.cos(Math.PI / 4), 0, -Math.sin(Math.PI / 4)).multiplyScalar(-0.06 * ((Math.max(53, (76 * h) / w) * w) / h));
         hold('the opening view', w, h, 1, Math.PI / 4, shift);
       }
-      for (const centre of [new T.Vector3(), new T.Vector3(-3.5, 0, -13.5), new T.Vector3(4, 0, 2.5), new T.Vector3(plan.AIRPORT.x, 0, plan.AIRPORT.z), ...seas.filter((n) => (n.id === 'tropic-island' ? w >= 768 : w > h)).map((n) => new T.Vector3(n.at[0], 0, n.at[1]))])
+      for (const centre of [new T.Vector3(), new T.Vector3(-3.5, 0, -13.5), new T.Vector3(4, 0, 2.5), new T.Vector3(plan.AIRPORT.x, 0, plan.AIRPORT.z)])
         for (const bearing of [...stops, plan.chapterBearings.airport]) hold('the widest zoom', w, h, widestOf(w, h), bearing, centre);
     }
     // Phones on their side, City mode's overview beside the file's panel or with it put away, over the
@@ -1883,11 +1874,16 @@ const laneD3 = {};
           hold(`City mode's overview on a phone on its side (shift ${shift.toFixed(2)})`, w, h, view.targetZoom, bearing, view.target.clone());
           Object.assign(view, { frameDrop: 0, frameFoot: 1, cityMode: false });
         }
-      for (const centre of [new T.Vector3(), new T.Vector3(-3.5, 0, -13.5), new T.Vector3(4, 0, 2.5), new T.Vector3(plan.AIRPORT.x, 0, plan.AIRPORT.z), new T.Vector3(seas[0].at[0], 0, seas[0].at[1])])
-        for (const bearing of [...stops, plan.chapterBearings.airport]) hold('the widest zoom on a phone on its side after City mode’s overview', w, h, floor, bearing, centre);
+      const over = 'the widest zoom on a phone on its side after City mode’s overview';
+      for (const bearing of [...stops, plan.chapterBearings.airport]) {
+        for (const centre of [new T.Vector3(), new T.Vector3(-3.5, 0, -13.5), new T.Vector3(4, 0, 2.5), new T.Vector3(plan.AIRPORT.x, 0, plan.AIRPORT.z)]) hold(over, w, h, floor, bearing, centre);
+        for (const n of seas) hold(over, w, h, floor, bearing, new T.Vector3(n.at[0], 0, n.at[1]), { neighbour: true });
+      }
     }
     assert(frames > 6000, `The plane check looks at only ${frames} frames.`);
-    tropicNav.plane = `the plane out of its file's frames and, but on phones held upright, of the widest zoom over it (on those, at the 3pi/4 stop only, its return from the east ${phoneCorner.worst.toFixed(1)} px into the frame's bottom left corner at most, over ${phoneCorner.frames} frames)`;
+    const swell = [times.lost - 1, times.approach].flatMap((from) => Array.from({ length: 60 }, (_, k) => Math.abs(plan.planePose(from + (k + 1) / 60).size - plan.planePose(from + k / 60).size)));
+    assert(reached.frames > 100 && Math.max(...swell) * reached.long < 1, `Where a frame reaches those places the plane grows or shrinks ${(Math.max(...swell) * reached.long).toFixed(2)} px from one frame to the next.`);
+    tropicNav.plane = `the plane out of its file's frames; zoomed right out over a neighbour's island it is lost, or comes back, ${reached.most.toFixed(1)} px inside the frame at most, at no size, and grows ${(Math.max(...swell) * reached.long).toFixed(2)} px a frame (${reached.frames} of ${frames} frames)`;
   }
   // The sky island in the scene's own framings (sky-placement.md sections 2 and 5): the opening
   // view without it, City mode's overview with it, its own file beside the panel or above the sheet

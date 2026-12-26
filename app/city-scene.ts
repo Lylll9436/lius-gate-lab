@@ -216,13 +216,14 @@ export function planeClock(clock: number, dt: number, held: boolean) {
 }
 /**
  * Pose the plane at `clock` (plan.planePose): its middle, its heading, then its pitch and bank about
- * its own axes; hidden while it is away, lost in the haze. Its navigation lights are left as they
- * are: steady, never flashing.
+ * its own axes; hidden while it is away, lost in the haze, and shrinking into it and growing out of it
+ * just before and after. Its navigation lights are left as they are: steady, never flashing.
  */
 export function posePlane(plane: T.Object3D, clock: number) {
   const p = plan.planePose(clock);
   plane.position.set(p.x, p.y, p.z);
   plane.rotation.set(-p.pitch, p.heading, p.bank, 'YXZ');
+  plane.scale.setScalar(p.size);
   plane.visible = p.visible;
   return p;
 }

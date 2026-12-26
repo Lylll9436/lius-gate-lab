@@ -3763,7 +3763,8 @@ for (const e of herdParts) assert(e.object.children.length >= 1 && e.object.chil
 // Reduced motion and Pause keep the plane on its stand: the scene's clock for it goes back to its
 // loop's start while either holds (a flight under way ends on the stand; Play picks the loop up from
 // there), and otherwise runs with town time; the frame loop drives it that way and poses it with
-// posePlane, which hides it while it is away and leaves its steady lights alone.
+// posePlane, which hides it while it is away, lets it shrink away and grow in just before and after (it
+// has its size at every other moment, on the ground above all) and leaves its steady lights alone.
 {
   const { planeClock, posePlane } = await load('city-scene'),
     { PLANE_LIGHT } = await load('town-movers'),
@@ -3790,9 +3791,14 @@ for (const e of herdParts) assert(e.object.children.length >= 1 && e.object.chil
   assert(/const (\w+) = planeTime;\s*planeTime = planeClock\(planeTime, dt, paused \|\| reduced\);\s*posePlane\(plane, planeTime\);(?:\s*\/\/[^\n]*)*\s*if \(planeTime < \1\) shadowDirty = true;/.test(source), 'Sent back to its stand mid-loop, the plane leaves its shadow behind until the paused shadow cadence comes round.');
   const plane = model.plane,
     lights = plane.getObjectByName('plane-lights').children;
-  for (const t of [10, 45, 75, 100, 125, 143]) {
+  const { lost, approach } = plan.PLANE_TIMES;
+  for (let t = 0; t < P; t += 0.05) {
+    const { size } = plan.planePose(t);
+    assert(t > lost - 0.99 && t < approach + 0.99 ? size < 1 : size > 0.999, `At t=${t.toFixed(2)} the plane has ${size.toFixed(2)} of its size.`);
+  }
+  for (const t of [10, 45, 75, 100, lost - 0.6, lost - 0.2, approach + 0.3, approach + 0.7, 125, 143]) {
     const p = posePlane(plane, t);
-    assert(plane.position.x === p.x && plane.position.y === p.y && plane.position.z === p.z && plane.rotation.order === 'YXZ' && plane.rotation.y === p.heading && plane.rotation.x === -p.pitch && plane.rotation.z === p.bank && plane.visible === p.visible, `posePlane does not pose the plane as planePose has it at t=${t}.`);
+    assert(plane.position.x === p.x && plane.position.y === p.y && plane.position.z === p.z && plane.rotation.order === 'YXZ' && plane.rotation.y === p.heading && plane.rotation.x === -p.pitch && plane.rotation.z === p.bank && plane.visible === p.visible && plane.scale.toArray().every((v) => v === p.size), `posePlane does not pose the plane as planePose has it at t=${t}.`);
     assert(lights.every((l) => l.visible && l.material.emissiveIntensity === PLANE_LIGHT), 'The plane\'s lights flash.');
   }
   posePlane(plane, 0);
