@@ -61,7 +61,8 @@ async function goOn(done, ms = 120000) {
     let next = null;
     for (const job of page.jobs) if (!next || due(job) < due(next)) next = job;
     if (!next || due(next) > end) {
-      page.clock = end;
+      // (A job may have run past it.)
+      page.clock = Math.max(page.clock, end);
       return false;
     }
     page.jobs.delete(next);
@@ -161,7 +162,9 @@ for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent'])
 Object.defineProperty(document, 'hidden', { get: () => page.hidden });
 Object.defineProperty(globalThis, 'performance', { value: { now: () => (page.clock += TICK) } });
 Object.defineProperty(globalThis, 'navigator', { value: { hardwareConcurrency: 8, deviceMemory: 8 } });
-const idle = (run) => later('idle', page.clock + 4, () => run({ didTimeout: false, timeRemaining: () => 8 }));
+/** Idle time: soon, and 8 ms of it; or never, with only the limit the caller set to it (`page.idle`). */
+const idle = (run, { timeout = Infinity } = {}) =>
+  page.idle ? later('idle', page.clock + 4, () => run({ didTimeout: false, timeRemaining: () => 8 })) : later('idle', page.clock + timeout, () => run({ didTimeout: true, timeRemaining: () => 0 }));
 
 /* ------------------------------------------------------------------ */
 /* The graphics                                                         */
@@ -176,7 +179,7 @@ const idle = (run) => later('idle', page.clock + 4, () => run({ didTimeout: fals
  * Chrome while its GPU process is busy; or 'never'. To ask outright (gl.getError(); `page.asks` has when) is
  * a round trip that holds the page for `page.gpu.ask` ms, or until the GPU is through; what it brings about
  * a fence shows `page.gpu.late` ms after it. As in Chrome, a fence looked at twice in one task gives the
- * same answer twice.
+ * same answer twice. Whatever the context makes is of its `age`, and dead once it was lost.
  */
 function graphics(canvas) {
   let constants = 1,
@@ -235,7 +238,7 @@ function graphics(canvas) {
     {
       get(_, name, self) {
         if (typeof name !== 'string') return undefined;
-        const value = /^[A-Z][A-Z0-9_]*$/.test(name) ? constants++ : name.startsWith('create') ? () => (lost ? null : {}) : () => {};
+        const value = /^[A-Z][A-Z0-9_]*$/.test(name) ? constants++ : name.startsWith('create') ? () => (lost ? null : { age }) : () => {};
         Object.defineProperty(self, name, { value });
         return value;
       },
@@ -250,6 +253,9 @@ function graphics(canvas) {
       lost = false;
       age++;
       canvas.dispatchEvent(new Event('webglcontextrestored'));
+    },
+    get age() {
+      return age;
     },
   };
   return Object.setPrototypeOf(own, rest);
@@ -301,18 +307,19 @@ const skyAt = (night) => ({ night, elevation: 40 - 60 * night, azimuth: 180, hou
 /**
  * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`);
  * by day or by `night` (1). `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what
- * some do (no parallel compile, no idle callback), `loads` when one that holds its timers back until the
- * page has loaded lets them go (ms), `islands` and `rehearse` what goes wrong with those.
+ * some do (no parallel compile, no idle callback), `idle` whether the page ever is, `loads` when a browser
+ * that holds its timers back until the page has loaded lets them go (ms), `islands` and `rehearse` what goes
+ * wrong with those.
  */
-function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false, loads = 0, islands = {}, rehearse } = {}) {
-  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
+function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false, idle: rests = true, loads = 0, islands = {}, rehearse } = {}) {
+  Object.assign(page, { hidden: false, loaded: page.clock + loads, idle: rests, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
     mount = new Part('div').appendChild(new Part('div')),
-    it = { mount, city, api: null, failed: null, ready: 0, at: 0 };
+    it = { mount, city, api: null, failed: null, ready: 0, at: 0, told: [] };
   // (Whether the first view shows the islands is asked once the town itself is ready.)
-  createCity(mount, () => {}, () => {}, { night: () => night, neighbours: () => ((it.ready ||= page.clock - began), it.city) }).then(
+  createCity(mount, () => {}, () => {}, { night: () => night, neighbours: () => ((it.ready ||= page.clock - began), it.city), onLost: (lost) => it.told.push(lost) }).then(
     (api) => Object.assign(it, { api, at: page.clock - began }),
     (error) => (it.failed = error),
   );
@@ -332,9 +339,11 @@ function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false,
     },
     /** What the scene says of itself (city-scene's `?debug`). */
     state: () => globalThis.__city.state(),
-    /** Every island is in the town within `ms`, with its building if it has one. */
+    /** Every island is in the town within `ms`, with its building if it has one; and all of it in the studio light, baked in the context that is there. */
     async stands(ms) {
       assert(await goOn(() => !it.state().awaited.length, ms), `Still waited for after ${ms / 1000} s: ${it.state().awaited.join(', ')}.`);
+      const { scene, renderer } = globalThis.__city;
+      assert.equal(renderer.properties.get(scene.environment ?? {}).__webglTexture?.age, page.context.age, 'The town stands without its studio light.');
       const { city, models, later } = globalThis.__city.model;
       for (const { id } of later) {
         const { groups, model } = lent.get(id).made;
@@ -364,19 +373,20 @@ async function check(name, run) {
   }
 }
 
-await check('a quiet browser', async () => {
-  const it = visit(),
-    at = await it.opens(5000);
-  assert(!page.asks.length && !page.held, `The page is held up by the GPU: ${page.asks.length} outright asks, ${page.held} ms for a program.`);
-  await it.stands(5000);
-  assert(!page.asks.length && !page.held, `The page is held up by the GPU while the islands go up: ${page.asks.length} outright asks, ${page.held} ms for a program.`);
-  await pass(200);
-  const frame = it.state().frameIndex;
-  await pass(200);
-  assert(it.state().frameIndex > frame + 5, 'The town is not drawn.');
-  await it.leaves();
-  return `the town after ${at}, never held up by the GPU, both islands after it`;
-});
+for (const night of [0, 1])
+  await check(`a quiet browser${night ? ' by night' : ''}`, async () => {
+    const it = visit({ night }),
+      at = await it.opens(5000);
+    assert(!page.asks.length && !page.held, `The page is held up by the GPU: ${page.asks.length} outright asks, ${page.held} ms for a program.`);
+    await it.stands(5000);
+    assert(!page.asks.length && !page.held, `The page is held up by the GPU while the islands go up: ${page.asks.length} outright asks, ${page.held} ms for a program.`);
+    await pass(200);
+    const frame = it.state().frameIndex;
+    await pass(200);
+    assert(it.state().frameIndex > frame + 5, 'The town is not drawn.');
+    await it.leaves();
+    return `the town after ${at}, never held up by the GPU, both islands after it`;
+  });
 await check('by an address in the city', async () => {
   const it = visit({ city: true }),
     at = await it.opens(5000);
@@ -482,6 +492,22 @@ await check('a context lost and given back', async () => {
   return ats.join(', ');
 });
 
+// One lost before the town is on the page, and not given back: the page is told so soon after (it says so in
+// the town's place), and once it is back.
+await check('a context lost for long', async () => {
+  const it = visit();
+  await goOn(() => page.fence, 5000);
+  page.context.lose();
+  const at = await it.opens(5000);
+  await pass(5000);
+  assert.deepEqual(it.told, [true], 'The page shows an empty stage and is not told that the graphics are gone.');
+  page.context.restore();
+  assert.deepEqual(it.told, [true, false], 'The page is not told that the graphics are back.');
+  await it.stands(5000);
+  await it.leaves();
+  return at;
+});
+
 // The town may be built before the page is said to have drawn anything: in a tab put away as it opens (no
 // frame is drawn there), or where timers wait for a font that comes late (Firefox's, while a page loads).
 await check('a tab put away at once', async () => {
@@ -501,6 +527,15 @@ await check('timers that wait for the page to load', async () => {
   const it = visit({ loads: 3000 }),
     at = await it.opens(5000);
   await it.stands(5000);
+  await it.leaves();
+  return at;
+});
+
+// A page that is never idle (a machine whose frames take all its time): the islands go up all the same.
+await check('a page that is never idle', async () => {
+  const it = visit({ idle: false }),
+    at = await it.opens(5000);
+  await it.stands(20000);
   await it.leaves();
   return at;
 });
