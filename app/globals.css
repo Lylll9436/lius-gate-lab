@@ -1046,6 +1046,15 @@ body:has(.mode-explore),
 .dossier-foot button:hover {
   background: var(--accent-soft);
 }
+/* What the file has to say above its buttons, in line with its text: an island that did not load. */
+.dossier-foot output {
+  flex: 1 0 100%;
+  padding: 4px 10px 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-wrap: balance;
+  color: var(--ink-2);
+}
 
 /* ------------------------------------------------------------------ */
 /* Reading: hero and chapters scroll over the city                     */
@@ -2936,6 +2945,9 @@ summary.board-row:hover {
   .mode-explore .dossier-foot {
     padding: 6px 10px;
   }
+  .mode-explore .dossier-foot output {
+    padding-inline: 8px;
+  }
   .mode-explore .dossier.is-peek .dossier-head {
     border-bottom: 0;
   }
@@ -3053,6 +3065,9 @@ summary.board-row:hover {
   }
   .mode-explore .dossier-foot {
     padding: 6px 8px;
+  }
+  .mode-explore .dossier-foot output {
+    padding-inline: 8px;
   }
 }
 /* The smaller of these phones: the file's two buttons go without their icons, to keep to one row. In

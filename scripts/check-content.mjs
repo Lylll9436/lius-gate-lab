@@ -887,6 +887,7 @@ const stageIn = (state = {}, mount = { current: null }) => {
     skyMode: 'day',
     rain: false,
     inspect: false,
+    missing: false,
     tour: -1,
     plan: false,
     district: null,
@@ -1525,6 +1526,44 @@ const find = (node, match, open = [], out = []) => {
   assert(
     /if\(next\.mode==='city'\)\{[^}]*setPick\(\(count\)=>count\+1\);\}/.test((await fs.readFile(path.join(root, 'app/page.tsx'), 'utf8')).replace(/\s+/g, '')),
     'A place opened in the city no longer counts as a pick (app/page.tsx, applyView).',
+  );
+}
+// A neighbour's island that did not load (its file dropped by the line, a step of its building failed) says
+// so in its own file, where the actions are, in the page's language: one line, read out as it comes (an
+// <output>), and a button that loads the page again where Inspect building stood, which has nothing to
+// show. An island that stands has neither, nor has any other file.
+{
+  const foot = (state) => {
+      const [element, ...more] = find(stageIn(state), (e) => e.props.className === 'dossier-foot');
+      assert(element && !more.length, 'City mode’s stage does not hold one row of actions (.dossier-foot).');
+      return {
+        lines: find(element, (e) => e.type === 'output').map((e) => textsOf(renderToStaticMarkup(e)).join('')),
+        buttons: find(element, (e) => e.type === 'button').map((e) => [textsOf(renderToStaticMarkup(e)).join(''), e]),
+      };
+    },
+    { window } = globalThis;
+  for (const [locale, line, again, inspect, read] of [
+    ['en', 'Its model did not load. The rest of the city is here.', 'Load again', 'Inspect building', 'Read on the page'],
+    ['zh', '这座岛的模型没有加载成功，城市其余部分不受影响。', '重新加载', '查看建筑', '在页面中阅读'],
+  ])
+    for (const content of neighbourPlaces) {
+      const gone = foot({ locale, content, missing: true }),
+        there = foot({ locale, content }),
+        [[, button]] = gone.buttons;
+      assert.deepEqual([gone.lines, gone.buttons.map(([text]) => text)], [[line], [again, read]], 'The file of ' + content + ', which did not load, does not say so (' + locale + '), or offers another way on than to load it again.');
+      assert.deepEqual([there.lines, there.buttons.map(([text]) => text)], [[], content === 'sky-island' ? [read] : [inspect, read]], 'The file of ' + content + ' (' + locale + ') says it did not load, though it stands, or has other actions.');
+      let loads = 0;
+      globalThis.window = { location: { reload: () => void loads++ } };
+      button.props.onClick();
+      globalThis.window = window;
+      assert(loads === 1 && !button.props.disabled, '"' + again + '" does not load the page again.');
+    }
+  // (The page hears of it from the town, and leaves Inspect where that was asked for before the island was due.)
+  const page = (await fs.readFile(path.join(root, 'app/page.tsx'), 'utf8')).replace(/\s+/g, '');
+  assert(
+    /onMissing:\(id\)=>\{if\(disposed\)return;setMissing\(\(ids\)=>\[\.\.\.ids,id\]\);if\(buildingForContent\(viewRef\.current\.content\)\?\.id===id\)setInspect\(false\);\}/.test(page) &&
+      page.includes('missing:!!b&&missing.includes(b.id),'),
+    'The page no longer notes which island did not load, or its file is not told (app/page.tsx).',
   );
 }
 // What a screen reader hears of the page's frame. The masthead's mode button has the name it shows, at

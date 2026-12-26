@@ -479,7 +479,7 @@ const turnPieces = [];
 function collectTurn(node) {
   if (
     ts.isFunctionDeclaration(node) &&
-    ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'reset', 'aim', 'elevationAt', 'turnSky', 'skyFile', 'skyPivot'].includes(
+    ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'reset', 'aim', 'elevationAt', 'turnSky', 'skyFile', 'adrift', 'skyPivot'].includes(
       node.name?.text,
     )
   )
@@ -499,7 +499,7 @@ function collectTurn(node) {
   ts.forEachChild(node, collectTurn);
 }
 collectTurn(syntax);
-assert.equal(turnPieces.length, 14, 'The turn check must find every piece it runs.');
+assert.equal(turnPieces.length, 15, 'The turn check must find every piece it runs.');
 const turn = {
   T,
   Math,
@@ -518,6 +518,8 @@ const turn = {
   dt: 1 / 60,
   tween: false,
   focusedIds: [],
+  // (Every island stands.)
+  standing: () => true,
   parkSelected: false,
   autoFocus: false,
   overviewFit: false,
@@ -917,7 +919,7 @@ const laneD3 = {};
 // in one frame; and after + a pinch (one 'start' for the gesture) keeps the zoom the fingers leave
 // at every move, nothing moving once they lift.
 {
-  const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'aim', 'elevationAt', 'cancel', 'align', 'groupFrame', 'fitGroup', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'skyMarks', 'skyFit'],
+  const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'aim', 'elevationAt', 'cancel', 'align', 'groupFrame', 'fitGroup', 'focusSky', 'skyFitZoom', 'skyFile', 'adrift', 'skyPivot', 'skyMarks', 'skyFit'],
     vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_FIT', 'YAW_RATE', 'CITY_MAX_ZOOM'],
     code = [];
   let zoomBody, stepBody;
@@ -977,6 +979,8 @@ const laneD3 = {};
         dt: 1 / 60,
         blend: 1 - Math.exp(-5.5 / 60),
         focusedIds: [],
+        // (Every island stands.)
+        standing: () => true,
         overviewFit: false,
         inspect: null,
         parkSelected: false,
@@ -1087,14 +1091,14 @@ const laneD3 = {};
 {
   const pieces = [];
   const collect = (node) => {
-    if (ts.isFunctionDeclaration(node) && ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'seaNeighbour'].includes(node.name?.text))
+    if (ts.isFunctionDeclaration(node) && ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'skyFile', 'adrift', 'seaNeighbour'].includes(node.name?.text))
       pieces.push(node.getText(syntax).replace(/^export\s+/, ''));
     if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => ['PAN', 'panSubject', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'PANEL_CLEAR', 'CONTROLS_CLEAR', 'SIDE_HUD', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'SEA_NEIGHBOURS'].includes(d.name.getText(syntax))))
       pieces.push(node.getText(syntax).replace(/^export\s+/, ''));
     ts.forEachChild(node, collect);
   };
   collect(syntax);
-  assert.equal(pieces.length, 31, 'The pan and fit check must find every piece it runs.');
+  assert.equal(pieces.length, 33, 'The pan and fit check must find every piece it runs.');
   // Down from 0.45 on wide frames for City mode's overview, which takes in the tropic island as well
   // (resize(): WIDEST, by the frame's shape).
   assert(/controls\.minZoom = width >= height \? WIDEST\.wide : WIDEST\.tall;/.test(source), 'The town\'s widest zoom no longer follows the frame\'s shape.');
@@ -1126,6 +1130,8 @@ const laneD3 = {};
     models: new Map(),
     city: { updateMatrixWorld() {} },
     focusedIds: [],
+    // (Every island stands.)
+    standing: () => true,
     overviewFit: false,
     inspect: null,
     parkSelected: false,
@@ -2742,7 +2748,7 @@ const laneD3 = {};
     // the second cycle at 1440 x 900, then on out). The review's own two gestures, on the desktop and on
     // the phone held sideways, keep it in the island's pocket.
     {
-      const want = ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'skyFile', 'skyPivot', 'turnSky', 'align', 'cancel'],
+      const want = ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'skyFile', 'adrift', 'skyPivot', 'turnSky', 'align', 'cancel'],
         vars = ['PAN', 'panSubject', 'PANEL_CLEAR', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'YAW_RATE', 'SEA_NEIGHBOURS'],
         code = [];
       let pitchSource, wheelSource;
@@ -2814,6 +2820,8 @@ const laneD3 = {};
             dt: 1 / 60,
             blend: 1 - Math.exp(-5.5 / 60),
             focusedIds: ['sky-island'],
+            // (Every island stands.)
+            standing: () => true,
             overviewFit: false,
             inspect: null,
             parkSelected: false,
@@ -2954,7 +2962,7 @@ const laneD3 = {};
     //   free part, no frame moves its silhouette's box further than the turn itself turns it, and once
     //   the bearing has arrived no frame moves it more than half a pixel: no swing, no jump at the end.
     {
-      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks'],
+      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'focusSky', 'skyFitZoom', 'skyFile', 'adrift', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks'],
         vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_FIT', 'YAW_RATE'],
         code = [];
       (function collect(node) {
@@ -2989,6 +2997,8 @@ const laneD3 = {};
           dt: 1 / 60,
           blend: 1 - Math.exp(-5.5 / 60),
           focusedIds: ['sky-island'],
+          // (Every island stands.)
+          standing: () => true,
           overviewFit: false,
           inspect: null,
           parkSelected: false,
@@ -3130,7 +3140,7 @@ const laneD3 = {};
     // - the turn ends on a still view (under half a pixel over the next second) at the visitor's zoom, its
     //   ground point well inside the island's pocket.
     {
-      const want = ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'skyFile', 'skyPivot', 'turnSky', 'align', 'cancel'],
+      const want = ['panRegion', 'holdPan', 'excessAt', 'viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'skyMarks', 'skyFit', 'focusSky', 'skyFitZoom', 'skyReach', 'elevationAt', 'aim', 'skyFile', 'adrift', 'skyPivot', 'turnSky', 'align', 'cancel'],
         vars = ['PAN', 'panSubject', 'PANEL_CLEAR', 'SKY_MARKS', 'SKY_LIFT', 'TOWN_PITCH', 'YAW_RATE', 'SEA_NEIGHBOURS'],
         code = [];
       let pitchSource;
@@ -3192,6 +3202,8 @@ const laneD3 = {};
               dt: 1 / 60,
               blend: 1 - Math.exp(-5.5 / 60),
               focusedIds: ['sky-island'],
+              // (Every island stands.)
+              standing: () => true,
               overviewFit: false,
               inspect: null,
               parkSelected: false,
@@ -3506,7 +3518,7 @@ const laneD3 = {};
       // close in on it (skyShadowWanted on the camera as it stands).
       {
         // (The shadow's half of the sky island's frame step: followIslands, which hides and shows it, is (d)'s.)
-        const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'skyAhead', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'followSky', 'align', 'select', 'skyShadowWanted', 'skyClose', 'bandShare', 'clipToFrame', 'skySettled', 'skyWide', 'skyHolds', 'skyViews', 'keyAt', 'skyWideBox', 'sunBoxHolds', 'sunReach', 'eachLandSeen', 'lightAxes', 'seaNeighbour'],
+        const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'adrift', 'skyPivot', 'turnSky', 'skyAhead', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'followSky', 'align', 'select', 'skyShadowWanted', 'skyClose', 'bandShare', 'clipToFrame', 'skySettled', 'skyWide', 'skyHolds', 'skyViews', 'keyAt', 'skyWideBox', 'sunBoxHolds', 'sunReach', 'eachLandSeen', 'lightAxes', 'seaNeighbour'],
           vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'SEA_NEIGHBOURS', 'YAW_RATE', 'SKY_SHADOW', 'TOWN_WATERLINE', 'LAND_MARKS', '[rockX, rockZ]', 'ahead', 'UP', 'AIRPORT_FIT', 'SKY_WIDE', 'TOWN_LAND', 'SKY_TIGHT', 'skyStillAt'],
           code = [];
         let pitchSource;
@@ -3575,6 +3587,8 @@ const laneD3 = {};
               dt: 1 / 60,
               blend: 1 - Math.exp(-5.5 / 60),
               focusedIds: [],
+              // (Every island stands.)
+              standing: () => true,
               overviewFit: false,
               inspect: null,
               parkSelected: false,
@@ -3918,7 +3932,7 @@ const laneD3 = {};
     //   own hand on the map, or an island that could not be built lets them go. The reading page's own
     //   framing calls never wait.
     {
-      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize', 'seaNeighbour', 'admitIslands', 'dissolve', 'release', 'patient', 'without', 'mayWait'],
+      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'adrift', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize', 'seaNeighbour', 'admitIslands', 'arrived', 'dissolve', 'release', 'patient', 'without', 'mayWait'],
         vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'SEA_NEIGHBOURS', 'settling', 'SIDE_HUD', 'CONTROLS_CLEAR', 'awaited', 'onTheSea', 'neighbours', 'wouldShow', 'ready', 'visitorWaits', 'FRAMING', 'DISSOLVE_MS', 'ISLANDS_WAIT_MS'],
         methods = ['setYaw', 'setFrameShift', 'zoom', 'focusPark', 'rotate'],
         code = [];
@@ -3956,8 +3970,9 @@ const laneD3 = {};
         // The pictures laid over the canvas for the islands to fade in under (dissolve): each with what
         // the frame it was taken of showed, whether it is still there, and what ends it.
         pictures = [],
-        // What the scene reports of an island that could not be built (without).
+        // What the scene reports of an island that could not be built, and tells the page (without).
         reported = [],
+        told = [],
         patience = [],
         picture = () => {
           const it = { style: {}, on: false, of: null, getContext: () => ({ drawImage: (from) => (it.of = from === sky.renderer.domElement && [sky.skyShown, ...run.sea.map((n) => n.shown)]) }), remove: () => (it.on = false) };
@@ -4090,6 +4105,8 @@ const laneD3 = {};
           // (The one timer here: how long a view waits for the islands.)
           window: { setTimeout: (over, ms) => patience.push({ over, ms }) },
           console: { error: (error) => reported.push(error) },
+          options: { onMissing: (id) => told.push(id) },
+          studyDue: null,
           // (City mode's gestures, which don't wait: check-opening.)
           setHands() {},
           inViewport: true,
@@ -4098,7 +4115,7 @@ const laneD3 = {};
           panLast: new T.Vector3(),
         },
         run = runInNewContext(
-          `${ts.transpileModule([...code, seaSource, turning, glideSource, pitchSource].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ sea, followPanel, turnStep, glideStep, pitchStep, align, followIslands, followSky, reset, select, focusBuildings, cancel, resize, overview, setYaw, setFrameShift, zoomBy, focusPark, aim, rotate, fitFocused, admitIslands, dissolve, release, patient, visitorWaits, awaited, landed, missing, kept, without, afresh() { [overdue, waitTimer] = [false, 0]; } })`,
+          `${ts.transpileModule([...code, seaSource, turning, glideSource, pitchSource].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ sea, followPanel, turnStep, glideStep, pitchStep, align, followIslands, followSky, reset, select, focusBuildings, cancel, resize, overview, setYaw, setFrameShift, zoomBy, focusPark, aim, rotate, fitFocused, admitIslands, dissolve, release, patient, visitorWaits, awaited, landed, missing, kept, without, islandMarks, afresh() { [overdue, waitTimer] = [false, 0]; } })`,
           sky,
         ),
         tropicTurns = { count: 0 },
@@ -4855,6 +4872,68 @@ const laneD3 = {};
         settle();
         for (const id of all) run.landed.add(id);
         fadeIn('Once the islands stand after all');
+        // The file of an island that isn't there has the whole town in view beside it, from every side, not the
+        // open sea where the island belongs: for good where it could not be built; and where it is long in
+        // coming until it stands. Then it fades in, and once it has, the view goes to it as if it had been
+        // there all along, but not if the visitor has the map in hand by now.
+        for (const [i, id] of all.entries()) {
+          const inFile = () => {
+              calls.setYaw(plan.chapterBearings[id]);
+              calls.select(id);
+              calls.setFrameShift(492 / 2880);
+              settle();
+            },
+            framed = () => [sky.camera.zoom, ...sky.controls.target.toArray()],
+            // (To a hundredth of a unit, where a glide ends.)
+            alike = (a, b) => a.every((v, n) => Math.abs(v - b[n]) < 0.01),
+            theTown = (label) => {
+              inFile();
+              for (let k = 0; k <= 4; k++) {
+                if (k) run.rotate();
+                settle();
+                assert(seen(run.islandMarks).share > 0.999 && Math.abs(sky.pitch) < 1e-3 && !inScene()[i], `${label}, Rotate pressed ${k} times, its file does not show the whole town.`);
+              }
+            },
+            late = () => {
+              begin();
+              city();
+              patience[0].over();
+              theTown(`${id} still to come`);
+            };
+          begin();
+          for (const it of all) run.landed.add(it);
+          settle();
+          city();
+          inFile();
+          const there = framed();
+          assert(inScene()[i] && seen(run.islandMarks).share < 0.99, `With ${id} there, its file shows the whole town as well: the check looks at nothing.`);
+          late();
+          const town = framed();
+          for (const it of all) run.landed.add(it);
+          const picture = fadeIn(`${id} come late, its file open`);
+          assert(alike(framed(), town), `The camera sets off for ${id} while it fades in.`);
+          picture.over();
+          settle();
+          assert(alike(framed(), there), `Come late, ${id} is not framed in its own file as it would have been.`);
+          late();
+          run.cancel();
+          dragToward(plan.park.x, plan.park.z, 0.5);
+          step();
+          const held = framed();
+          for (const it of all) run.landed.add(it);
+          for (let f = 0; f < 3; f++) step();
+          pictures.at(-1).over();
+          settle();
+          assert(inScene()[i] && alike(framed(), held), `${id} come late takes the map out of the visitor's hand.`);
+          begin();
+          run.without(id, 'no memory');
+          for (const it of all) if (it !== id) run.landed.add(it);
+          settle();
+          city();
+          theTown(`${id} missing`);
+          assert(told.splice(0).join() === id && reported.splice(0).length === 1, `The page is not told, or not once, that ${id} is missing.`);
+        }
+        run.missing.clear();
         // The reading page's own framing never waits.
         begin();
         calls.focusBuildings([...plan.chapterSubjects.people]);
@@ -4865,7 +4944,7 @@ const laneD3 = {};
           begin();
           city();
           run.without(id, 'no memory');
-          assert(run.kept.length && !sky.cityMode && reported.splice(0).join() === 'no memory', `Without ${id}, City mode doesn't wait for the other islands, or nothing is said of it.`);
+          assert(run.kept.length && !sky.cityMode && reported.splice(0).join() === 'no memory' && told.splice(0).join() === id, `Without ${id}, City mode doesn't wait for the other islands, or nothing is said of it.`);
           for (const it of all) if (it !== id) run.landed.add(it);
           settle();
           assert(!run.kept.length && sky.cityMode && !run.awaited.size && inScene().join() === all.map((it) => it !== id).join(), `${id} could not be built: City mode still waits for it, or shows it, or not the others.`);
@@ -4883,7 +4962,7 @@ const laneD3 = {};
       // only then landed; and none of it before the town's own lights stand. The one that waits (the zoo:
       // check-town holds which it is) is not begun before the town is on screen, however long that takes;
       // but at once where the page opens with them all, or where nobody looks. Its code is a file of its own:
-      // it is built when that is here, and the town does without it if it never comes.
+      // it is built when that is here, and the town does without it if that fails, or has not come in 20 s.
       {
         const code = [];
         (function collect(node) {
@@ -4892,8 +4971,9 @@ const laneD3 = {};
           ts.forEachChild(node, collect);
         })(syntax);
         const opens = ts.createSourceFile('city-opening.ts', await fs.readFile(path.join(root, 'app/city-opening.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
-        for (const s of opens.statements) if (ts.isFunctionDeclaration(s) && s.name?.text === 'arrival') code.push(s.getText(opens).replace(/^export /, ''));
-        assert.equal(code.length, 5, 'The check of how the islands are raised must find raiseIslands, raiseIsland, without, shows and arrival.');
+        for (const s of opens.statements)
+          if ((ts.isFunctionDeclaration(s) && s.name?.text === 'arrival') || (ts.isVariableStatement(s) && ['FAR', 'WAITING', 'LONGEST_ARRIVAL'].includes(s.declarationList.declarations[0].name.getText(opens)))) code.push(s.getText(opens).replace(/^export /, ''));
+        assert.equal(code.length, 8, 'The check of how the islands are raised must find raiseIslands, raiseIsland, without, shows, arrival and its three words.');
         const ids = ['sky-island', ...seas.map((n) => n.id)];
         // (And each is looked for in its own place: `neighbours`, what of it can show and which frames hide it.)
         let table;
@@ -4935,8 +5015,11 @@ const laneD3 = {};
               world = {
                 model: { later: ids.map(place) },
                 neighbours: Object.fromEntries(ids.map((id) => [id, {}])),
-                options: {},
-                WAITING: 'waiting',
+                options: { onMissing: (id) => told.push(`the page knows of ${id}`) },
+                // (Each look at the clock is one of inSlices' at what is on the line, 50 ms after the last.)
+                performance: { now: () => (world.clock += world.pace) },
+                clock: 0,
+                pace: 50,
                 console: { error: ({ message }) => told.push(message) },
                 awaited: new Set(ids),
                 missing: new Set(),
@@ -4960,11 +5043,11 @@ const laneD3 = {};
                 ...now,
               },
               steps = runInNewContext(`${text};raiseIslands()`, world),
-              /** So many steps on: whether the last of them only waited. */
+              /** So many steps on: what the last of them waited for, if it only waited. */
               on = (n = 60) => {
                 let step;
                 for (let k = 0; k < n; k++) step = steps.next();
-                return step.value === 'waiting';
+                return step.value;
               };
             return { told, world, on, file };
           },
@@ -4972,23 +5055,38 @@ const laneD3 = {};
           two = ids.slice(0, 2).flatMap(all),
           order = [...two, 'zoo sent for', ...all(ids[2]), `lamps for ${ids.length}`];
         const opening = raise();
-        assert(opening.on(600), 'Before the town is on screen the raising of the islands does not wait.');
+        assert.equal(opening.on(600), 'waiting', 'Before the town is on screen the raising of the islands does not wait.');
         assert.deepEqual(opening.told, two, 'Before the town is on screen something of the zoo is begun, or the first two islands are not raised one after the other.');
         opening.world.skyKnown = true;
-        assert(opening.on(), 'The zoo is begun before the first frame is drawn.');
+        assert.equal(opening.on(), 'waiting', 'The zoo is begun before the first frame is drawn.');
         assert.deepEqual(opening.told, two, 'The zoo is begun before the first frame is drawn.');
         opening.world.frameIndex = 1;
-        assert(opening.on(600), 'The zoo is built before its code is here.');
+        assert.equal(opening.on(300), 'far', 'The zoo is built before its code is here, or its file is looked for as if it were a few milliseconds away.');
         assert.deepEqual(opening.told, [...two, 'zoo sent for'], 'The zoo is built before its code is here, or its code is not sent for.');
+        assert(opening.world.onTheLine, 'The lamps\' shaders wait for a file that is still on the line.');
         opening.file.came();
         opening.on();
+        assert(!opening.world.onTheLine, 'The lamps\' shaders don\'t wait for an island whose file is here.');
         assert.deepEqual(opening.told, order, 'Once the town is on screen and its code is here, the zoo is not built, compiled, handed over and landed after the others, the lamps\' shaders last.');
         const without = raise({ skyKnown: true, frameIndex: 1, inViewport: false });
         without.on();
         without.file.failed(new Error('offline'));
         without.on();
-        assert.deepEqual(without.told, [...two, 'zoo sent for', 'offline', 'no more waiting', 'lamps for 2'], 'Where the zoo\'s code never comes, the town does not go on without it, or says so more than once.');
-        assert(!without.world.awaited.size && [...without.world.missing].join() === 'cuy-island', 'Where the zoo\'s code never comes, the page goes on waiting for it.');
+        assert.deepEqual(without.told, [...two, 'zoo sent for', 'offline', 'the page knows of cuy-island', 'no more waiting', 'lamps for 2'], 'Where the zoo\'s code fails, the town does not go on without it, or says so more than once.');
+        assert(!without.world.awaited.size && [...without.world.missing].join() === 'cuy-island' && !without.world.onTheLine, 'Where the zoo\'s code fails, the page goes on waiting for it.');
+        // (A file that says nothing at all has failed once it has been waited for 20 s: of the page's own time, not of a night the tab slept through.)
+        const silent = raise({ skyKnown: true, frameIndex: 1, inViewport: false });
+        silent.on();
+        const before = silent.world.clock;
+        silent.world.pace = 1000 * 60 * 60;
+        silent.on(10);
+        const night = silent.world.clock - before;
+        silent.world.pace = 50;
+        for (let k = 0; k < 1000 && silent.on(1) === 'far'; k++);
+        const awake = (silent.world.clock - night) / 1000;
+        assert(awake > 18 && awake < 21, `A file that says nothing is waited for ${awake.toFixed(1)} s.`);
+        silent.on();
+        assert.deepEqual(silent.told, [...two, 'zoo sent for', 'A file has not come in 20 s.', 'the page knows of cuy-island', 'no more waiting', 'lamps for 2'], 'Where the zoo\'s code never comes, the town does not go on without it, or does not say so.');
         for (const [why, now] of [['the page opens with them all', { options: { neighbours: () => true } }], ['the tab is hidden', { skyKnown: true, document: { hidden: true } }], ['the stage is scrolled away', { skyKnown: true, inViewport: false }]]) {
           const { told, on, file } = raise(now);
           on();
@@ -4996,22 +5094,47 @@ const laneD3 = {};
           on();
           assert.deepEqual(told, order, `The islands are not all raised at once where ${why}.`);
         }
-        // (And the zoo's file, dropped by the line, is asked for once more at the zoo's turn; once it is here, never again.)
+        // (And the zoo's file, dropped by the line, is asked for once more a second later, under another address: its
+        // own, `?again` after it, for Safari never asks again for one that failed under the same. Once it is here,
+        // or has failed twice, it is asked for no more.)
         const town = ts.createSourceFile('town-build.ts', await fs.readFile(path.join(root, 'app/town-build.ts'), 'utf8'), ts.ScriptTarget.Latest, true),
           fetches = town.statements.find((n) => ts.isVariableStatement(n) && n.declarationList.declarations.some((d) => d.name.getText(town) === 'fetchZoo')).getText(town);
         assert(fetches.includes("import('./cuy-zoo')"), "fetchZoo does not import the zoo's code.");
-        let tries = 0;
-        const fetchZoo = runInNewContext(`${ts.transpileModule(fetches.replace(/^export /, '').replace("import('./cuy-zoo')", 'line()'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};fetchZoo`, {
-          zoo: undefined,
-          fetching: undefined,
-          line: () => (tries++ ? Promise.resolve({}) : Promise.reject(new Error('dropped'))),
-        });
-        await assert.rejects(fetchZoo(), /dropped/, 'A failure of the zoo\'s file goes unsaid.');
-        await fetchZoo().catch(() => assert.fail('The zoo\'s file, dropped by the line once, is not asked for again.'));
-        await Promise.all([fetchZoo(), fetchZoo()]);
-        assert.equal(tries, 2, 'The zoo\'s file is asked for again when it is here.');
+        const sender = (...answers) => {
+          const asked = [],
+            waited = [],
+            answer = (what) => {
+              asked.push(what);
+              const { [asked.length - 1]: file } = answers;
+              return file ? Promise.resolve(file) : Promise.reject(new Error('dropped'));
+            };
+          return {
+            asked,
+            waited,
+            fetchZoo: runInNewContext(`${ts.transpileModule(fetches.replace(/^export /, '').replace("import('./cuy-zoo')", "line('cuy-zoo')").replace(/import\((\/\*.*?\*\/)? */, 'line('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};fetchZoo`, {
+              zoo: undefined,
+              fetching: undefined,
+              line: answer,
+              // (The preload that the build puts into the page with the import: check-pages.)
+              document: { querySelector: (what) => (what === 'link[href*="/cuy-zoo"]' ? { href: 'https://liugate.uk/assets/cuy-zoo-B_2-c.js' } : null) },
+              setTimeout: (run, ms) => (waited.push(ms), run()),
+            }),
+          };
+        };
+        const healthy = sender({}),
+          dropped = sender(null, {}),
+          gone = sender(null, null, {});
+        await Promise.all([healthy.fetchZoo(), healthy.fetchZoo()]);
+        await healthy.fetchZoo();
+        assert.deepEqual(healthy.asked, ['cuy-zoo'], 'The zoo\'s file is asked for again when it is here.');
+        await dropped.fetchZoo().catch(() => assert.fail('The zoo\'s file, dropped by the line once, is not asked for again.'));
+        await dropped.fetchZoo();
+        assert.deepEqual(dropped.asked, ['cuy-zoo', 'https://liugate.uk/assets/cuy-zoo-B_2-c.js?again'], 'The zoo\'s file, dropped by the line, is not asked for once more under another address of its own.');
+        assert(dropped.waited.length === 1 && dropped.waited[0] >= 500 && dropped.waited[0] <= 2000, 'The zoo\'s file is asked for again at once, on a line that has just dropped it.');
+        for (let k = 0; k < 2; k++) await assert.rejects(gone.fetchZoo(), /dropped/, 'A failure of the zoo\'s file goes unsaid.');
+        assert.equal(gone.asked.length, 2, 'The zoo\'s file is asked for again after it has failed twice.');
         const unlit = raise({ ready: false, options: { neighbours: () => true } });
-        assert(unlit.on() && unlit.told.join() === [`${ids[0]} begun`, `${ids[0]} built`].join(), 'An island is compiled in lights that are not the town\'s.');
+        assert(unlit.on() === 'waiting' && unlit.told.join() === [`${ids[0]} begun`, `${ids[0]} built`].join(), 'An island is compiled in lights that are not the town\'s.');
       }
       tropicNav.hero = `not shown before they stand (${waits.frames} frames of City mode without them; ${waits.calls} calls kept for them; faded in at ${waits.fades.join(', ')}), hidden in the opening view (it would stand in ${tropicIn.length} of 13 opening frames: ${tropicIn.join(', ')}) and the last shot until the visitor pans or zooms them, shown in City mode and Inspect, its land shown and hidden with it and its shadow drawn again in that frame (${tropicTurns.count} times), and never taken away in view: ${worst.glides - glidesBefore} glides from its file, from About panned to it and from the opening view dragged toward it, ${tropicWorst.gone} goings (${tropicWorst.unseen} where none of it was drawn the frame before${tropicWorst.gone > tropicWorst.unseen ? `, ${tropicWorst.gone - tropicWorst.unseen} out of view as the camera moved, ${tropicWorst.went.toFixed(1)} px of it in the frame at most` : ''}), kept at rest through ${tropicWorst.drifts} drift frames where a glide left it in view (${kept.join(', ')}); the + button in the opening view ${plus.join(', ')}`;
     }

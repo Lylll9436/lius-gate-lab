@@ -15,6 +15,7 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Route,
   Sun,
@@ -53,6 +54,8 @@ export type StageController = {
   skyMode: SkyMode;
   rain: boolean;
   inspect: boolean;
+  /** The open file's island did not load: the town stands without it. */
+  missing: boolean;
   tour: number;
   plan: boolean;
   /** Plan view: the district in focus, or null for all four alike. */
@@ -132,7 +135,8 @@ export function CityStage({
     wasDirectory.current = directoryOpen;
   }, [directoryOpen]);
   // Inspect takes the focus to its way back (its own button is disabled under it), and leaving
-  // it from that way back (the button, Escape) gives the focus back to Inspect.
+  // it from that way back (the button, Escape) gives the focus back to Inspect (Load again by then,
+  // where the island did not come after all).
   const inspecting = explore && ctl.inspect,
     wasInspecting = useRef(inspecting),
     backButton = useRef<HTMLButtonElement>(null),
@@ -526,15 +530,25 @@ export function CityStage({
               />
             </div>
             <div className="dossier-foot">
+              {/* A neighbour's island that did not load: there is nothing to inspect, and the same
+                  button loads the page again. */}
+              {ctl.missing && (
+                <output>
+                  {tr(
+                    'Its model did not load. The rest of the city is here.',
+                    '这座岛的模型没有加载成功，城市其余部分不受影响。',
+                  )}
+                </output>
+              )}
               {/* The sky island has no Inspect: its copy would stand on the floor by its rock's tip. */}
-              {b && b.model !== 'sky' && (
+              {b && (ctl.missing || b.model !== 'sky') && (
                 <button
                   ref={inspectButton}
-                  onClick={ctl.inspectBuilding}
+                  onClick={ctl.missing ? () => window.location.reload() : ctl.inspectBuilding}
                   disabled={!ctl.ready || ctl.inspect}
                 >
-                  <Box size={15} />
-                  {tr('Inspect building', '查看建筑')}
+                  {ctl.missing ? <RefreshCw size={15} /> : <Box size={15} />}
+                  {ctl.missing ? tr('Load again', '重新加载') : tr('Inspect building', '查看建筑')}
                 </button>
               )}
               {people.some((p) => p.id === ctl.content) && null}

@@ -30,6 +30,13 @@ const SLICE = 7;
  * stepwise work to get there): the slice ends with it, and the next one comes a few milliseconds later.
  */
 export const WAITING = 'waiting';
+/**
+ * The same for what may be seconds away, or never come (a file, on the line): the next slice comes
+ * FAR_LOOK ms later, by a timer, in a hidden tab too. Looked at like the rest, it would wake a phone two
+ * hundred times a second, and have a hidden tab, where every look is a fresh task, never rest at all.
+ */
+export const FAR = 'far';
+const FAR_LOOK = 50;
 
 /**
  * Once the page has drawn its own first frames, its glass panels with them (in a tab that draws none, at
@@ -74,10 +81,12 @@ export async function inSlices<R>(steps: Steps<R>, options: Slices = {}): Promis
     }
     let step;
     do step = steps.next();
-    while (!step.done && step.value !== WAITING && performance.now() < until);
+    while (!step.done && step.value !== WAITING && step.value !== FAR && performance.now() < until);
     spent?.(performance.now() - from);
     if (step.done) return step.value;
-    if (step.value === WAITING) await moment(4);
+    // (While other work goes on beside it, the wait keeps to that one's pace.)
+    if (step.value === FAR && !aside) await new Promise<void>((resolve) => window.setTimeout(resolve, FAR_LOOK));
+    else if (step.value === FAR || step.value === WAITING) await moment(4);
   }
 }
 
@@ -196,14 +205,25 @@ export function* gpuThrough(renderer: T.WebGLRenderer, limit?: number, patience?
   while (!through()) yield WAITING;
 }
 
-/** The same for what comes over the line (a file): done once it is here, and failed as it failed. */
+/** How long a file is waited for (ms). The town's code, five times as much as the zoo's, came over the same line just before: what takes longer than this is not coming. */
+const LONGEST_ARRIVAL = 20000;
+/** The same for what comes over the line (a file): done once it is here; failed as it failed, or once it has been waited for long enough (LONGEST_ARRIVAL). */
 export function* arrival(coming: Promise<unknown>): Steps {
-  let end: { error?: unknown } | undefined;
+  let end: { error?: unknown } | undefined,
+    left = LONGEST_ARRIVAL,
+    looked = performance.now();
   coming.then(
     () => (end = {}),
     (error) => (end = { error }),
   );
-  while (!end) yield WAITING;
+  while (!end) {
+    const now = performance.now();
+    // (A long time between two looks is no waiting: the page had other work, or slept.)
+    left -= Math.min(now - looked, 100);
+    looked = now;
+    if (left < 0) throw new Error(`A file has not come in ${LONGEST_ARRIVAL / 1000} s.`);
+    yield FAR;
+  }
   if ('error' in end) throw end.error;
 }
 

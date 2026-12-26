@@ -157,15 +157,22 @@ export type Town = ReturnType<typeof buildTown>;
 
 /** The zoo's own code (cuy-zoo), once it is here. */
 let zoo: typeof import('./cuy-zoo') | undefined, fetching: Promise<void> | undefined;
-/** Fetches it, once (and once more for the next that asks, where the line dropped it): before the zoo is built, one of the neighbour islands or in a town built all at once. */
+/**
+ * Fetches it, before the zoo is built (one of the neighbour islands, or in a town built all at once): once,
+ * and where the line drops it, once more a second later. That is under another address: Safari keeps a file
+ * that failed as failed under its own, and never asks for it again. (Its own is the one of the preload that
+ * the build puts into the page with the import. Safari lists no file that was cut half way among the page's
+ * requests.)
+ */
 export const fetchZoo = () =>
-  (fetching ??= import('./cuy-zoo').then(
-    (code) => void (zoo = code),
-    (error) => {
-      fetching = undefined;
-      throw error;
-    },
-  ));
+  (fetching ??= import('./cuy-zoo')
+    .catch(async (error) => {
+      const file = document.querySelector<HTMLLinkElement>('link[href*="/cuy-zoo"]');
+      if (!file) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      return import(/* @vite-ignore */ `${file.href}?again`) as Promise<typeof import('./cuy-zoo')>;
+    })
+    .then((code) => void (zoo = code)));
 
 /** The whole town at once, its neighbour islands in it (the checks, and anything that cannot wait), when the zoo's code is here (fetchZoo). */
 export function buildTown(options: TownOptions = {}) {

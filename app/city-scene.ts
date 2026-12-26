@@ -53,6 +53,8 @@ export type CityOptions = {
    * nothing), and with false once it is back.
    */
   onLost?: (lost: boolean) => void;
+  /** A neighbour island could not be built, or its code did not come: the town stands without it. */
+  onMissing?: (id: BuildingId) => void;
   /** The sky's night (0 to 1) as the town opens, for the shaders of its first frame: day if omitted. */
   night?: () => number;
   /**
@@ -1799,7 +1801,7 @@ export async function createCity(
    * framed at its own pitch: focusSky.)
    */
   function aim(zoom = targetZoom) {
-    if (!(focusedIds.length === 1 && focusedIds[0] === 'sky-island' && !overviewFit && !inspect && !parkSelected)) return 0;
+    if (!skyFile()) return 0;
     const fit = skyFitZoom(),
       short = 1 - T.MathUtils.smoothstep(fit, SKY_CLOSE[0], SKY_CLOSE[1]);
     return Math.max(T.MathUtils.smoothstep(zoom, SKY_CLOSE[0], SKY_CLOSE[1]), short * T.MathUtils.smoothstep(zoom, (fit * SKY_CLOSE[0]) / SKY_CLOSE[1], fit));
@@ -2181,7 +2183,7 @@ export async function createCity(
     tween = true;
   }
   function fitFocused() {
-    if (overviewFit) {
+    if (overviewFit || adrift()) {
       fitOverview();
       return;
     }
@@ -2394,9 +2396,17 @@ export async function createCity(
   function skyFitZoom() {
     return groupFrame(SKY_FIT, 0.7, 2.6, panelEdge, 1).zoom;
   }
-  /** Whether the view is the sky island's own file: the island framed alone, or panned and zoomed about since (as aim() has it). */
+  /** Whether the view is the sky island's own file: the island framed alone, or panned and zoomed about since. */
   function skyFile() {
-    return focusedIds.length === 1 && focusedIds[0] === 'sky-island' && !overviewFit && !inspect && !parkSelected;
+    return focusedIds.length === 1 && focusedIds[0] === 'sky-island' && !overviewFit && !inspect && !parkSelected && !adrift();
+  }
+  /**
+   * Whether the file open is of an island that isn't in the town: one the views wait for no longer (mayWait),
+   * or that could not be built (without). Where it belongs there is only open sea, so its file has the town in
+   * view (fitFocused), until it stands (arrived).
+   */
+  function adrift() {
+    return focusedIds.length === 1 && !standing(focusedIds[0]);
   }
   /**
    * What the sky island's own file turns about: the point at the height of the island's own middle
@@ -3392,8 +3402,8 @@ export async function createCity(
   let warmTimer = 0;
   async function warmLighting() {
     const steps = (function* (): Steps {
-      // (The islands come first: they are on their way to being seen.)
-      while (awaited.size > landed.size) yield WAITING;
+      // (The islands come first: they are on their way to being seen. But not one that is still on the line.)
+      while (awaited.size > landed.size && !onTheLine) yield WAITING;
       yield* lightings([scene]);
     })();
     await inSlices(steps, { pause: () => breathe(() => false), stop: () => disposed, spent: lend });
@@ -3434,7 +3444,7 @@ export async function createCity(
     landed = new Set<LaterId>(),
     missing = new Set<BuildingId>(),
     kept: { name: (typeof FRAMING)[number]; call: () => void }[] = [],
-    standing = (id: LaterId) => !awaited.has(id) && !missing.has(id);
+    standing = (id: BuildingId) => !awaited.has(id) && !missing.has(id);
   /**
    * Each of them as the scene knows it: the frames that hide it (islandHidden's `hides`), what of it can
    * show (`seen`, and the `pool` it lays on the sea; `edge`: the px of either that count, as in
@@ -3475,7 +3485,9 @@ export async function createCity(
     overdue = false,
     waitTimer = 0,
     // The building Inspect was asked for before its island stood (enter).
-    studyDue: BuildingId | null = null;
+    studyDue: BuildingId | null = null,
+    // The island whose turn it is waits for its code (raiseIsland).
+    onTheLine = false;
   /** Whether the town is on screen (or nobody looks). */
   const shows = () => skyKnown && (frameIndex > 0 || document.hidden || !inViewport);
   /**
@@ -3505,7 +3517,14 @@ export async function createCity(
    */
   function* raiseIsland({ id, waits, code, build }: (typeof model.later)[number]): Steps<T.Object3D[]> {
     while (waits && !shows() && !options.neighbours?.()) yield WAITING;
-    if (code) yield* arrival(code());
+    if (code) {
+      onTheLine = true;
+      try {
+        yield* arrival(code());
+      } finally {
+        onTheLine = false;
+      }
+    }
     const built = yield* build();
     city.add(...built.groups);
     for (const g of built.groups) g.updateMatrixWorld(true);
@@ -3538,12 +3557,18 @@ export async function createCity(
     yield;
     return built.groups;
   }
-  /** An island that could not be built: the town does without it, and nothing waits for it any longer. */
+  /** An island that could not be built: the town does without it, nothing waits for it any longer, and the page says so. */
   function without(id: LaterId, error: unknown) {
     console.error(error);
     awaited.delete(id);
     missing.add(id);
+    if (studyDue === id) studyDue = null;
+    options.onMissing?.(id);
     if (!awaited.size) release();
+  }
+  /** An island has come into the town: if its file is the one open, which had the town in view until now (adrift), the view goes to it. */
+  function arrived(id: LaterId) {
+    if (autoFocus && focusedIds.length === 1 && focusedIds[0] === id) fitFocused();
   }
   /**
    * The islands that have landed come into the town, each in a frame that doesn't show it come: while
@@ -3573,6 +3598,7 @@ export async function createCity(
       if (!unseen && !inHand && !setOff && wouldShow(id)) continue;
       landed.delete(id);
       awaited.delete(id);
+      arrived(id);
     }
     if (!awaited.size) release();
   }
@@ -3584,10 +3610,13 @@ export async function createCity(
    */
   function dissolve() {
     const last = document.createElement('canvas'),
+      come = [...landed],
       over = () => {
         last.remove();
         veil = null;
-        if (!disposed && !awaited.size) release();
+        if (disposed) return;
+        if (!awaited.size) release();
+        for (const id of come) arrived(id);
       };
     last.width = renderer.domElement.width;
     last.height = renderer.domElement.height;
@@ -3596,7 +3625,7 @@ export async function createCity(
     container.appendChild(last);
     veil = last.animate({ opacity: [1, 0] }, DISSOLVE_MS);
     veil.finished.then(over, over);
-    for (const id of landed) awaited.delete(id);
+    for (const id of come) awaited.delete(id);
     landed.clear();
     if (kept[0]?.name === 'setCityMode') kept.shift()!.call();
   }

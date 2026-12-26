@@ -285,7 +285,7 @@ globalThis.stand = {
     models.clear();
     for (const [id, model] of alone.models) models.set(id, model);
     animated.splice(0, Infinity, ...alone.animated);
-    return { ...town, later: town.later.map((place) => ({ ...place, build: () => island(place.id, place.build) })) };
+    return { ...town, later: town.later.map((place) => ({ ...place, code: place.code && (() => (page.file ?? ((own) => own()))(place.code)), build: () => island(place.id, place.build) })) };
   },
   rehearse: (own, ...given) => (page.rehearse ?? own)(...given),
 };
@@ -302,16 +302,17 @@ const NOON = { night: 0, elevation: 40, azimuth: 180, hours: 12 },
  * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`).
  * `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what some do (no parallel
  * compile, no idle callback), `loads` when one that holds its timers back until the page has loaded lets
- * them go (ms), `islands` and `rehearse` what goes wrong with those.
+ * them go (ms), `islands` and `rehearse` what goes wrong with those, `file` how the zoo's own file comes
+ * (given what fetches it; at once, if omitted).
  */
-function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0, islands = {}, rehearse } = {}) {
-  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
+function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0, islands = {}, rehearse, file } = {}) {
+  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse, file });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
     mount = new Part('div').appendChild(new Part('div')),
-    it = { mount, city, api: null, failed: null, at: 0 };
-  createCity(mount, () => {}, () => {}, { night: () => 0, neighbours: () => it.city }).then(
+    it = { mount, city, api: null, failed: null, at: 0, missing: [] };
+  createCity(mount, () => {}, () => {}, { night: () => 0, neighbours: () => it.city, onMissing: (id) => it.missing.push(id) }).then(
     (api) => Object.assign(it, { api, at: page.clock - began }),
     (error) => (it.failed = error),
   );
@@ -513,6 +514,7 @@ for (const id of ISLANDS)
       await pass(3000);
       const shown = it.shown();
       assert.deepEqual(shown, ISLANDS.filter((other) => other !== id), `In City mode, ${shown.includes(id) ? 'the island that failed is shown' : 'others are missing as well'}.`);
+      assert.deepEqual(it.missing, [id], 'The page is not told which island is missing, or not once.');
       await it.leaves(1);
       return at;
     });
@@ -625,6 +627,79 @@ for (const city of [false, true])
     await it.leaves();
     return `the view waits ${(waited / 1000).toFixed(1)} s`;
   });
+// The zoo's code is a file of its own, and a file may be late, or fail, or say nothing at all. No view waits for
+// it longer than for an island. While it is on the line the page looks for it some twenty times a second, not
+// every few milliseconds, nor, in a tab put away, as often as it can. The zoo's own file has the whole town in
+// view until the zoo stands; where it does not come the page is told so, once, after 20 s at the latest.
+const LINE = {
+  'says nothing': [Infinity, 20],
+  'is 6 s late': [6000],
+  'fails at once': [0, 0],
+  'fails after 4 s': [4000, 4],
+};
+for (const [how, [ms, missed]] of Object.entries(LINE))
+  for (const city of [false, true])
+    await check(`the zoo's file ${how}, ${city ? 'by the address of its own' : 'on the reading page'}`, async () => {
+      const reading = visit();
+      await reading.opens(5000);
+      await reading.leaves();
+      let sent = 0;
+      const it = visit({
+          city,
+          file: (own) =>
+            (it.coming ??= new Promise((come, fail) => {
+              sent = page.clock;
+              if (ms < Infinity) later('task', page.clock + ms, () => (missed === undefined ? own().then(come, fail) : fail(new Error('The line drops the file.'))));
+            })),
+        }),
+        { state } = it,
+        at = await it.opens(6000),
+        { camera } = globalThis.__city,
+        inFile = () => {
+          it.api.setCityMode(true);
+          it.api.select('cuy-island');
+        };
+      assert(sent || !city, 'By an address in the city the file is not sent for as the page opens.');
+      if (city) assert(it.at - reading.at < 2700, `The town waits ${((it.at - reading.at) / 1000).toFixed(1)} s for the zoo's file.`);
+      else {
+        assert(await goOn(() => sent, 1000), 'On the reading page the file is not sent for as the town shows.');
+        await goOn(() => !state().awaited.includes('tropic-island'), 5000);
+      }
+      const asked = page.clock;
+      inFile();
+      await goOn(() => !state().kept, 5000);
+      assert(page.clock - asked < 2700 && !state().kept, `Its file waits ${((page.clock - asked) / 1000).toFixed(1)} s for the zoo.`);
+      if (ms >= 6000) {
+        await pass(1500);
+        assert(state().awaited.join() === 'cuy-island' && camera.zoom < 0.7, `The zoo not there yet, its file shows the sea where it belongs, or the town no better (zoom ${camera.zoom.toFixed(2)}).`);
+      }
+      if (ms === Infinity) {
+        // (The lamps' shaders, which do not wait for it, are made ready by then: what runs is the frames, and the wait.)
+        await pass(4000);
+        for (const hidden of [false, true]) {
+          page.hidden = hidden;
+          const { turn } = page;
+          await pass(1000);
+          const looks = page.turn - turn - (hidden ? 0 : 1000 / FRAME);
+          assert(looks < 80, `The page ${hidden ? 'put away ' : ''}wakes ${Math.round(looks)} times a second for a file on the line.`);
+        }
+        page.hidden = false;
+      }
+      assert(await goOn(() => !state().awaited.length, 30000), 'The zoo is waited for without an end.');
+      const after = (page.clock - sent) / 1000;
+      if (missed === undefined) {
+        await pass(3000);
+        assert.deepEqual([it.shown(), it.missing], [ISLANDS, []], 'The zoo came late, and is not shown, or the page is told that it is missing.');
+        assert(camera.zoom > 1.2, `The zoo came late, and its file does not go to it (zoom ${camera.zoom.toFixed(2)}).`);
+      } else {
+        assert(Math.abs(after - missed) < 2.5, `The zoo is given up ${after.toFixed(1)} s after its file was sent for.`);
+        await pass(3000);
+        assert.deepEqual([it.shown(), it.missing], [ISLANDS.slice(0, 2), ['cuy-island']], 'Without the zoo the town is not as it should be, or the page is not told, or not once.');
+        assert(camera.zoom < 0.7, `Without the zoo its file shows the sea where it belongs (zoom ${camera.zoom.toFixed(2)}).`);
+      }
+      await it.leaves(missed === undefined ? 0 : 1);
+      return `${at}${missed === undefined ? '' : `, given up after ${after.toFixed(0)} s`}`;
+    });
 
 assert(found.length, `No case has "${only}" in its name.`);
 log(`Opening checks passed. ${found.join('; ')}.`);

@@ -47,6 +47,12 @@ assert(
   manifest['app/city-scene.ts'].dynamicImports?.includes('app/cuy-zoo.ts') && !townDownload.has(manifest['app/cuy-zoo.ts'].file),
   "The zoo's code must stay in a file of its own, behind town-build's dynamic import (fetchZoo).",
 );
+// (Dropped by the line, it is asked for again under its own address, which fetchZoo takes from the preload that
+// goes with that import: the scene's list of such files has it.)
+assert(
+  (await readFile(path.join(dir, manifest['app/city-scene.ts'].file), 'utf8')).includes(`"${manifest['app/cuy-zoo.ts'].file}"`),
+  "The build no longer preloads the zoo's file with its import: fetchZoo has no address for its second try.",
+);
 // Page code imports none of the town modules, nor of the cuy island's: they are three-backed scene code
 // for the lazy city-scene chunk, or, town-plan and cuy-plan, tables worked out as they load. The
 // bundle cannot show a slip (Vite folds a module the entry imports into the entry chunk, under no
