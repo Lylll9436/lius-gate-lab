@@ -437,6 +437,32 @@ export function turned(pen: Pen, profile: [number, number, boolean?][], sides: n
     }
   }
 }
+/**
+ * A closed round body lying along the frame's z, `sides` round, smooth: its rows, each where it is along z, half its
+ * width and half its height there, and how high its middle is (a row given twice is a crisp change of colour); its
+ * colour by the row and by how far up its round (-1 to 1).
+ */
+export function loaf(pen: Pen, sides: number, rows: readonly (readonly [number, number, number, number])[], c: (i: number, up: number) => RGB) {
+  const s = pen.to,
+    first = s.count;
+  rows.forEach(([z, w, h, y], i) => {
+    const near = (d: number) => rows[rows[i + d]?.[0] === z ? i + 2 * d : i + d] ?? rows[i],
+      [a, b] = [near(-1), near(1)],
+      [dz, dw, dh, dy] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]];
+    for (let j = 0; j <= sides; j++) {
+      const t = (j / sides) * 2 * PI,
+        [u, v] = [sin(t), cos(t)];
+      pen.put([w * u, y + h * v, z], unit(w ? [dz * h * u, dz * w * v, -dw * u * h * u - (dy + dh * v) * w * v] : [0, 0, i ? 1 : -1]), c(i, v));
+    }
+  });
+  for (let i = 0; i + 1 < rows.length; i++)
+    for (let j = 0; j < sides && rows[i][0] !== rows[i + 1][0]; j++) {
+      const a = first + i * (sides + 1) + j,
+        b = a + sides + 1;
+      if (rows[i][1]) s.index.push(a, b, a + 1);
+      if (rows[i + 1][1]) s.index.push(a + 1, b, b + 1);
+    }
+}
 /** A cloth: a grid of points (u, v from 0 to 1) in smooth light, `back` its underside too, that much darker. */
 export function cloth(pen: Pen, nu: number, nv: number, at: (u: number, v: number) => V3, c: (u: number, v: number) => RGB, back = 0) {
   const s = pen.to,

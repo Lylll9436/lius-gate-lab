@@ -2,7 +2,7 @@ import * as T from 'three';
 import { WASH_PEAK } from './city-materials';
 import { hash, palette, type Steps, type TownContext } from './town-shared';
 import type { WindowRole } from './town-batch';
-import { Stock, blend, block, cloth, cuts, frame, frustum, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
+import { Stock, blend, block, cloth, cuts, frame, frustum, loaf, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 
 /** The zoo's colours in masonry and joinery (the brief's: adobe, andesite, clay, blue joinery, timber, straw, the woven bands). */
@@ -298,10 +298,21 @@ export function createCuyHouse(ctx: TownContext) {
       block(q, -0.135, 0.135, 0.17, 0.3, -0.135, 0.135, tone(W.adobe[2]), { bevel: 0.035 });
       block(q, -0.07, 0.07, 0.3, 0.39, -0.07, 0.07, tone(W.adobe[2]), { bevel: 0.03 });
     }
-    // The ceiling beams' round ends under the terrace, and two stone spouts that drain it.
-    const beam = (f: Pen, x: number) => tube(f.at(x, F - 0.15, 0), [[0, 0, -0.02], [0, 0, 0.15]], 0.062, 8, tone(W.timberDark, 0.92 + 0.16 * hash(x * 9.1 + 3)), { caps: true, up: [0, 1, 0] });
-    for (const x of [0.02, 0.44, 0.86, 1.28, 1.7]) beam(south, x);
-    for (const x of [-1.72, -1.34, 1.02, 1.44, 1.84]) beam(north, x);
+    // A thin moulded course under the tiles, all round the parapet: a ledge, a round nose and a hollow back to the adobe, mitred at the corners. It stops at the lookout room and at the head of the stair.
+    {
+      const course: [number, number, number, number][] = [[-0.03, 0.006, 0, 1], [0.034, 0, 0.35, 0.94], [0.05, -0.022, 1, 0], [0.047, -0.052, 0.9, -0.44], [0.02, -0.076, 0.6, -0.8], [-0.036, -0.1, 0.3, -0.95]],
+        c = tone(W.adobe[2]);
+      for (const [f, x0, x1, a, b] of [[south, R.x1, A.x, 0, 1], [east.at(0, 0, A.x), -A.z, A.z, 1, 1], [north, -A.x, -S.x2 - 0.06, 1, 0], [north, -S.x1 - 0.03, A.x, 0, 1], [west.at(0, 0, A.x), -A.z, R.z0, 1, 0]] as const) {
+        const at = ([out, up]: number[], end: number): V3 => [end ? x1 + b * out : x0 - a * out, P - 0.1 + up, out];
+        for (let i = 0; i + 1 < course.length; i++) {
+          const [p, q] = [course[i], course[i + 1]],
+            [n, o]: V3[] = [[0, p[3], p[2]], [0, q[3], q[2]]];
+          f.face([at(p, 0), at(p, 1), at(q, 1), at(q, 0)], [n, n, o, o], c);
+          if (i) for (const [end, free] of [[0, !a], [1, !b]] as const) if (free) f.face([at(course[0], end), at(p, end), at(q, end)], [end ? 1 : -1, 0, 0], c);
+        }
+      }
+    }
+    // Two stone spouts that drain the terrace.
     for (const z of [-0.98, 0.0]) block(west.at(z, F - 0.02, A.x), -0.075, 0.075, -0.05, 0.05, -0.02, 0.3, tone(W.stone[1]), { bevel: 0.02, hide: 'b' });
     yield;
 
@@ -528,53 +539,25 @@ export function createCuyHouse(ctx: TownContext) {
     }
     const peak = t + R.rise + 0.02;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) ridge(q, [sx * a, t + 0.05, sz * b], [sx * r, peak, 0], 0.075, 5, W.clayDark, 7 + sx + 2 * sz, { sides: 4, caps: true });
-    // Highland houses set a pair of clay bulls on the ridge for luck: here a pair of clay cuys, back to back round a little pot.
-    turned(q.at(0, peak - 0.02, 0), [[0.13, 0], [0.1, 0.06], [0.045, 0.09], [0.075, 0.17], [0.05, 0.24], [0.062, 0.28, true], [0, 0.26]], 8, tone(W.clayDark, 0.95));
-    for (const s of [-1, 1]) clayCuy(q.at(s * 0.21, peak - 0.07, 0.02, (s * PI) / 2 - 0.25 * s, 0.2), 1.3);
+    // Highland houses set a pair of clay bulls on the ridge for luck, side by side in a bed of mortar: here two clay cuys, on a flat ridge tile where the four hips meet, looking out over the front.
+    const bed = q.at(0, peak + 0.1, 0);
+    frustum(bed, -0.28, 0.62, 0.56, -0.04, 0.38, 0.32, tone(W.clayDark, 0.9), { foot: 0.85 });
+    block(bed, -0.25, 0.25, -0.055, 0, -0.215, 0.215, tone(W.clayDark, 1.12), { bevel: 0.018, hide: '' });
+    for (const s of [-1, 1]) clayCuy(bed.at(s * 0.118, 0, -0.005));
   }
   /**
-   * A little clay cuy, nose along +z, its belly on the frame's floor, `k` its size: a loaf of a body, highest over the back, hardly a neck,
-   * a blunt head with two petal ears; glazed pale, the saddle and the ears painted in the roof's own clay.
+   * A little clay cuy, nose along +z, standing on the frame's floor: a plump closed body on four stubs, no neck, a blunt head
+   * with two round lugs for ears; pale fired clay all over but for one painted band (of a colour no fur has, so nobody takes it for a live one).
    */
-  function clayCuy(p: Pen, k: number) {
-    const glaze = tone(W.cream, 0.92),
-      paint = tone(W.clay, 0.92),
-      sides = 8,
-      // Along it: where, half its width and height, how high its middle is, how much of the paint it wears.
-      body = [[-0.152, 0, 0, 0.07, 0], [-0.138, 0.05, 0.048, 0.074, 0], [-0.095, 0.08, 0.078, 0.086, 0.1], [-0.045, 0.088, 0.088, 0.092, 1], [0.02, 0.079, 0.08, 0.092, 1], [0.062, 0.064, 0.068, 0.095, 0], [0.108, 0.066, 0.067, 0.104, 0], [0.15, 0.05, 0.05, 0.1, 0], [0.172, 0.028, 0.03, 0.094, 0.6], [0.18, 0, 0, 0.092, 0.6]].map((r) => r.map((v, i) => (i < 4 ? v * k : v))),
-      s = p.to,
-      first = s.count;
-    body.forEach(([z, w, h, y, worn], i) => {
-      const a = body[Math.max(0, i - 1)],
-        b = body[Math.min(body.length - 1, i + 1)],
-        [dz, dw, dh, dy] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]];
-      for (let j = 0; j <= sides; j++) {
-        const t = (j / sides) * 2 * PI,
-          [u, v] = [sin(t), cos(t)],
-          n: V3 = w ? [dz * h * u, dz * w * v, -dw * u * h * u - (dy + dh * v) * w * v] : [0, 0, i ? 1 : -1],
-          l = hypot(...n);
-        p.put([w * u, y + h * v, z], [n[0] / l, n[1] / l, n[2] / l], shade(blend(glaze, paint, v > 0.1 ? worn : 0), 0.86 + 0.16 * v));
-      }
-    });
-    for (let i = 0; i + 1 < body.length; i++)
-      for (let j = 0; j < sides; j++) {
-        const a = first + i * (sides + 1) + j,
-          b = a + sides + 1;
-        if (i) s.index.push(a, b, a + 1);
-        if (i + 2 < body.length) s.index.push(a + 1, b, b + 1);
-      }
+  function clayCuy(p: Pen) {
+    const clay = tone('#ecd6b4'),
+      // (The band lies between the fifth and the sixth place along its body, each given twice.)
+      painted = (i: number, up: number) => shade(i === 5 || i === 6 ? tone(W.teal) : clay, 0.88 + 0.14 * up),
+      plain = (_i: number, up: number) => shade(clay, 0.88 + 0.14 * up);
+    loaf(p, 10, [[-0.17, 0, 0, 0.092], [-0.158, 0.05, 0.047, 0.092], [-0.118, 0.085, 0.078, 0.097], [-0.066, 0.098, 0.089, 0.103], [-0.034, 0.097, 0.089, 0.104], [-0.034, 0.097, 0.089, 0.104], [0.014, 0.091, 0.083, 0.102], [0.014, 0.091, 0.083, 0.102], [0.054, 0.081, 0.074, 0.105], [0.098, 0.079, 0.073, 0.112], [0.142, 0.066, 0.062, 0.107], [0.17, 0.042, 0.04, 0.099], [0.181, 0, 0, 0.095]], painted);
     for (const e of [-1, 1]) {
-      const ear = p.at(e * 0.04 * k, 0.152 * k, 0.1 * k, e * (PI / 2 + 0.3), 0.42),
-        rim = [[0.012, 0], [0.028, 0.022], [0.024, 0.046], [0, 0.062], [-0.024, 0.046], [-0.028, 0.022], [-0.012, 0]].map(([x, z]): V3 => [x * k, 0, z * k]);
-      rim.forEach((q, i) => {
-        const r = rim[(i + 1) % rim.length];
-        ear.face([[0, 0.014 * k, 0.03 * k], q, r], [[0, 1, 0], unit([q[0] / k, 0.03, q[2] / k - 0.03]), unit([r[0] / k, 0.03, r[2] / k - 0.03])], [paint, shade(paint, 0.86), shade(paint, 0.86)]);
-      });
-      // An eye, a dark dab on the round of its cheek.
-      const eye = p.at(e * 0.0435 * k, 0.132 * k, 0.139 * k, e * 1.17, -0.57),
-        dab = [0, 1, 2, 3, 4, 5].map((i): V3 => [0.0125 * k * cos((i * PI) / 3), 0.0125 * k * sin((i * PI) / 3), 0.004 * k]);
-      eye.face([dab[0], dab[1], dab[2], dab[3]], [0, 0, 1], tone(W.charcoal, 0.5));
-      eye.face([dab[0], dab[3], dab[4], dab[5]], [0, 0, 1], tone(W.charcoal, 0.5));
+      loaf(p.at(e * 0.05, 0.166, 0.088, e * 1.75, 0.12, e * 0.5), 6, [[-0.02, 0.022, 0.012, 0], [0.018, 0.033, 0.014, 0], [0.04, 0.025, 0.011, -0.004], [0.052, 0, 0, -0.009]], plain);
+      for (const [z, r] of [[-0.09, 0.034], [0.066, 0.03]]) turned(p.at(e * 0.056, 0, z), [[r * 0.9, 0], [r, 0.05]], 5, [shade(clay, 0.8), shade(clay, 0.74)]);
     }
   }
   return { buildCuyHouseSteps };

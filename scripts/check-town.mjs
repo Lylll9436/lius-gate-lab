@@ -13075,7 +13075,7 @@ let cuyReport = '';
     const piecesOf = ({ geometry }) => {
         const { position } = geometry.attributes,
           corner = (i) => geometry.index?.getX(i) ?? i,
-          at = Array.from({ length: position.count }, (_, i) => new T.Vector3().fromBufferAttribute(position, i)),
+          at = Array.from({ length: position.count }, (_, i) => Object.assign(new T.Vector3().fromBufferAttribute(position, i), { i })),
           first = new Map(),
           of = at.map((q, i) => {
             const key = q.toArray().map((n) => Math.round(n * 1e4)).join();
@@ -13161,6 +13161,38 @@ let cuyReport = '';
       assert(along > 0.28 && along < 0.42 && hang > 0.2 && hang < 0.6, `The climber covers ${along.toFixed(2)} of the pergola's beam, not about a third, and hangs ${hang.toFixed(2)} from it.`);
       for (const file of ['MAINTENANCE.md', ...(await fs.readdir(path.join(root, 'app'))).filter((f) => f.startsWith('cuy-')).map((f) => `app/${f}`)]) assert.doesNotMatch(await fs.readFile(path.join(root, file), 'utf8'), /aviar|\bcages?\b|鸟舍|鸟笼/i, `${file} calls the macaws' pergola a cage.`);
       cuyReport += `; the macaws' pergola open over its beam, a climber on ${along.toFixed(2)} of it`;
+    }
+    // The zoo's house: its adobe is plain up to a moulded course, no beam's round end stands out of it. On its peak,
+    // as the highlands set a pair of clay bulls, two clay cuys nobody can take for live ones: side by side and level
+    // on a flat tile over the hips' own, alike and turned the same way, of one pale clay with one painted band, and
+    // nothing on them dark enough to be an eye.
+    {
+      const part = (name) => alone.house.getObjectByName(`cuy-house-${name}`),
+        boxed = (name) => piecesOf(part(name)).map((piece) => ({ piece, box: new T.Box3().setFromPoints(piece) })),
+        size = ({ box }) => box.getSize(new T.Vector3()),
+        mid = ({ box }) => box.getCenter(new T.Vector3()),
+        ends = boxed('walls').filter((o) => Math.max(...size(o).toArray()) < 0.2 && mid(o).y > 1.85 && mid(o).y < 2.3 && Math.abs(mid(o).z) > 1.5 && o.piece.length > 16);
+      assert.equal(ends.length, 0, `${ends.length} beam ends stand out of the zoo's house.`);
+      const roof = boxed('roof'),
+        tile = roof.filter((o) => size(o).y < 0.08 && size(o).x > 0.4 && size(o).x < 0.6).sort((a, b) => b.box.max.y - a.box.max.y)[0];
+      assert(tile, "The clay cuys on the house's peak stand on no flat tile.");
+      const top = tile.box.max.y,
+        above = roof.filter((o) => o.box.min.y > top - 0.004),
+        pair = above.filter((o) => size(o).x > 0.15),
+        feet = above.filter((o) => o.box.min.y < top + 0.002),
+        ears = above.filter((o) => !pair.includes(o) && !feet.includes(o)),
+        colour = part('roof').geometry.attributes.color,
+        light = (q) => 0.3 * colour.getX(q.i) + 0.6 * colour.getY(q.i) + 0.1 * colour.getZ(q.i);
+      for (const o of roof) assert(o === tile || above.includes(o) || o.box.max.y < top - 0.004, "A tile of the hips stands up through the clay cuys' own.");
+      assert(pair.length === 2 && feet.length === 8 && ears.length === 4, `On the peak stand ${pair.length} clay cuys with ${ears.length} ears on ${feet.length} feet.`);
+      const [a, b] = pair,
+        apart = mid(b).sub(mid(a)),
+        faces = pair.map((o) => ears.filter((e) => mid(e).distanceTo(mid(o)) < 0.2).reduce((n, e) => n + mid(e).z - mid(o).z, 0) / 2);
+      assert(Math.abs(apart.y) < 0.002 && size(a).distanceTo(size(b)) < 0.002 && Math.abs(apart.z) < 0.01 && Math.abs(apart.x) - size(a).x > 0.02 && Math.abs(apart.x) < 0.3 && size(a).z > 1.5 * size(a).x && faces[0] > 0.05 && faces[1] > 0.05, 'The clay cuys do not stand side by side, level and alike, looking out over the front.');
+      const tones = above.flatMap((o) => o.piece.map(light)),
+        roofs = Math.max(...tile.piece.map(light));
+      assert(Math.min(...tones) > 0.1 && pair.every((o) => o.piece.filter((q) => light(q) > 1.6 * roofs).length > 0.7 * o.piece.length), `The clay cuys are not one pale clay with a band, or have dark eyes (${Math.min(...tones).toFixed(2)} at the darkest, the tile ${roofs.toFixed(2)}).`);
+      cuyReport += `; two clay cuys on its house's peak, ${(top - tile.box.min.y).toFixed(2)} of tile under them, and no beam's end on its walls`;
     }
   }
 
