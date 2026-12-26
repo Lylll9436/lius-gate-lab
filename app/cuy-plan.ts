@@ -492,8 +492,8 @@ export const ZOO_HOLD = { settle: 0.8, reduced: 0.15 };
 export const ZOO_TEMPO = 100;
 
 /* ---- the lamps ---- */
-/** Low, six: a pair on the sea's side of the gate, either side of the jetty's head (the first and the last here), one at the forecourt, one at the Costa's turn, one by the bench on the crest, and one on the grass between the forest's boards and the cuys' day meadow. */
-export const LAMPS: XZ[] = [onAxis(6.9, -1.12), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), [5.85, 1.25], onAxis(6.9, 1.12)];
+/** Low, six: a pair on the sea's side of the gate, either side of the jetty's head (the first and the last here), one where the gate's path, the forecourt and the plaza meet, one at the Costa's turn, one by the bench on the crest, and one on the grass between the forest's boards and the cuys' day meadow. */
+export const LAMPS: XZ[] = [onAxis(6.9, -1.12), [0.5, 3.35], [-8.8, 2.4], polar(0.45, 8.62), [5.85, 1.25], onAxis(6.9, 1.12)];
 /** Whether a lamp is one of the pair at the gate; and how each is turned: those two square to the gate, the others no two alike. */
 export const byTheGate = (k: number) => k === 0 || k === 5;
 export const lampTurn = (k: number) => AXIS + (byTheGate(k) ? 0 : k * 0.9);
