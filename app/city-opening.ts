@@ -114,45 +114,58 @@ export function breathe(hurried: () => boolean): Promise<number> {
  * draw, or a weak graphics card can't keep up with the page's own frames), a canvas that isn't on the page
  * goes untold, for minutes. A round trip to that process (gl.getError) brings the answer, but the page
  * stands still until the GPU has got that far: so it is asked late, and seldom, as it may truly be at work
- * (on a first visit's shaders). Only when two asks in a row have brought what no look had said is nothing
- * looked at any more: what comes next is asked outright as it is drawn, as it would be without all this.
+ * (a slow phone's first visit takes up to half a second over a program, and two over the studio light).
+ * Only when two asks in a row have brought what no look had said is nothing looked at any more: what comes
+ * next is asked outright as it is drawn, as it would be without all this.
  */
-const PATIENCE = { program: 500, fence: 1000, again: 100 };
+const PATIENCE = { program: 600, fence: 2000, again: 100 };
 /**
  * How long the GPU is waited for (ms): all the waits that keep the town from the page together
  * (countWaits), and before and after them any time without an answer. Then, too, nothing is looked at.
  */
 const LONGEST_WAIT = 8000;
-/** What a renderer's waits have come to: how much longer its GPU is waited for (0: everything counts as ready), whether they add up, when it was last looked at and last asked, and how many asks in a row have brought an answer. */
-const waits = new WeakMap<T.WebGLRenderer, { left: number; together: boolean; looked: number; asked: number; brought: number }>();
+/**
+ * What a renderer's waits have come to: how much longer its GPU is waited for (0: everything counts as
+ * ready), whether they add up, when it was last looked at; when it was last asked outright, how long that
+ * held the page, and how many asks in a row have brought an answer.
+ */
+const waits = new WeakMap<T.WebGLRenderer, { left: number; together: boolean; looked: number; asked: number; held: number; brought: number }>();
 /** From now on the waits for the GPU add up (`together`: the town is built, and only they keep it from the page), or are counted afresh, each by itself (it is there, and the browser may well say again). */
 export function countWaits(renderer: T.WebGLRenderer, together: boolean) {
-  const { left = 1, brought = 0 } = (together && waits.get(renderer)) || {};
-  waits.set(renderer, { left: left > 0 ? LONGEST_WAIT : 0, together, looked: 0, asked: 0, brought });
+  const { left = 1, ...asks } = (together && waits.get(renderer)) || { asked: 0, held: 0, brought: 0 };
+  waits.set(renderer, { ...asks, left: left > 0 ? LONGEST_WAIT : 0, together, looked: 0 });
 }
 /** Whether a wait for the GPU is over, to be asked now and then, in a task of its own each time: `look` says yes, or it has gone on for `limit` ms, or the GPU is waited for no longer. */
-function waited(renderer: T.WebGLRenderer, look: () => boolean, patience: number, limit = Infinity) {
+function waited(renderer: T.WebGLRenderer, what: 'program' | 'fence', look: () => boolean, limit = Infinity) {
   if (!waits.has(renderer)) countWaits(renderer, false);
   const began = performance.now();
-  let asked = false;
+  // (How long it had gone unanswered when it asked, until it is clear what that brought.)
+  let asked = 0;
   waits.get(renderer)!.looked = began;
   return () => {
     const its = waits.get(renderer)!,
       yes = look(),
-      now = performance.now();
+      now = performance.now(),
+      silent = now - Math.max(began, its.asked);
     // (A long time between two looks is no waiting: the page had other work, or slept.)
     if (its.left > 0) its.left = yes && !its.together ? LONGEST_WAIT : its.left - Math.min(now - its.looked, 100);
     its.looked = now;
-    // (What an ask brought is only seen now: a fence gives one answer a task.)
-    if (asked) its.brought = yes ? its.brought + 1 : 0;
-    asked = false;
+    // What an ask brought: about a program, by the next look; about a fence, some frames later, as the card
+    // itself has to get there, and it says nothing if it held the page for long (it was at work until then).
+    if (asked && (yes || what === 'program' || silent > 100)) {
+      if (!yes) its.brought = 0;
+      else if (what === 'program' || its.held < asked / 4) its.brought++;
+      asked = 0;
+    }
     if (its.brought > 1) its.left = 0;
     if (yes || its.left <= 0 || now - began > limit) return true;
-    // (Asked by whichever of the waits under way comes to it first, once for all of them.)
-    if (now - Math.max(began, its.asked) > (its.brought ? PATIENCE.again : patience)) {
+    // (Asked by whichever of the waits under way comes to it first, once for all of them; and never for
+    // more than a fifth of the time.)
+    if (!asked && silent > Math.max(PATIENCE[its.brought ? 'again' : what], 4 * its.held)) {
       renderer.getContext().getError();
       its.asked = performance.now();
-      asked = true;
+      its.held = its.asked - now;
+      asked = silent;
     }
     return false;
   };
@@ -167,7 +180,7 @@ export function gpuDone(renderer: T.WebGLRenderer, limit = 3000) {
   const gl = renderer.getContext() as WebGL2RenderingContext,
     sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0),
     // (Anything but a plain "not yet": a lost context, or the one given back since, answers null.)
-    over = waited(renderer, () => !sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.UNSIGNALED, PATIENCE.fence, limit);
+    over = waited(renderer, 'fence', () => !sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.UNSIGNALED, limit);
   let done = false;
   gl.flush();
   return () => {
@@ -199,7 +212,7 @@ const programsOf = (renderer: T.WebGLRenderer) => [...((renderer.info.programs ?
 function* firstLinked<X>(renderer: T.WebGLRenderer, these: readonly X[], programOf: (x: X) => Program | undefined): Steps<X> {
   // (One asked for in a context lost since has nothing left to link: null, for good.)
   const linked = () => these.find((x) => programOf(x)?.isReady() !== false),
-    over = waited(renderer, () => !!linked(), PATIENCE.program);
+    over = waited(renderer, 'program', () => !!linked());
   while (!over()) yield WAITING;
   return linked() ?? these[0];
 }

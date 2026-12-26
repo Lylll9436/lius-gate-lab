@@ -169,16 +169,19 @@ const idle = (run) => later('idle', page.clock + 4, () => run({ didTimeout: fals
 /**
  * A WebGL2 context that draws nothing. A shader program is linked `page.gpu.link` ms after it is asked
  * for, and `page.gpu.each` ms after the one before it (used sooner, it holds the page until then:
- * `page.held`, the longest time); the GPU is through with what it was given after `page.gpu.done` ms. Whether the page is told so when it looks
- * (COMPLETION_STATUS, a fence) is up to `page.gpu.tells`: 'soon', as in a quiet browser; 'asked', only
- * once it has asked outright since (gl.getError(), a round trip that holds the page for `page.gpu.ask` ms:
- * `page.asks` has when), as in Chrome while its GPU process is busy; or 'never'. As in Chrome, a fence
- * looked at twice in one task gives the same answer twice.
+ * `page.held`, the longest time); the GPU is through with what it was given, one thing after the other,
+ * `page.gpu.done` ms each. Whether the page is told so when it looks (COMPLETION_STATUS, a fence) is up
+ * to `page.gpu.tells`: 'soon', as in a quiet browser; 'asked', only once it has asked outright since, as
+ * in Chrome while its GPU process is busy; or 'never'. To ask outright (gl.getError(); `page.asks` has
+ * when) is a round trip that holds the page for `page.gpu.ask` ms, or until the GPU is through; what it
+ * brings about a fence shows `page.gpu.late` ms after it. As in Chrome, a fence looked at twice in one
+ * task gives the same answer twice.
  */
 function graphics(canvas) {
   let constants = 1,
     lost = false,
-    age = 0;
+    age = 0,
+    through = 0;
   const { gpu } = page,
     asked = { through: 0 },
     last = { at: 0 },
@@ -190,7 +193,7 @@ function graphics(canvas) {
       isContextLost: () => lost,
       getError() {
         page.asks.push(page.clock);
-        page.clock += gpu.ask;
+        page.clock = Math.max(page.clock + gpu.ask, through);
         if (gpu.tells !== 'never') asked.through = page.clock;
         return 0;
       },
@@ -213,10 +216,13 @@ function graphics(canvas) {
       },
       getProgramInfoLog: () => '',
       checkFramebufferStatus: () => own.FRAMEBUFFER_COMPLETE,
-      fenceSync: () => (lost ? null : (page.fence = promise(gpu.done))),
+      fenceSync() {
+        through = Math.max(through, page.clock) + gpu.done;
+        return lost ? null : (page.fence = { age, at: through });
+      },
       getSyncParameter(it) {
         if (lost || it.age !== age) return null;
-        if (it.looked !== page.turn) Object.assign(it, { looked: page.turn, seen: told(it) });
+        if (it.looked !== page.turn) Object.assign(it, { looked: page.turn, seen: page.clock >= asked.through + gpu.late && told(it) });
         return it.seen ? own.SIGNALED : own.UNSIGNALED;
       },
       getUniformLocation: () => null,
@@ -297,7 +303,7 @@ const NOON = { night: 0, elevation: 40, azimuth: 180, hours: 12 };
  * them go (ms), `islands` and `rehearse` what goes wrong with those.
  */
 function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0, islands = {}, rehearse } = {}) {
-  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, done: 8, ask: 40, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
+  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
@@ -381,21 +387,23 @@ await check('by an address in the city', async () => {
 // once that has proved needed nothing is waited for any more. The town on the page, the browser tells again,
 // and is waited for again.
 await check('a busy browser, told only when it asks outright', async () => {
-  const it = visit({ gpu: { tells: 'asked' } }),
-    at = await it.opens(5000),
-    { length } = page.asks;
-  assert(length <= 3, `Still asked outright after that has proved needed: ${length} times.`);
-  page.gpu.tells = 'soon';
-  page.held = 0;
-  await it.stands(10000);
-  assert(!page.held, `The town on the page, an island's program is used ${page.held} ms too soon.`);
-  await it.leaves();
-  return `${at}, after ${length} outright asks`;
+  const ats = [];
+  for (const late of [0, 80]) {
+    const it = visit({ gpu: { tells: 'asked', late } });
+    ats.push(await it.opens(5000));
+    assert(page.asks.length <= 3, `Still asked outright after that has proved needed: ${page.asks.length} times.`);
+    page.gpu.tells = 'soon';
+    page.held = 0;
+    await it.stands(10000);
+    assert(!page.held, `The town on the page, an island's program is used ${page.held} ms too soon.`);
+    await it.leaves();
+  }
+  return ats.join(', ');
 });
 // One that never tells: the waits have an end, all of them together.
 for (const [name, how] of [
   ['never told', { gpu: { tells: 'never' } }],
-  ['never told, in a browser without the parallel compile and idle time', { gpu: { tells: 'never', done: Infinity }, bare: true }],
+  ['never told, in a browser without the parallel compile and idle time', { gpu: { tells: 'never' }, bare: true }],
 ])
   await check(name, async () => {
     const it = visit(how),
@@ -411,15 +419,15 @@ for (const [name, how] of [
 // the town on the page, by the lamps' shaders, however long they take in all.
 await check('a GPU at work', async () => {
   const ats = [];
-  for (const link of [440, 520, 540, 1700]) {
-    const it = visit({ gpu: { link, each: 40 } });
+  for (const [link, done] of [[540, 8], [540, 180], [640, 8], [640, 240], [1700, 8]]) {
+    const it = visit({ gpu: { link, each: 40, done } });
     ats.push(await it.opens(12000));
     await it.stands(20000);
     if (link === 1700) {
       Object.assign(page.gpu, { link: 4000, each: 4000 });
       await pass(16000);
     }
-    assert(!page.held, `Programs linked after ${link} ms: one is used ${page.held} ms too soon, after ${page.asks.length} outright asks.`);
+    assert(!page.held, `Programs linked after ${link} ms, ${done} ms for each draw: one is used ${page.held} ms too soon, after ${page.asks.length} outright asks.`);
     await it.leaves();
   }
   return ats.join(', ');
