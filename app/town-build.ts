@@ -85,8 +85,9 @@ export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
  *   coast, water, terraces and walks, in its own frame) and its ground, in its own group, `cuyLand`,
  *   with its shallows and its own foam; setShown takes the whole island away and brings it back;
  * - cuy-house.ts: the zoo's house, a model (model 'zoo') whose root stands at the island's middle;
- * - cuy-zoo.ts, with cuy-plants.ts, cuy-leafy.ts, cuy-shapes.ts, cuy-animals.ts and cuy-figure-look.ts:
- *   all that stands on it (the gate, the bridges, the cuys' town, the planting, the animals, their keeper);
+ * - cuy-zoo.ts: all else that stands on it, of cuy-built.ts (the gate, the bridges, the lamps, the
+ *   aviary), cuy-town.ts (the cuys' town), cuy-plants.ts, cuy-animals.ts with cuy-herd.ts (the cuys'
+ *   day) and cuy-figure-look.ts with cuy-figure.ts (Matias Quintana and his day);
  * - town-buildings.ts: the gate, the Town Hall, the studio and the archive;
  * - town-movers.ts: the balloon, the tram, the boat and the bicycle;
  * - town-country.ts: the Highland herd and its paddock, the sheep, the standing stones and the
