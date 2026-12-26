@@ -615,8 +615,9 @@ assert(
     setTimeout,
     clearTimeout,
   });
+  // (A lens map is drawn in a task of its own, a timer's.)
   const settle = async () => {
-    for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
+    for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 1));
   };
   const stopGlass = glass.installLiquidGlass('.hover-chip');
   await settle();

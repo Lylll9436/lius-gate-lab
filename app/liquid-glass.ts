@@ -76,12 +76,14 @@ function lensMapURL(w: number, h: number, radius: number, bezel: number) {
   return canvas.toDataURL('image/png');
 }
 
-/** The task of the last lens map drawn is over: a page opens on a dozen panels, and one a task never holds it up. */
+/**
+ * Lens maps are drawn one after the other, each in a task of its own: a page opens on a dozen panels, and
+ * neither the maps before it nor the work that asked for the first (the page's first layout) add to one.
+ */
 let drawn: Promise<unknown> = Promise.resolve();
 function inTurn<R>(draw: () => R): Promise<R> {
-  const map = drawn.then(draw),
-    rest = () => new Promise((resolve) => setTimeout(resolve));
-  drawn = map.then(rest, rest);
+  const map = drawn.then(() => new Promise((resolve) => setTimeout(resolve))).then(draw);
+  drawn = map.catch(() => {});
   return map;
 }
 
