@@ -253,38 +253,39 @@ function graphics(canvas) {
 /* ------------------------------------------------------------------ */
 // The first opening builds the real town and its islands; the others are lent them, and take as many steps
 // over it: they are about how the town comes, not about what is in it.
-let lent = null;
+const lent = new Map();
+/** What `steps` make, the first time; from then on the same, after as many steps that do nothing. */
+function* once(name, steps) {
+  const known = lent.get(name);
+  for (let i = 0; i < known?.n; i++) yield;
+  if (known) return known.made;
+  for (let n = 0, step; ; n++) {
+    step = steps.next();
+    if (step.done) lent.set(name, { n, made: step.value });
+    if (step.done) return step.value;
+    yield step.value;
+  }
+}
+/** What is in the town before any neighbour island joins it, for the next opening to begin with. */
+let alone = null;
 globalThis.stand = {
   *buildTownInSteps(own, options) {
-    if (!lent) {
-      const steps = own(options);
-      let n = 0,
-        step;
-      while (!(step = steps.next()).done) {
-        n++;
-        yield step.value;
-      }
-      const { value: town } = step;
-      lent = { town, n, islands: new Map(), parts: [...town.city.children], models: [...town.models], animated: [...town.animated] };
-    } else {
-      const { town, n, parts, models, animated } = lent;
-      for (let i = 0; i < n; i++) yield;
-      town.city.clear();
-      town.city.add(...parts);
-      town.models.clear();
-      for (const [id, model] of models) town.models.set(id, model);
-      town.animated.splice(0, Infinity, ...animated);
-    }
-    return { ...lent.town, later: lent.town.later.map(({ id, build }) => ({ id, build: () => island(id, build) })) };
+    const town = yield* once('town', own(options)),
+      { city, models, animated } = town;
+    alone ??= { parts: [...city.children], models: [...models], animated: [...animated] };
+    city.clear();
+    city.add(...alone.parts);
+    models.clear();
+    for (const [id, model] of alone.models) models.set(id, model);
+    animated.splice(0, Infinity, ...alone.animated);
+    return { ...town, later: town.later.map(({ id, build }) => ({ id, build: () => island(id, build) })) };
   },
   rehearse: (own, ...given) => (page.rehearse ?? own)(...given),
 };
 /** An island's steps, after whatever the case has it do first (`page.islands`). */
 function* island(id, build) {
   yield* page.islands[id]?.() ?? [];
-  if (!lent.islands.has(id)) lent.islands.set(id, yield* build());
-  yield;
-  return lent.islands.get(id);
+  return yield* once(id, build());
 }
 const { createCity } = await load('city-scene');
 const NOON = { night: 0, elevation: 40, azimuth: 180, hours: 12 };
@@ -324,8 +325,11 @@ function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0,
     /** Every island is in the town within `ms`, with its building if it has one. */
     async stands(ms) {
       assert(await goOn(() => !it.state().awaited.length, ms), `Still waited for after ${ms / 1000} s: ${it.state().awaited.join(', ')}.`);
-      const { city, models } = globalThis.__city.model;
-      for (const [id, { groups, model }] of lent.islands) assert(groups.every((g) => g.parent === city) && (!model || models.has(id)), `Let in without all of it: ${id}.`);
+      const { city, models, later } = globalThis.__city.model;
+      for (const { id } of later) {
+        const { groups, model } = lent.get(id).made;
+        assert(groups.every((g) => g.parent === city) && (!model || models.has(id)), `Let in without all of it: ${id}.`);
+      }
     },
     /** The page is left: nothing of its town goes on, and it had `errors` to report. */
     async leaves(errors = 0) {
@@ -447,5 +451,40 @@ await check('timers that wait for the page to load', async () => {
   await it.leaves();
   return at;
 });
+
+// Something in the town's own code fails. The rehearsal only saves time: the town comes without it. An
+// island that can't be built, whether before the town is on the page or after, stays away: the town, the
+// other island and the calls that wait for both do not; and it is reported once.
+const fails = (what) =>
+  function* () {
+    yield;
+    throw new Error(`${what} fails, as it is meant to in this check.`);
+  };
+await check('a rehearsal that fails', async () => {
+  const it = visit({ rehearse: fails('The rehearsal') }),
+    at = await it.opens(5000);
+  await it.stands(5000);
+  await it.leaves(1);
+  return at;
+});
+for (const [id, other] of [['sky-island', 'tropic-island'], ['tropic-island', 'sky-island']])
+  for (const city of [false, true])
+    await check(`${id} fails, ${city ? 'by an address in the city' : 'on the reading page'}`, async () => {
+      const it = visit({ city, islands: { [id]: fails(id) } }),
+        at = await it.opens(5000);
+      if (!city) {
+        it.api.setCityMode(true);
+        it.api.overview(true);
+        assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
+      }
+      assert(await goOn(() => !it.state().awaited.length, 5000), `Still waited for after 5 s: ${it.state().awaited.join(', ')}.`);
+      await pass(3000);
+      const { kept, skyShown, tropicShown } = it.state(),
+        shown = { 'sky-island': skyShown, 'tropic-island': tropicShown };
+      assert(!kept, 'City mode still waits, for an island that failed.');
+      assert(shown[other] && !shown[id], `In City mode, ${shown[other] ? 'the island that failed is shown' : `${other} is missing as well`}.`);
+      await it.leaves(1);
+      return at;
+    });
 
 log(`Opening checks passed. ${found.join('; ')}.`);

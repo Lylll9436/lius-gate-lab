@@ -526,7 +526,8 @@ export default function Home({ opening = false }: { opening?: boolean }) {
             window.matchMedia('(prefers-reduced-motion: reduce)').matches,
           );
       })
-      .catch(() => {
+      .catch((error) => {
+        console.error(error);
         if (!disposed) setError(true);
       });
     return () => {

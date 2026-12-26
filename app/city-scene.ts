@@ -1123,7 +1123,12 @@ export async function createCity(
     studio: ReturnType<typeof bakeStudio> | null = null;
   canvas.addEventListener('webglcontextlost', () => (studio = null));
   const rehearsal = (function* (): Steps {
-    strike = yield* rehearse(renderer, ink, { night: opensAt, shadows: tier === 'low' ? 0 : 1 }, () => (studio = bakeStudio()));
+    try {
+      strike = yield* rehearse(renderer, ink, { night: opensAt, shadows: tier === 'low' ? 0 : 1 }, () => (studio = bakeStudio()));
+    } catch (error) {
+      // (It only saves time: the town asks for whatever it left out.)
+      console.error(error);
+    }
     rehearsed = true;
   })();
   const model = 'next' in begun ? await inSlices(begun, { aside: rehearsal }) : begun;
@@ -3307,7 +3312,7 @@ export async function createCity(
   async function warmLighting() {
     const steps = (function* (): Steps {
       // (The islands come first: they are on their way to being seen.)
-      while (awaited.size > landed.size && !gaveUp) yield WAITING;
+      while (awaited.size > landed.size) yield WAITING;
       yield* lightings([scene]);
     })();
     await inSlices(steps, { pause: () => breathe(() => false), stop: () => disposed, spent: lend });
@@ -3341,12 +3346,14 @@ export async function createCity(
   /**
    * The islands the town still waits for (model.later): in no view, whatever the rule says (standing),
    * until they have `landed`, built and ready on the GPU, and a frame comes that doesn't show them come
-   * (admitIslands). And the page's framing calls that wait with them (patient).
+   * (admitIslands). And the page's framing calls that wait with them (patient). The ones that could not
+   * be built are `missing`, and stay out of every view.
    */
   const awaited = new Set<BuildingId>(model.later.map((place) => place.id)),
     landed = new Set<LaterId>(),
+    missing = new Set<BuildingId>(),
     kept: { name: (typeof FRAMING)[number]; call: () => void }[] = [],
-    standing = (id: LaterId) => !awaited.has(id);
+    standing = (id: LaterId) => !awaited.has(id) && !missing.has(id);
   /**
    * Each of them as the scene knows it: the frames that hide it (islandHidden's `hides`), what of it can
    * show (`seen`, and the `pool` it lays on the sea; `edge`: the px of either that count, as in
@@ -3379,49 +3386,66 @@ export async function createCity(
     return !islandHidden(hides) && Math.max(islandOnScreen(seen).reach, pool ? islandOnScreen(pool.points, pool.on.matrixWorld).reach : 0) > edge;
   };
   // The town is ready to be drawn (and so are the lights the islands' shaders are compiled in).
-  let ready = false,
-    // An island could not be built: the town does without the ones still to come, and nothing waits for them.
-    gaveUp = false;
+  let ready = false;
   /**
-   * The islands built, one after the other, each handed to the town hidden (its groups, its moving
-   * parts, its building), made ready on the GPU there, and landed. Last, the lamps' shaders for what is
-   * theirs alone.
+   * The islands built, one after the other, and landed; and last, the lamps' shaders for what is theirs
+   * alone. Whatever of it fails takes nothing else with it, neither the town nor the other island.
    */
   function* raiseIslands(): Steps {
     const groups: T.Object3D[] = [];
-    for (const { id, build } of model.later) {
-      const built = yield* build();
-      groups.push(...built.groups);
-      city.add(...built.groups);
-      for (const g of built.groups) g.updateMatrixWorld(true);
-      yield;
-      if (built.model) {
-        models.set(id, built.model);
-        addHitBoxes(city, new Map([[id, built.model]]));
-        yield;
+    for (const place of model.later) {
+      try {
+        groups.push(...(yield* raiseIsland(place)));
+      } catch (error) {
+        without(place.id, error);
       }
-      yield* neighbours[id].join?.() ?? [];
-      yield;
-      for (const entry of built.animated) {
-        // (Posed for now: some make a material of their own the first time.)
-        entry.update(time, night, rain, animationFrame(paused, reduced, 0));
-        animated.push(entry);
-        movingParts.add(entry.object);
-        if (entry.object.userData.followsDrift) driftFollowers.push(entry.object);
-        yield;
-      }
+    }
+    try {
       while (!ready) yield WAITING;
-      const { pool } = neighbours[id],
-        own = pool ? [...built.groups, pool.on] : built.groups;
-      yield* warmUp.materials(own, true);
-      yield* programsReady(renderer, skyKnown);
-      yield* warmUp.buffers(own, true);
-      landed.add(id);
-      // (No frame comes to let it in while nobody looks.)
-      if (!skyKnown || document.hidden || !inViewport) admitIslands();
+      yield* lightings(groups);
+    } catch (error) {
+      console.error(error);
+    }
+  }
+  /** One of them built, handed to the town hidden (its groups, its moving parts, its building), made ready on the GPU there, and landed: its groups. */
+  function* raiseIsland({ id, build }: (typeof model.later)[number]): Steps<T.Object3D[]> {
+    const built = yield* build();
+    city.add(...built.groups);
+    for (const g of built.groups) g.updateMatrixWorld(true);
+    yield;
+    if (built.model) {
+      models.set(id, built.model);
+      addHitBoxes(city, new Map([[id, built.model]]));
       yield;
     }
-    yield* lightings(groups);
+    yield* neighbours[id].join?.() ?? [];
+    yield;
+    for (const entry of built.animated) {
+      // (Posed for now: some make a material of their own the first time.)
+      entry.update(time, night, rain, animationFrame(paused, reduced, 0));
+      animated.push(entry);
+      movingParts.add(entry.object);
+      if (entry.object.userData.followsDrift) driftFollowers.push(entry.object);
+      yield;
+    }
+    while (!ready) yield WAITING;
+    const { pool } = neighbours[id],
+      own = pool ? [...built.groups, pool.on] : built.groups;
+    yield* warmUp.materials(own, true);
+    yield* programsReady(renderer, skyKnown);
+    yield* warmUp.buffers(own, true);
+    landed.add(id);
+    // (No frame comes to let it in while nobody looks.)
+    if (!skyKnown || document.hidden || !inViewport) admitIslands();
+    yield;
+    return built.groups;
+  }
+  /** An island that could not be built: the town does without it, and nothing waits for it any longer. */
+  function without(id: LaterId, error: unknown) {
+    console.error(error);
+    awaited.delete(id);
+    missing.add(id);
+    if (!awaited.size) release();
   }
   /**
    * The islands that have landed come into the town, each in a frame that doesn't show it come: while
@@ -3498,7 +3522,7 @@ export async function createCity(
       Object.assign(waiting, {
         [name]: (...args: unknown[]) => {
           const mode = name === 'setCityMode' ? !!args[0] : cityMode;
-          if (awaited.size && !gaveUp && (kept.length || mode)) kept.push({ name, call: () => call(...args) });
+          if (awaited.size && (kept.length || mode)) kept.push({ name, call: () => call(...args) });
           else {
             // (Any that still wait for the islands to fade in go first.)
             release();
@@ -3566,11 +3590,7 @@ export async function createCity(
   if (renderer.getContext().isContextLost()) contextLost();
   setClocks();
   raf = requestAnimationFrame(frame);
-  inSlices(islands, { pause: () => breathe(visitorWaits), stop: () => disposed, spent: lend }).catch((error) => {
-    console.error(error);
-    gaveUp = true;
-    release();
-  });
+  void inSlices(islands, { pause: () => breathe(visitorWaits), stop: () => disposed, spent: lend });
   const api: CityAPI = {
     select,
     enter(id) {
