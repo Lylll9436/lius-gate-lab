@@ -4,7 +4,7 @@ import type { Kit } from './town-kit';
 import { groundAt, type CuyLand } from './cuy-land';
 import { TERRACE_POTS } from './cuy-house';
 import { createCuyAnimals } from './cuy-animals';
-import { matiasStill } from './cuy-figure-look';
+import { placeMatiasSteps } from './cuy-figure';
 import { plantAll } from './cuy-plants';
 import { createCuyBuilt, cuyDeck, cuyLine, onLine } from './cuy-built';
 import { createCuyTown } from './cuy-town';
@@ -16,7 +16,7 @@ const { cos, sin, atan2 } = Math;
 
 /** The zoo on its island: what is built (cuy-built, cuy-town), the planting, the animals and the keeper. */
 export function createCuyZoo(ctx: TownContext, kit: Kit, _land?: CuyLand) {
-  /* ---- the animals and the keeper ---- */
+  /* ---- the animals ---- */
   function animals(g: T.Object3D, perch: ((t: number) => { x: number; y: number; z: number })[]) {
     const zoo = createCuyAnimals(ctx, kit),
       put = (m: T.Object3D, x: number, z: number, ry: number, y = groundAt(x, z) + 0.02) => {
@@ -71,32 +71,16 @@ export function createCuyZoo(ctx: TownContext, kit: Kit, _land?: CuyLand) {
       put(zoo.macaw({ kind, seed: seed++, scale: 1.25 }), p.x, p.z, ry, p.y);
     }
   }
-  /** The keeper in his three places, one shown at a time (the group's userData.show). */
-  function keeper(figures: T.Group) {
-    const stills: T.Group[] = [];
-    for (const kind of ['feed', 'bass', 'camera'] as const) {
-      const K = C.KEEPER[kind],
-        g = new T.Group();
-      g.name = 'cuy-keeper-' + kind;
-      g.add(matiasStill(ctx.material, kind));
-      g.position.set(K.at[0], groundAt(...K.at) + 0.02, K.at[1]);
-      g.rotation.y = K.ry;
-      g.visible = kind === 'feed';
-      figures.add(g);
-      stills.push(g);
-    }
-    return stills;
-  }
-
-  /** The whole zoo into g and the keeper into `figures` (his places' groups, returned), a part at a time. */
+  /** The whole zoo into g and the keeper into `figures` (his root, returned), a part at a time; he goes before the animals, who live by his day. */
   function* cuyZooSteps(g: T.Group, figures: T.Group): Steps<T.Group[]> {
     const perch = yield* createCuyBuilt(ctx).cuyBuiltSteps(g);
     yield* createCuyTown(ctx).cuyTownSteps(g);
     plantAll(ctx, g, groundAt, TERRACE_POTS);
     yield;
-    animals(g, perch);
+    const { root } = yield* placeMatiasSteps(ctx, figures);
     yield;
-    return keeper(figures);
+    animals(g, perch);
+    return [root];
   }
   return { cuyZooSteps, cuyZoo: (g: T.Group, figures: T.Group) => finish(cuyZooSteps(g, figures)) };
 }

@@ -1,0 +1,754 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+import * as T from 'three';
+
+// Matias Quintana on the zoo island (app/cuy-figure.ts: his day; app/cuy-figure-look.ts: his look), on the
+// rig he shares with Alison and Filip and held to the island as it is built, wherever that stands:
+// - his figure: fourteen meshes and 8,000 triangles at most with all his props, opaque and one-sided,
+//   every colour on him at or under the town's figures' 0.55; built in steps, none longer than 8 ms;
+// - his day: pure and periodic, the still pose of his feeding at time 0, his three activities in order (the
+//   greens, the camera, the bass) with the walks between; MATIAS_DAY (the herd lives by it) is its times;
+// - his motion, a sixtieth of a second at a time, his day round: Filip's bars (0.016 his root, 0.036 any
+//   part, 0.02 a change of motion, 2.5 a second his heading), and for a walk whose boots are put down and
+//   stay down, at 0.8 a second, what that takes: 0.019 his root, 0.044 his swinging arms, 0.075 the boot that
+//   swings past, 0.026 its landing (more only where his way is steeper than 1 in 5); a boot on the ground
+//   stays there (a hundredth a step as a rule); his arms never straight;
+// - his soles: the lower one 0.008 off his floor wherever that is level, 0.025 over a layer's edge or a
+//   bridge's end; and that floor (matiasFloor) the one drawn, layer by layer (its table is printed when one
+//   is off: MATIAS_FLOOR is then what to change);
+// - his ways: 0.27 in plan from every solid but the bench he comes to and the wall before it, and all of him
+//   0.01 or more from everything, everywhere, his bench under him and his bass on it apart;
+// - his hands: on the greens and the stick, on the bass's neck and its strings all the while he plays, his
+//   foot tapping; what he takes out and puts away comes and goes only inside his clothes or his closed hand;
+// - held (Pause) he is at rest within a second and then never moves, raising the frame's `moved` while he
+//   does; within a quarter of a second under reduced motion; from time 0 he never moves; and under reduced
+//   motion with Play he goes about his day;
+// - from the island's own file view he is in sight at his three activities, and never long out of it on his ways;
+// - the cuys keep off him (once the herd is on the island);
+// - batched by the town he moves as he does here, his greens, his camera and his strap with him.
+// What is wrong in someone else's part of the island (a leaf in his way, how the town batches him) is told at
+// the end, with where it is, and fails the check as well.
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
+  output = path.join(root, 'work', 'matias-check');
+await fs.mkdir(output, { recursive: true });
+await fs.copyFile(path.join(root, 'content/lab.json'), path.join(output, 'lab.json'));
+const names = (await fs.readdir(path.join(root, 'app'))).filter((f) => /(?<!\.d)\.ts$/.test(f)).map((f) => f.slice(0, -3));
+for (const name of names) {
+  const source = await fs.readFile(path.join(root, 'app', name + '.ts'), 'utf8'),
+    { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
+  await fs.writeFile(path.join(output, name + '.mjs'), outputText.replace(/(['"])\.\/([\w-]+)\1/g, "'./$2.mjs'").replace("'../content/lab.json'", "'./lab.json'"));
+}
+/** A module of the app; with `copy`, one of its own, nothing in it worked out yet. */
+const load = (name, copy = '') => import(pathToFileURL(path.join(output, name + '.mjs')).href + copy);
+const F = await load('cuy-figure'),
+  L = await load('cuy-figure-look'),
+  R = await load('figure-rig'),
+  C = await load('cuy-plan'),
+  plan = await load('town-plan'),
+  { animationFrame } = await load('town-shared'),
+  { createCityMaterials } = await load('city-materials'),
+  { buildCityModel } = await load('city-scene');
+const frame = 1 / 60,
+  f3 = (v) => v.toFixed(3),
+  spot = (x, z) => `(${x.toFixed(2)}, ${z.toFixed(2)})`,
+  clamp = (v, a, b) => Math.min(b, Math.max(a, v)),
+  v = new T.Vector3(),
+  said = [],
+  /** What is wrong in someone else's part of the island. */
+  elsewhere = [];
+
+/* ---- the island as it is built, in its own frame, without him and without what goes about ---- */
+const model = buildCityModel(),
+  town = model.city ?? model.root ?? model.scene;
+town.updateMatrixWorld(true);
+const own = town.getObjectByName('matias');
+assert(own, 'Matias is not in the town.');
+const isle = own.parent.getWorldPosition(new T.Vector3()),
+  H = 14,
+  corners = [],
+  ofMesh = [],
+  meshNames = [];
+town.traverse((m) => {
+  if (!m.isMesh || m.isInstancedMesh || m.userData.noHit || !m.geometry.attributes.position) return;
+  for (let p = m; p; p = p.parent) if (!p.visible || p === own || (p.userData.keepSeparate && p !== town)) return;
+  if (/water|sea|foam|smoke|cloud|rain|glow|hit/i.test(m.name) || m.material.transparent) return;
+  const g = m.geometry,
+    q = g.getAttribute('position');
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  const s = g.boundingSphere.clone().applyMatrix4(m.matrixWorld);
+  if (Math.hypot(s.center.x - isle.x, s.center.z - isle.z) - s.radius > H) return;
+  const n = g.index ? g.index.count : q.count,
+    at = [0, 0, 0].map(() => new T.Vector3());
+  let used = false;
+  for (let i = 0; i < n; i += 3) {
+    at.forEach((p, k) => p.fromBufferAttribute(q, g.index ? g.index.getX(i + k) : i + k).applyMatrix4(m.matrixWorld).sub(isle));
+    if (at.every((p) => Math.hypot(p.x, p.z) > H - 0.5) || at.every((p) => p.y < -0.35)) continue;
+    for (const p of at) corners.push(p.x, p.y, p.z);
+    ofMesh.push(meshNames.length);
+    used = true;
+  }
+  if (used) meshNames.push({ name: `${m.name || m.parent.name || 'a mesh'} (${m.material.userData.surfaceKind ?? m.material.name})`, leaf: ['foliage', 'bark'].includes(m.material.userData.surfaceKind) });
+});
+const tris = Float32Array.from(corners),
+  count = ofMesh.length;
+// (Its triangles in a grid, a quarter of a unit a cell.)
+const cell = 0.25,
+  N = Math.ceil((2 * H) / cell),
+  grid = Array.from({ length: N * N }, () => []),
+  cellOf = (p) => clamp(Math.floor((p + H) / cell), 0, N - 1);
+for (let t = 0; t < count; t++) {
+  const o = t * 9,
+    span = (a) => [Math.min(tris[o + a], tris[o + 3 + a], tris[o + 6 + a]), Math.max(tris[o + a], tris[o + 3 + a], tris[o + 6 + a])],
+    [x0, x1] = span(0),
+    [z0, z1] = span(2);
+  for (let i = cellOf(x0); i <= cellOf(x1); i++) for (let j = cellOf(z0); j <= cellOf(z1); j++) grid[i * N + j].push(t);
+}
+/** The highest surface drawn at (x, z), no higher than `top`. */
+function drawn(x, z, top) {
+  let best = -Infinity;
+  for (const t of grid[cellOf(x) * N + cellOf(z)]) {
+    const o = t * 9,
+      [ax, ay, az, bx, by, bz, cx, cy, cz] = tris.subarray(o, o + 9),
+      d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+    if (Math.abs(d) < 1e-9) continue;
+    const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d,
+      w = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d;
+    if (u < -1e-6 || w < -1e-6 || u + w > 1 + 1e-6) continue;
+    const y = u * ay + w * by + (1 - u - w) * cy;
+    if (y <= top && y > best) best = y;
+  }
+  return best;
+}
+const tri = new T.Triangle(),
+  close = new T.Vector3(),
+  seen = new Int32Array(count).fill(-1);
+let asked = 0;
+/** The nearest of the island's triangles within `far` of a point (the island's frame), but those `skip` says (a triangle, and the point on it): its distance, that point and its mesh. */
+function nearest(p, far, skip) {
+  let best = null;
+  asked++;
+  for (let i = cellOf(p.x - far); i <= cellOf(p.x + far); i++)
+    for (let j = cellOf(p.z - far); j <= cellOf(p.z + far); j++)
+      for (const t of grid[i * N + j]) {
+        if (seen[t] === asked) continue;
+        seen[t] = asked;
+        const o = t * 9,
+          within = best?.d ?? far;
+        if (Math.min(tris[o + 1], tris[o + 4], tris[o + 7]) > p.y + within || Math.max(tris[o + 1], tris[o + 4], tris[o + 7]) < p.y - within) continue;
+        tri.a.fromArray(tris, o);
+        tri.b.fromArray(tris, o + 3);
+        tri.c.fromArray(tris, o + 6);
+        const d = tri.closestPointToPoint(p, close).distanceTo(p);
+        if (d < within && !skip?.(close, o)) best = { d, at: close.clone(), of: meshNames[ofMesh[t]] };
+      }
+  return best;
+}
+
+/* ---- his figure ---- */
+const library = createCityMaterials(),
+  parent = new T.Group(),
+  animated = [];
+{
+  let longest = Infinity,
+    steps = 0,
+    whole = 0;
+  for (let k = 0; k < 4; k++) {
+    const { placeMatiasSteps } = await load('cuy-figure', '?build=' + k),
+      build = placeMatiasSteps({ material: library.material, animated: [] }, new T.Group());
+    let most = 0;
+    [steps, whole] = [0, 0];
+    for (;;) {
+      const from = performance.now(),
+        { done } = build.next(),
+        ms = performance.now() - from;
+      most = Math.max(most, ms);
+      whole += ms;
+      steps++;
+      if (done) break;
+    }
+    longest = Math.min(longest, most);
+  }
+  assert(longest <= 8, `The longest step of Matias's build takes ${longest.toFixed(1)} ms (8 at the most, of four builds the best).`);
+  said.push(`built in ${steps} steps, ${Math.round(whole)} ms in all, the longest ${longest.toFixed(1)}`);
+}
+const { root: him, plan: D, figure } = F.placeMatias({ material: library.material, animated }, parent),
+  { joints, props } = figure,
+  entry = animated[0],
+  S = L.MATIAS_SCALE,
+  P = D.period,
+  site = D.site,
+  floor = site.floor,
+  meshes = [];
+him.traverse((o) => o.isMesh && meshes.push(o));
+assert(animated.length === 1 && entry.object === him && him.name === 'matias' && him.userData.keepSeparate && him.userData.prebatched, 'Matias is not one entry in the animated list on a pivot of his own.');
+{
+  const triangles = meshes.reduce((n, m) => n + (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3, 0),
+    colour = new T.Color();
+  assert(meshes.length <= 14 && triangles <= 8000, `Matias is ${meshes.length} meshes and ${triangles} triangles with his props: 14 and 8,000 at the most.`);
+  for (const m of meshes) {
+    const c = m.geometry.getAttribute('color'),
+      name = `Matias's ${m.parent.name}/${m.name}`;
+    assert(['fabric', 'paint'].includes(m.material.userData.surfaceKind) && m.material.side === T.FrontSide && !m.material.transparent && m.material.opacity === 1, `${name} is not an opaque one-sided figure's surface.`);
+    assert(c?.count === m.geometry.getAttribute('position').count, `${name} has no colours on its corners.`);
+    for (let k = 0; k < c.count; k++) {
+      colour.fromBufferAttribute(c, k).convertLinearToSRGB();
+      const max = Math.max(colour.r, colour.g, colour.b),
+        s = max ? (max - Math.min(colour.r, colour.g, colour.b)) / max : 0;
+      assert(s <= 0.55 + 1e-4, `${name} wears a colour louder than the town's figures (#${colour.getHexString()}, ${f3(s)}).`);
+    }
+  }
+  said.push(`${meshes.length} meshes and ${triangles} triangles with all his props`);
+}
+
+/* ---- his day ---- */
+const alike = (a, b, at = '') => {
+  for (const key of Object.keys(a)) {
+    const [p, q] = [a[key], b[key]];
+    if (typeof p === 'number') assert(Math.abs(p - q) < 1e-6, `${at}.${key}: ${p} and ${q}`);
+    else if (typeof p === 'object') alike(p, q, `${at}.${key}`);
+    else assert.equal(p, q, `${at}.${key}`);
+  }
+};
+{
+  assert(P > 130 && P < 200, `Matias's day is ${P} s round.`);
+  for (let t = 0.13; t < P; t += 2.71) {
+    assert.deepEqual(D.day(t), D.day(t), `Matias's day at ${f3(t)} s is not the same twice.`);
+    alike(D.day(t), D.day(t + P), `a day on from ${f3(t)} s`);
+  }
+  assert.deepEqual(D.day(0), D.still(0), 'Matias at time 0 is not a still pose.');
+  const first = D.day(0);
+  assert(first.station === 'feed' && first.kneel === 1 && first.offer === 1 && first.greens === 1, 'Matias at time 0 is not on his knee with the greens held out.');
+  const stations = D.acts.map((a) => a.station).filter((s, i, all) => s !== all[i - 1]);
+  assert.deepEqual(stations, ['feed', 'walk', 'film', 'walk', 'play', 'walk', 'feed'], `Matias's day goes ${stations.join(', ')}.`);
+  const M = F.MATIAS_DAY;
+  for (const key of ['feed', 'film', 'play']) assert(M[key][0] === D.times[key][0] && M[key][1] === D.times[key][1] && D.day((M[key][0] + M[key][1]) / 2).station === key, `MATIAS_DAY.${key} is not when he does it.`);
+  assert(M.period === P, 'MATIAS_DAY.period is not his day\'s.');
+  said.push(`his day ${P.toFixed(1)} s round (feeding ${M.feed.map((t) => t.toFixed(1)).join(' to ')}, filming ${M.film.map((t) => t.toFixed(1)).join(' to ')}, playing ${M.play.map((t) => t.toFixed(1)).join(' to ')})`);
+}
+
+/* ---- what of him is measured ---- */
+const shows = (o) => {
+    for (let p = o; p && p !== parent; p = p.parent) if (!p.visible) return false;
+    return true;
+  },
+  step = 11,
+  points = meshes.reduce((n, m) => n + Math.ceil(m.geometry.attributes.position.count / step), 0),
+  /** Which mesh each point is on, and whether that is a shin or a boot, or a thigh. */
+  who = meshes.flatMap((m, j) => Array.from({ length: Math.ceil(m.geometry.attributes.position.count / step) }, () => j)),
+  legs = meshes.map((m) => joints.knees.includes(m.parent) || joints.legs.includes(m.parent)),
+  sample = () => {
+    parent.updateMatrixWorld(true);
+    const at = new Float64Array(points * 3),
+      vis = meshes.map(shows);
+    let k = 0;
+    meshes.forEach((m, j) => {
+      const q = m.geometry.attributes.position,
+        e = m.matrixWorld.elements;
+      for (let i = 0; i < q.count; i += step, k += 3) {
+        if (!vis[j]) {
+          at[k] = NaN;
+          continue;
+        }
+        const [x, y, z] = [q.getX(i), q.getY(i), q.getZ(i)];
+        at[k] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        at[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        at[k + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      }
+    });
+    return { at, vis, x: him.position.x, y: him.position.y, z: him.position.z };
+  },
+  /** How far his root, a leg of his and any other part moved between two samples. */
+  moved = (now, was) => {
+    const m = { root: Math.hypot(now.x - was.x, now.y - was.y, now.z - was.z), leg: 0, part: 0, of: '' };
+    for (let k = 0; k < now.at.length; k += 3) {
+      const d = Math.hypot(now.at[k] - was.at[k], now.at[k + 1] - was.at[k + 1], now.at[k + 2] - was.at[k + 2]),
+        key = legs[who[k / 3]] ? 'leg' : 'part';
+      if (d > m[key]) {
+        m[key] = d;
+        if (key === 'part') m.of = meshes[who[k / 3]].parent.name;
+      }
+    }
+    return m;
+  };
+/** His soles: the corners under each boot. */
+const soles = joints.knees.map((knee) => {
+    const m = knee.children.find((c) => c.isMesh),
+      q = m.geometry.attributes.position,
+      under = [];
+    for (let i = 0; i < q.count; i++) if (q.getY(i) < -0.135) under.push(i);
+    return { m, under };
+  }),
+  /** How far the lowest of a boot is over his floor, and that corner. */
+  low = ({ m, under }) => {
+    let best = Infinity,
+      id = 0;
+    for (const i of under) {
+      v.fromBufferAttribute(m.geometry.attributes.position, i).applyMatrix4(m.matrixWorld);
+      const d = v.y - floor(v.x, v.z);
+      if (d < best) [best, id] = [d, i];
+    }
+    return { d: best, id };
+  },
+  corner = ({ m }, i) => new T.Vector3().fromBufferAttribute(m.geometry.attributes.position, i).applyMatrix4(m.matrixWorld),
+  level = (x, z) => {
+    const y = floor(x, z);
+    for (let a = 0; a < 8; a++) if (Math.abs(floor(x + 0.24 * Math.sin((a * Math.PI) / 4), z + 0.24 * Math.cos((a * Math.PI) / 4)) - y) > 0.004) return false;
+    return true;
+  };
+
+/* ---- his motion, his soles, what comes and goes ---- */
+{
+  const most = { root: 0, part: 0, leg: 0, pop: 0, turn: 0, reach: 0, level: 0, edge: 0 },
+    // How steep his way is, a frame at a time. (Where it is steeper than 1 in 5 within a second of him he
+    // may move faster: the crest walk's ends were, before the land eased them.)
+    slopes = Array.from({ length: Math.ceil(P / frame) + 3 }, (_, n) => Math.abs(Math.tan(D.day(n * frame).slope))),
+    slides = [],
+    flips = [],
+    slide = [0, 0];
+  entry.update(0, 0, 0);
+  let was = sample(),
+    before = null,
+    day = D.day(0),
+    lows = soles.map(low);
+  for (let n = 1; n <= Math.ceil(P / frame) + 2; n++) {
+    const t = n * frame,
+      prev = day;
+    entry.update(t, 0, 0);
+    day = D.day(t);
+    const now = sample(),
+      m = moved(now, was),
+      steep = Math.max(0, Math.max(...slopes.slice(Math.max(0, n - 60), n + 61)) - 0.2),
+      walks = day.pace > 0 || prev.pace > 0,
+      when = `At ${f3(t)} s (${day.station})`,
+      delta = now.at.map((p, k) => p - was.at[k]);
+    assert(m.root <= 0.019 + 0.04 * steep, `${when} Matias's root moves ${f3(m.root)} in a sixtieth of a second.`);
+    assert(m.part <= (walks ? 0.044 : 0.036), `${when} Matias's ${m.of} moves ${f3(m.part)} in a sixtieth of a second.`);
+    assert(m.leg <= (walks ? 0.075 + 0.15 * steep : 0.036), `${when} a leg of Matias's moves ${f3(m.leg)} in a sixtieth of a second.`);
+    if (before) {
+      let pop = 0;
+      for (let k = 0; k < delta.length; k += 3) {
+        const d = Math.hypot(delta[k] - before[k], delta[k + 1] - before[k + 1], delta[k + 2] - before[k + 2]);
+        if (d > pop) pop = d;
+      }
+      assert(pop <= (walks ? 0.026 + 0.08 * steep : 0.02), `${when} a part of Matias pops (its motion ${f3(pop)} off the frame before's).`);
+      most.pop = Math.max(most.pop, pop);
+    }
+    const turn = Math.abs(plan.angleDiff(day.heading, prev.heading)) / frame;
+    assert(turn <= 2.5, `${when} Matias turns ${f3(turn)} a second.`);
+    // Out of its reach his arm would go straight: whatever he holds or takes hold of.
+    for (const [k, on] of [[0, day.greens > 0.35 || day.film > 0.6 || day.bass > 0.95], [1, day.kneel > 0.95 || day.bass > 0.26]])
+      if (on) {
+        const reach = R.figureHand(joints, k).distanceTo(joints.arms[k].position);
+        assert(reach < 0.2145, `${when} Matias's ${k ? 'left' : 'right'} arm goes straight (${f3(reach)}).`);
+        most.reach = Math.max(most.reach, reach);
+      }
+    // His soles, but while he sits: on his floor; and a boot he stands on stays where it is.
+    const lowest = soles.map(low);
+    if (day.sit === 0) {
+      const d = Math.min(...lowest.map((l) => l.d)),
+        flat = level(day.x, day.z);
+      assert(Math.abs(d) <= (flat ? 0.008 : 0.025), `${when} Matias's lower sole is ${f3(d)} off his floor at ${spot(day.x, day.z)}, which is ${flat ? 'level' : 'not level'} there.`);
+      most[flat ? 'level' : 'edge'] = Math.max(most[flat ? 'level' : 'edge'], Math.abs(d));
+      for (const i of [0, 1])
+        if (walks && day.legs[i][1] === 0 && prev.legs[i][1] === 0) {
+          const at = corner(soles[i], lows[i].id),
+            from = v.set(...at.toArray()).clone();
+          entry.update(t - frame, 0, 0);
+          parent.updateMatrixWorld(true);
+          from.copy(corner(soles[i], lows[i].id));
+          entry.update(t, 0, 0);
+          parent.updateMatrixWorld(true);
+          slide[i] += Math.hypot(at.x - from.x, at.z - from.z);
+        } else if (slide[i]) {
+          slides.push(slide[i]);
+          slide[i] = 0;
+        }
+    }
+    lows = lowest;
+    // What comes and goes does it out of sight: inside his chest, or closed small in his hand.
+    meshes.forEach((mesh, j) => {
+      if (now.vis[j] === was.vis[j]) return;
+      flips.push(mesh.parent.name);
+      assert(Object.values(props).includes(mesh.parent), `${when} Matias's ${mesh.parent.name} comes or goes.`);
+      if (!now.vis[j]) {
+        entry.update(t - frame, 0, 0);
+        parent.updateMatrixWorld(true);
+      }
+      const chest = joints.body.matrixWorld.clone().invert(),
+        hands = [0, 1].map((k) => R.figureHand(joints, k).applyMatrix4(him.matrixWorld)),
+        { index, attributes: { position: q } } = mesh.geometry,
+        three = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
+      for (let i = 0; i < (index?.count ?? q.count); i++) {
+        // (A triangle drawn in to a point shows nothing: his strap, before it goes round him.)
+        if (i % 3 === 0) three.forEach((p, k) => p.fromBufferAttribute(q, index ? index.getX(i + k) : i + k).applyMatrix4(mesh.matrixWorld));
+        if (tri.set(...three).getArea() < 1e-8) continue;
+        v.copy(three[i % 3]);
+        const hand = Math.min(...hands.map((h) => h.distanceTo(v))),
+          c = v.clone().applyMatrix4(chest),
+          inside = Math.hypot(c.x / 0.165, c.z / 0.14) < 1 && c.y > 0.27 && c.y < 0.64;
+        assert(inside || hand < 0.075 * S, `${when} Matias's ${mesh.parent.name} ${now.vis[j] ? 'comes' : 'goes'} in sight (${f3(hand)} from his hand).`);
+      }
+      entry.update(t, 0, 0);
+      parent.updateMatrixWorld(true);
+    });
+    for (const key of ['root', 'part', 'leg']) most[key] = Math.max(most[key], m[key]);
+    most.turn = Math.max(most.turn, turn);
+    [was, before] = [now, delta];
+  }
+  assert.deepEqual([...flips].sort((a, b) => a.localeCompare(b)), ['camera', 'camera', 'greens', 'greens', 'strap', 'strap'], `Of Matias's things come or go: ${flips.join(', ')}.`);
+  slides.sort((a, b) => a - b);
+  const median = slides[slides.length >> 1];
+  assert(median <= 0.01 && slides.at(-1) <= 0.075, `Matias's boot slides over the ground ${f3(median)} a step, ${f3(slides.at(-1))} at the most.`);
+  said.push(`moving ${f3(most.root)} his root, ${f3(most.part)} a part and ${f3(most.leg)} a swinging boot a frame at the most, his motion never changing by more than ${f3(most.pop)} and his heading by ${most.turn.toFixed(2)} a second; ${slides.length} steps, his boot sliding ${f3(median)} on the ground as a rule (${f3(slides.at(-1))} on his tightest turn); his soles ${f3(most.level)} off his floor on the level and ${f3(most.edge)} over an edge; his arms never straight (${f3(most.reach)} of 0.215)`);
+}
+
+/* ---- his floor against the one drawn ---- */
+{
+  const layers = new Map(),
+    B = F.MATIAS_FLOOR,
+    layerAt = (x, z) => {
+      const { phi, r } = C.toPolar(x, z);
+      for (const [a, b] of B.bridges)
+        if (Math.abs(r - B.r) < B.half + 0.14 && phi > a - 0.05 && phi < b + 0.05) return phi > a + 0.02 && phi < b - 0.02 ? 'bridges' : 'their ends';
+      if (C.inSierra(x, z)) return C.sierraWalk(x, z) < -0.03 ? 'setts' : 'their edge';
+      const hub = Math.min(C.plaza(x, z), C.forecourt(x, z), C.arrival(x, z)),
+        boards = Math.max(C.selvaWalk(x, z), 0.12 - C.channels(x, z));
+      if (hub < -0.05) return 'paving';
+      if (hub < 0.3) return 'its edge';
+      if (boards < -0.03) return 'boards';
+      if (C.costaWalk(x, z) < -0.03) return 'shell';
+      return Math.hypot(x - C.MEADOW.x, z - C.MEADOW.z) < C.MEADOW.r ? 'turf' : 'edges';
+    };
+  for (const line of Object.values(site.ways)) {
+    const long = plan.polylineLength(line);
+    for (let d = 0; d < long; d += 0.03) {
+      const p = plan.samplePolyline(line, d),
+        q = plan.samplePolyline(line, Math.min(long - 1e-6, d + 0.01)),
+        h = Math.atan2(q.x - p.x, q.z - p.z);
+      for (const s of [-0.07, 0.07]) {
+        const [x, z] = [p.x + Math.cos(h) * s, p.z - Math.sin(h) * s],
+          his = floor(x, z),
+          name = layerAt(x, z);
+        if (!layers.has(name)) layers.set(name, []);
+        layers.get(name).push(drawn(x, z, his + 0.12) - his);
+      }
+    }
+  }
+  const rows = [...layers].map(([name, off]) => {
+      off.sort((a, b) => a - b);
+      const at = (p) => off[Math.min(off.length - 1, Math.floor(p * off.length))];
+      return { name, n: off.length, low: at(0.1), mid: at(0.5), high: at(0.9) };
+    }),
+    table = rows.map((r) => `  ${r.name.padEnd(11)} drawn ${r.mid >= 0 ? '+' : ''}${f3(r.mid)} over his floor (a tenth under ${f3(r.low)}, a tenth over ${f3(r.high)}; ${r.n} points)`).join('\n');
+  for (const r of rows) if (!/edge|ends/.test(r.name)) assert(Math.abs(r.mid) <= 0.0125 && r.high <= 0.03, `MATIAS_FLOOR is not the floor that is drawn (${r.name}):\n${table}`);
+  // And his boots on the floor as it is drawn: none sinks into it as it swings past or stands, nor stands over it.
+  const deep = [],
+    over = [];
+  for (let t = 0; t < P; t += 0.1) {
+    const day = D.day(t);
+    if (day.sit > 0) continue;
+    entry.update(t, 0, 0);
+    parent.updateMatrixWorld(true);
+    soles.forEach(({ m, under }, i) => {
+      let lowest = Infinity;
+      for (const [n, c] of under.entries()) {
+        if (n % 3) continue;
+        v.fromBufferAttribute(m.geometry.attributes.position, c).applyMatrix4(m.matrixWorld);
+        lowest = Math.min(lowest, v.y - drawn(v.x, v.z, v.y + 0.09));
+      }
+      deep.push(-lowest);
+      if (day.pace > 0 && day.legs[i][1] === 0) over.push(lowest);
+    });
+  }
+  deep.sort((a, b) => a - b);
+  over.sort((a, b) => a - b);
+  const [sinks, floats] = [deep[Math.floor(0.99 * deep.length)], over[Math.floor(0.9 * over.length)]];
+  assert(sinks <= 0.03 && floats <= 0.03, `Matias's boots go ${f3(sinks)} into the floor as it is drawn, and the one he stands on stays ${f3(floats)} over it.`);
+  said.push(`his boots ${f3(Math.max(0, sinks))} into it at the most and the one he stands on ${f3(floats)} over it (99 and 90 in 100)`);
+  said.push(`his floor the one drawn (the most a layer is off ${f3(Math.max(...rows.filter((r) => !/edge|ends/.test(r.name)).map((r) => Math.abs(r.mid))))})`);
+}
+
+/* ---- his ways and all of him clear of the island ---- */
+{
+  const seat = site.seat,
+    /** A place on his bench: along it and before it. */
+    onBench = (x, z) => [(x - seat.x) * Math.cos(seat.heading) - (z - seat.z) * Math.sin(seat.heading), (x - seat.x) * Math.sin(seat.heading) + (z - seat.z) * Math.cos(seat.heading)],
+    /** Whether a point is of the ground he walks on (no more than `by` over his floor there: a layer's edge, a board), or a triangle of his bench. */
+    ground = (q, by = 0.06) => q.y < floor(q.x, q.z) + by,
+    bench = (o) => [0, 3, 6].every((k) => {
+      const [across, ahead] = onBench(tris[o + k], tris[o + k + 2]);
+      return Math.abs(across) < 0.9 && Math.abs(ahead + 0.035) < 0.24 && tris[o + k + 1] < seat.top + 0.03;
+    }),
+    leaves = new Map(),
+    /** A leaf in his way is the planting's: told at the end, once a plant. */
+    leaf = (at, d, t, what) => {
+      const key = `${Math.round(at.x * 2)} ${Math.round(at.z * 2)}`;
+      if (!leaves.has(key) || leaves.get(key).d > d) leaves.set(key, { d, text: `a leaf or a stem at (${at.toArray().map((p) => p.toFixed(2)).join(', ')}) is ${f3(d)} from ${what} at ${t.toFixed(1)} s` });
+    };
+  // The bench is where he sits, and nothing is on it or before it.
+  {
+    // (The highest of it: its boards have a gap between them.)
+    const under = Math.max(...[-0.13, -0.03, 0.06].map((ahead) => drawn(seat.x + Math.sin(seat.heading) * ahead, seat.z + Math.cos(seat.heading) * ahead, seat.top + 0.2)));
+    assert(Math.abs(under - seat.top) < 0.013, `Matias sits ${f3(seat.top)} high, and his bench's top is ${f3(under)}.`);
+  }
+  // His ways, from a boot's top to the top of his head.
+  let least = Infinity,
+    all = Infinity;
+  for (const [name, line] of Object.entries(site.ways)) {
+    const long = plan.polylineLength(line);
+    for (let d = 0; d <= long; d += 0.06) {
+      const p = plan.samplePolyline(line, Math.min(long - 1e-6, d)),
+        y = floor(p.x, p.z),
+        [across, ahead] = onBench(p.x, p.z);
+      // (Before the bench and the crest's wall he goes between the two; and he kneels down among what is on the meadow.)
+      if ((Math.abs(across) < 1.5 && Math.abs(ahead) < 0.8) || Math.hypot(p.x - site.up[0], p.z - site.up[1]) < 0.2) continue;
+      for (const up of [0.12, 0.3, 0.5, 0.7, 0.9]) {
+        const near = nearest(v.set(p.x, y + up, p.z), 0.27, (q) => ground(q));
+        // (A step's edge, a bank beside him: under his boots' tops.)
+        if (!near || near.at.y < y + 0.1) continue;
+        const off = Math.hypot(near.at.x - p.x, near.at.z - p.z);
+        if (near.of.leaf) leaf(near.at, off, 0, `the line of his way ${name}`);
+        else {
+          assert(off >= 0.27, `Matias's way ${name} passes ${f3(off)} from ${near.of.name} at ${spot(near.at.x, near.at.z)}, ${f3(near.at.y - y)} up.`);
+          least = Math.min(least, off);
+        }
+      }
+    }
+  }
+  // All of him, his props too, every fifth of a second.
+  for (let t = 0.05; t < P; t += 0.2) {
+    entry.update(t, 0, 0);
+    const now = sample(),
+      day = D.day(t),
+      seated = day.station === 'play';
+    for (let k = 0; k < now.at.length; k += 3) {
+      if (Number.isNaN(now.at[k])) continue;
+      const m = meshes[who[k / 3]];
+      // (His bass lies on the bench until he takes it; his seat is on it.)
+      if (m.parent === props.bass && day.bass < 0.35) continue;
+      v.set(now.at[k], now.at[k + 1], now.at[k + 2]);
+      // (A boot goes over a step as near as it likes: his soles are measured against the floor drawn, above.)
+      const boot = joints.knees.includes(m.parent) ? 0.1 : 0.06,
+        near = nearest(v, 0.06, (q, o) => ground(q, boot) || (seated && bench(o)));
+      if (!near) continue;
+      if (near.of.leaf) {
+        if (near.d < 0.02) leaf(near.at, near.d, t, `his ${m.parent.name}`);
+      } else {
+        assert(near.d >= 0.01, `At ${f3(t)} s (${day.station}) Matias's ${m.parent.name} is ${f3(near.d)} from ${near.of.name} at (${near.at.toArray().map(f3).join(', ')}).`);
+        all = Math.min(all, near.d);
+      }
+    }
+  }
+  elsewhere.push(...[...leaves.values()].map((l) => l.text));
+  said.push(`his ways ${Number.isFinite(least) ? f3(least) : '0.27 or more'} from what stands by them, and all of him ${Number.isFinite(all) ? f3(all) : '0.06 or more'} from everything`);
+}
+
+/* ---- his hands on what he plays ---- */
+{
+  const N = L.MATIAS_HOLDS.neck,
+    [from, to] = D.times.play,
+    range = { along: [Infinity, -Infinity], foot: [Infinity, -Infinity], stroke: [Infinity, -Infinity] },
+    wide = (r, x) => ([r[0], r[1]] = [Math.min(r[0], x), Math.max(r[1], x)]);
+  for (let t = from + 0.2; t < to - 0.1; t += 0.05) {
+    entry.update(t, 0, 0);
+    parent.updateMatrixWorld(true);
+    const inBass = (k) => props.bass.worldToLocal(R.figureHand(joints, k).applyMatrix4(him.matrixWorld)),
+      [right, left] = [inBass(0), inBass(1)],
+      palm = Math.hypot(left.y - N.at[1], left.z - N.at[2]),
+      strings = Math.hypot(right.x - L.MATIAS_PLUCK[0], right.y - L.MATIAS_PLUCK[1], right.z - L.MATIAS_PLUCK[2]);
+    assert(palm > N.r && palm < N.r + 0.03 && left.x > 0.19 && left.x < 0.33, `At ${f3(t)} s Matias's left hand is ${f3(palm)} from the bass's neck, ${f3(left.x)} up it.`);
+    assert(strings < 0.02, `At ${f3(t)} s Matias's right hand is ${f3(strings)} off the strings.`);
+    assert(props.strap.visible && props.bass.visible, `At ${f3(t)} s Matias plays without his bass or its strap.`);
+    wide(range.along, left.x);
+    wide(range.stroke, right.y);
+    wide(range.foot, joints.knees[1].rotation.x);
+  }
+  const span = ([a, b]) => b - a;
+  assert(span(range.along) > 0.06 && span(range.stroke) > 0.008 && span(range.foot) > 0.2, `Matias hardly plays (his left hand ${f3(span(range.along))} along the neck, his right ${f3(span(range.stroke))} over the strings, his foot ${f3(span(range.foot))}).`);
+  said.push(`his left hand on the neck, going ${f3(span(range.along))} along it, his right on the strings, his foot tapping`);
+}
+
+/* ---- held, and under reduced motion ---- */
+{
+  let n0 = 0;
+  for (const cut of [false, true]) {
+    const w = { rested: 0, at: '', travel: 0 };
+    for (let t0 = 0.37; t0 < P; t0 += cut ? 4.61 : 2.93) {
+      n0++;
+      entry.update(t0 - 6 * frame, 0, 0);
+      for (let n = 5; n >= 0; n--) entry.update(t0 - n * frame, 0, 0, animationFrame(false, cut, frame));
+      const start = sample();
+      let was = start,
+        last = 0;
+      const held = (n, now, fr) => {
+        const m = moved(now, was),
+          any = Math.max(m.root, m.part, m.leg);
+        if (any > 1e-9) {
+          if (fr) {
+            last = n;
+            assert(fr.moved, `Held at ${f3(t0)} s, Matias moves without raising the frame's moved (his shadow would lag).`);
+          }
+          // (Settling out of a stride a boot comes back to the ground as fast as it left it.)
+          if (!cut) assert(m.root <= 0.02 && m.part <= 0.04 && m.leg <= 0.075, `Held or let go at ${f3(t0)} s (${D.day(t0).station}), Matias moves ${f3(m.root)} his root, ${f3(m.part)} his ${m.of} or ${f3(m.leg)} a leg in a frame.`);
+        }
+        was = now;
+      };
+      for (let n = 1; n <= (cut ? 30 : 75); n++) {
+        const fr = animationFrame(true, cut, frame);
+        entry.update(t0, 0, 0, fr);
+        held(n, sample(), fr);
+      }
+      w.travel = Math.max(w.travel, Math.hypot(was.x - start.x, was.y - start.y, was.z - start.z));
+      if (last > w.rested) Object.assign(w, { rested: last, at: `${f3(t0)} s (${D.day(t0).station})` });
+      for (let n = 1; n <= 55; n++) {
+        entry.update(t0 + n * frame, 0, 0, animationFrame(false, cut, frame));
+        held(n, sample(), null);
+      }
+    }
+    assert(w.rested <= (cut ? 15 : 60), `Held at ${w.at}${cut ? ' under reduced motion' : ''}, Matias is still moving ${w.rested} frames in.`);
+    // (Coming up from his knee or down on it, what is left of it is longer than Filip's 0.25.)
+    if (cut) assert(w.travel <= 0.33, `Held under reduced motion, Matias's root goes ${f3(w.travel)}.`);
+    said.push(cut ? `within ${(w.rested / 60).toFixed(2)} s under reduced motion` : `held at ${n0} moments he is at rest within ${(w.rested / 60).toFixed(2)} s`);
+  }
+  // Held from time 0 he never moves; under reduced motion with Play he goes about his day.
+  entry.update(0, 0, 0);
+  const still = sample();
+  for (let n = 0; n < 60; n++) {
+    entry.update(0, 0, 0, animationFrame(true, true, frame));
+    const m = moved(sample(), still);
+    assert(m.root === 0 && m.part === 0 && m.leg === 0, 'Held from time 0, Matias moves.');
+  }
+  entry.update(0, 0, 0);
+  for (let n = 1; n <= Math.round(P / frame); n++) {
+    const t = n * frame;
+    entry.update(t, 0, 0, animationFrame(false, true, frame));
+    if (n % 7) continue;
+    const day = D.day(t);
+    assert(Math.hypot(him.position.x - day.x, him.position.z - day.z) < 1e-9 && Math.abs(plan.angleDiff(him.rotation.y, day.heading)) < 1e-9, `Under reduced motion with Play, Matias at ${f3(t)} s is not where his day has him.`);
+  }
+  entry.update(0, 0, 0);
+}
+
+/* ---- in sight from the island's file view ---- */
+{
+  const file = plan.chapterBearings['cuy-island'] ?? plan.chapterBearings['tropic-island'],
+    d = new T.Vector3(Math.sin(file) * 38, 35, Math.cos(file) * 38).normalize(),
+    r = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), d).normalize(),
+    u = new T.Vector3().crossVectors(d, r),
+    px = 1 / 40,
+    W = 1200,
+    depth = new Float32Array(W * W).fill(-1e9),
+    a = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
+  for (let t = 0; t < count; t++) {
+    const q = a.map((p, k) => {
+        p.fromArray(tris, t * 9 + k * 3);
+        return [p.dot(r) / px + W / 2, p.dot(u) / px + W / 2, p.dot(d)];
+      }),
+      area = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
+    if (Math.abs(area) < 1e-9) continue;
+    const span = (i) => [Math.max(0, Math.floor(Math.min(q[0][i], q[1][i], q[2][i]))), Math.min(W - 1, Math.ceil(Math.max(q[0][i], q[1][i], q[2][i])))],
+      [x0, x1] = span(0),
+      [y0, y1] = span(1),
+      edge = (i, j, X, Y) => ((q[j][0] - q[i][0]) * (Y - q[i][1]) - (q[j][1] - q[i][1]) * (X - q[i][0])) / area;
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const w0 = edge(1, 2, x + 0.5, y + 0.5),
+          w1 = edge(2, 0, x + 0.5, y + 0.5),
+          w2 = 1 - w0 - w1;
+        if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+        const z = w0 * q[0][2] + w1 * q[1][2] + w2 * q[2][2];
+        if (z > depth[y * W + x]) depth[y * W + x] = z;
+      }
+  }
+  const part = { feed: 1, film: 1, play: 1 };
+  let run = 0,
+    worst = { run: 0, at: null },
+    out = 0,
+    all = 0;
+  for (let t = 0; t < P; t += 0.25) {
+    entry.update(t, 0, 0);
+    const now = sample(),
+      day = D.day(t);
+    let open = 0,
+      n = 0;
+    for (let k = 0; k < now.at.length; k += 3) {
+      if (Number.isNaN(now.at[k]) || (meshes[who[k / 3]].parent === props.bass && day.bass <= 0)) continue;
+      v.set(now.at[k], now.at[k + 1], now.at[k + 2]);
+      const at = Math.floor(v.dot(u) / px + W / 2) * W + Math.floor(v.dot(r) / px + W / 2);
+      n++;
+      if (depth[at] < v.dot(d) + 0.05) open++;
+    }
+    const share = open / n;
+    if (day.station !== 'walk') part[day.station] = Math.min(part[day.station], share);
+    else {
+      all++;
+      if (share < 0.2) out++;
+    }
+    run = share < 0.2 ? run + 0.25 : 0;
+    if (run > worst.run) worst = { run, at: spot(day.x, day.z), t };
+  }
+  const seenAt = Object.entries(part).map(([key, s]) => `${key} ${Math.round(100 * s)}%`).join(', ');
+  assert(part.feed >= 0.9 && part.film >= 0.9 && part.play >= 0.9, `From the island's file too little of Matias is in sight (the least of him: ${seenAt}).`);
+  assert(worst.run <= 6, `From the island's file Matias is out of sight for ${worst.run} s, to ${worst.at} at ${worst.t} s.`);
+  said.push(`from the file view the least of him in sight ${seenAt}; on his ways out of it ${Math.round((100 * out) / all)}% of the time, ${worst.run} s at the longest`);
+}
+
+/* ---- the cuys, and how the town has him ---- */
+if (names.includes('cuy-herd')) {
+  const { HERD, herdDay } = await load('cuy-herd'),
+    herd = herdDay(F.MATIAS_DAY),
+    greens = meshes.map((m) => m.parent === props.greens);
+  let least = Infinity;
+  for (let t = 0; t < P; t += 0.2) {
+    const day = D.day(t),
+      about = HERD.map((c, k) => ({ s: c.scale, ...herd.day(k, t) })).filter((c) => Math.hypot(c.x - day.x, c.z - day.z) < 1.3);
+    if (!about.length) continue;
+    entry.update(t, 0, 0);
+    const now = sample();
+    for (let k = 0; k < now.at.length; k += 3) {
+      if (Number.isNaN(now.at[k]) || greens[who[k / 3]]) continue;
+      // (A cuy: a round body 0.2 long about its middle and 0.105 round, at its size.)
+      for (const c of about) {
+        const [sin, cos] = [Math.sin(c.heading), Math.cos(c.heading)],
+          along = clamp((now.at[k] - c.x) * sin + (now.at[k + 2] - c.z) * cos, -0.1 * c.s, 0.1 * c.s),
+          d = Math.hypot(now.at[k] - c.x - along * sin, now.at[k + 1] - c.y - 0.115 * c.s, now.at[k + 2] - c.z - along * cos) - 0.105 * c.s;
+        if (d < least) least = d;
+        assert(d > 0.05, `At ${t.toFixed(1)} s a cuy is ${f3(d)} from Matias's ${meshes[who[k / 3]].parent.name}.`);
+      }
+    }
+  }
+  said.push(`the cuys never nearer him than ${f3(least)}`);
+} else said.push('(no herd on the island yet)');
+{
+  const mine = model.animated.find((e) => e.object === own),
+    inParts = own.getObjectByName('knee')?.children.some((c) => c.isMesh);
+  if (!mine || !inParts) elsewhere.push("the town has Matias batched as one still thing: town-build must batch him part by part (batchFigure), as it does Alison and Filip");
+  else {
+    // Batched, he is where this one is, and what a pose moves on a mesh itself (movePieces) moves there too.
+    const [p, q] = [new T.Vector3(), new T.Vector3()],
+      count = (m) => m.geometry.index?.count ?? m.geometry.attributes.position.count,
+      corner = (m, i, into) => into.fromBufferAttribute(m.geometry.attributes.position, m.geometry.index ? m.geometry.index.getX(i) : i).applyMatrix4(m.matrixWorld),
+      moving = meshes.filter((m) => m.userData.keepCorners).map((m) => [m, own.getObjectByName(m.parent.name)?.children.find((c) => c.isMesh)]);
+    for (let t = 0; t < P; t += 0.83) {
+      mine.update(t, 0, 0);
+      entry.update(t, 0, 0);
+      assert(own.position.distanceTo(him.position) < 1e-9 && Math.abs(own.rotation.y - him.rotation.y) < 1e-9, `The town's Matias is elsewhere at ${f3(t)} s.`);
+      own.updateMatrixWorld(true);
+      parent.updateMatrixWorld(true);
+      for (const [m, theirs] of moving) {
+        if (!shows(m)) continue;
+        let off = theirs && count(theirs) === count(m) ? 0 : Infinity;
+        for (let i = 0; off < 1e-3 && i < count(m); i++) off = corner(theirs, i, q).sub(isle).distanceTo(corner(m, i, p));
+        assert(off < 1e-3, `At ${f3(t)} s Matias's ${m.parent.name} does not move in the town as it should: the batching has to keep the corners of a mesh marked userData.keepCorners, in their order.`);
+      }
+    }
+  }
+}
+console.log(`Matias ${elsewhere.length ? 'himself passes' : 'checks passed'}: ${said.join('; ')}.`);
+if (elsewhere.length) {
+  console.error(`On his island ${elsewhere.length === 1 ? 'one thing is' : `${elsewhere.length} things are`} not ready for him:\n  ${elsewhere.join('\n  ')}`);
+  process.exitCode = 1;
+}

@@ -17,8 +17,9 @@
     "content": "node --experimental-strip-types scripts/content.mjs",
     "format": "oxfmt",
     "check:hover": "node scripts/check-hover.mjs",
+    "check:matias": "node scripts/check-matias.mjs",
     "build:pages": "node scripts/build-pages.mjs",
-    "check": "node scripts/check-town.mjs && node scripts/check-navigation.mjs && node scripts/check-hover.mjs && node scripts/check-content.mjs"
+    "check": "node scripts/check-town.mjs && node scripts/check-navigation.mjs && node scripts/check-hover.mjs && node scripts/check-content.mjs && node scripts/check-matias.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",
