@@ -12843,6 +12843,41 @@ let cuyReport = '';
     assert(Object.values(floors).every((f) => f.n > 500), `A floor of the cuy island's was hardly looked at: ${Object.entries(floors).map(([n, f]) => `${n} ${f.n}`).join(', ')}.`);
     assert.equal(wrong.length, 0, `Something other than their floors lies on the cuy island's walks, or the floors lie off the ground, at ${wrong.length} cells: ${wrong.slice(0, 4).join('; ')}.`);
     assert(kindAt(4, 5.2) === 'grass' && kindAt(-4, 6.2) === 'sand' && kindAt(...C.polar(0.2, 10)) === 'grass', 'The floors\' rule cannot tell the ground from a floor.');
+    // And the Costa's shell lies clear of the sand it is laid on. (It is a plain band and the sand goes in cells of half a
+    // unit: 0.012 up, a patch of the sand came through it at the walk's western bend, too small for the cells above.)
+    {
+      const fine = 0.04,
+        [x0, z0, n] = [-9.2, -1.2, 160],
+        up = Array.from({ length: n * n }, () => []);
+      land.traverse((o) => {
+        if (!o.isMesh || o.material.userData.surfaceKind !== 'sand') return;
+        const { position } = o.geometry.attributes,
+          index = o.geometry.index;
+        for (let i = 0; i < index.count; i += 3) {
+          const [a, b, c] = [0, 1, 2].map((k) => new T.Vector3().fromBufferAttribute(position, index.getX(i + k)).applyMatrix4(o.matrixWorld)),
+            area = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z),
+            cells = (p, q, r, from) => [Math.max(0, Math.ceil((Math.min(p, q, r) - from) / fine)), Math.min(n - 1, Math.floor((Math.max(p, q, r) - from) / fine))];
+          if (area <= 1e-9) continue;
+          const [[i0, i1], [j0, j1]] = [cells(a.x, b.x, c.x, x0 + P.x), cells(a.z, b.z, c.z, z0 + P.z)];
+          for (let u = i0; u <= i1; u++)
+            for (let w = j0; w <= j1; w++) {
+              const [x, z] = [x0 + P.x + u * fine, z0 + P.z + w * fine],
+                s = ((b.z - z) * (c.x - x) - (b.x - x) * (c.z - z)) / area,
+                t = ((c.z - z) * (a.x - x) - (c.x - x) * (a.z - z)) / area;
+              if (s >= 0 && t >= 0 && s + t <= 1) up[u * n + w].push(a.y * s + b.y * t + c.y * (1 - s - t));
+            }
+        }
+      });
+      let looked = 0;
+      up.forEach((at, k) => {
+        const [x, z] = [x0 + Math.floor(k / n) * fine, z0 + (k % n) * fine];
+        if (at.length < 2 || C.costaWalk(x, z) > -0.12 || C.paving(x, z) < 0.05 || C.channels(x, z) < 0.35) return;
+        const [a, b] = at.sort((p, q) => q - p);
+        looked++;
+        assert(a - b > 0.003 || a - b < 1e-6, `The sand under the Costa's walk comes up to its shell at ${x.toFixed(2)}, ${z.toFixed(2)} (${(a - b).toFixed(4)}).`);
+      });
+      assert(looked > 2000, `The Costa's shell was hardly looked at: ${looked} places.`);
+    }
     // The pool's lookout is one round: stone all along its rim, the wall's coping and then the forecourt's kerb in one
     // line, from the rock at the wall's end to the house's foot, crushed shell inside it and the forecourt's flags behind
     // the kerb. (The forecourt ran in square, a corner in the shell, and the wall's last stone lay loose on the sand.)

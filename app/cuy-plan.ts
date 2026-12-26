@@ -401,7 +401,7 @@ export const FLOOR = {
   inlay: 0.04,
   dip: 0.05,
   /** The Costa's crushed shell; the crest walk's two rows of flags, the inner a hair the lower (each lies a little over the other's edge). */
-  shell: 0.012,
+  shell: 0.017,
   setts: [0.017, 0.021],
   /** The forest's boards. */
   boards: 0.085,
