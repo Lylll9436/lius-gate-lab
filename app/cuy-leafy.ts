@@ -1,115 +1,128 @@
-import * as T from 'three';
 import { hash, mix, sstep } from './town-shared';
-import { noise3 } from './town-nature';
-import { ellipsoid, roundBox, sculpt } from './town-sculpt';
-import type { V3 } from './cuy-shapes';
+import { blade, blend, joinRows, unit, type Row, type Sheet, type Tone, type V3 } from './cuy-shapes';
 
-/* A copy of town-tropic-garden's leafyMass (its helpers are private to it): one closed soft leafy form. */
-/** A lobe of a leafy mass: an ellipsoid's middle and radii, turned `rot` (an Euler, XYZ) when given. */
-export type Lobe = { c: V3; r: V3; rot?: V3 };
-/** A leafy mass's colours: its two body tones, its dark underside and the lime its lit tops lean to. */
-export type LeafyLook = { body: string; body2: string; under: string; lit: string };
-/**
- * A leafy mass (the rain trees' canopies, the shrub beds): its lobes blended into one another in a
- * distance field of spacing `grid` (town-sculpt, as the sky island's clouds are; the first lobe hard,
- * the rest with a `fillet`), cut level at `floor` with a `round` edge, so it is one closed smooth form
- * with exact normals, never a cluster of balls. Then its surface, but where it faces down, is given the
- * town crowns' florets (town-nature's clumps: soft domes on a seeded grid `pitch` apart, each reaching
- * `reach` of that, joined by a soft maximum so shallow valleys part them): pushed out along its normal
- * by `amp` times how far a point is up its dome past `level`, its normals leant `soften` of the way back
- * to the form's own so the lumps read softly. Painted by which way it faces (lit on top, the sides a shade
- * darker, dark underneath), lighter up its height (`y0` to `y1`), deeper in its valleys (how soon a step
- * out along the normal meets more of it) and between florets, mottled a little between its two tones.
- * Returns the geometry (position, normal, colour), its field (negative inside) and its top.
+/*
+ * The zoo's trees in leaf. A crown is a few broad clouds, each a low dome of shade with rows of real
+ * leaves laid over it like shingles, every row's tips over the next row's feet: layered and leafy in the
+ * file view and from straight above, never a ball. The leaves' normals lean to their cloud's own round,
+ * so the light reads one soft volume with leaves in it, not a heap of chips.
  */
-export function leafyMass(lobes: Lobe[], o: { fillet: number; grid: number; floor: number; round: number; pitch: number; reach: number; amp: number; level: number; soften: number; look: LeafyLook; y0: number; y1: number; seed: number }) {
-  const lo = [Infinity, Infinity, Infinity],
-    hi = [-Infinity, -Infinity, -Infinity];
-  for (const { c, r } of lobes) {
-    const e = Math.max(...r);
-    for (let i = 0; i < 3; i++) {
-      lo[i] = Math.min(lo[i], c[i] - e);
-      hi[i] = Math.max(hi[i], c[i] + e);
-    }
-  }
-  const { grid, fillet, seed } = o,
-    pad = fillet + 3 * grid,
-    s = sculpt([lo[0] - pad, o.floor - 3 * grid, lo[2] - pad], [hi[0] + pad, hi[1] + pad, hi[2] + pad], grid);
-  lobes.forEach(({ c, r, rot }, i) => s.add(ellipsoid(c, r, rot), i === 0 ? 0 : fillet));
-  s.cut(roundBox([(lo[0] + hi[0]) / 2, o.floor - 2, (lo[2] + hi[2]) / 2], [hi[0] - lo[0] + 4, 2, hi[2] - lo[2] + 4], 0), o.round);
-  const geometry = s.mesh(),
-    p = geometry.getAttribute('position'),
-    n = geometry.getAttribute('normal'),
-    count = p.count,
-    // The form's own normals and each point's floret height (0 in a valley, about 1 on a dome).
-    form = Float32Array.from(n.array as Float32Array),
-    lump = new Float32Array(count),
-    { pitch } = o,
-    reach = o.reach * pitch,
-    // A floret's middle in each cell of a grid `pitch` apart, jittered by the seed (each worked out once).
-    domes = new Map<number, V3>(),
-    dome = (i: number, j: number, k: number) => {
-      const key = (i + 512) * 1048576 + (j + 512) * 1024 + (k + 512);
-      let q = domes.get(key);
-      if (!q) {
-        const jitter = (d: number) => (hash(seed * 7.7 + i * 12.9898 + j * 78.233 + k * 37.719 + d * 3.1) - 0.5) * 0.7;
-        q = [(i + 0.5 + jitter(1)) * pitch, (j + 0.5 + jitter(2)) * pitch, (k + 0.5 + jitter(3)) * pitch];
-        domes.set(key, q);
-      }
-      return q;
-    },
-    at = new T.Vector3(),
-    was = new T.Vector3();
-  for (let v = 0; v < count; v++) {
-    at.fromBufferAttribute(p, v);
-    const gi = Math.floor(at.x / pitch),
-      gj = Math.floor(at.y / pitch),
-      gk = Math.floor(at.z / pitch);
-    let sum = 0;
-    for (let i = gi - 1; i <= gi + 1; i++)
-      for (let j = gj - 1; j <= gj + 1; j++)
-        for (let k = gk - 1; k <= gk + 1; k++) {
-          const q = dome(i, j, k),
-            t = Math.min(1, 1 - Math.hypot(at.x - q[0], at.y - q[1], at.z - q[2]) / reach);
-          if (t > 0) {
-            const e = t * t * (3 - 2 * t);
-            sum += e * e * e;
-          }
-        }
-    const l = Math.min(1.15, Math.cbrt(sum)),
-      // A level underside keeps flat: no florets on faces turned down.
-      push = o.amp * (l - o.level) * sstep(form[v * 3 + 1], -0.55, -0.15);
-    lump[v] = l;
-    p.setXYZ(v, at.x + form[v * 3] * push, at.y + form[v * 3 + 1] * push, at.z + form[v * 3 + 2] * push);
-  }
-  geometry.computeVertexNormals();
-  for (let v = 0; v < count; v++) {
-    at.fromBufferAttribute(n, v).lerp(was.fromArray(form, v * 3), o.soften).normalize();
-    n.setXYZ(v, at.x, at.y, at.z);
-  }
-  const colour = new Float32Array(count * 3),
-    c = new T.Color(),
-    body = new T.Color(),
-    under = new T.Color(o.look.under),
-    lit = new T.Color(o.look.lit),
-    step = 2.2 * grid;
-  let top = -Infinity;
-  for (let v = 0; v < count; v++) top = Math.max(top, p.getY(v));
-  for (let v = 0; v < count; v++) {
-    const x = p.getX(v),
-      y = p.getY(v),
-      z = p.getZ(v),
-      ny = n.getY(v),
-      // 1 in the open, less in a valley: how far the field has opened a step out along the normal.
-      open = sstep(s.exact(x + n.getX(v) * step, y + ny * step, z + n.getZ(v) * step) / step, 0.3, 0.95),
-      up = 0.35 * sstep((y - o.y0) / (o.y1 - o.y0), 0.05, 0.85) + 0.65 * sstep(ny, -0.45, 0.85),
-      mottle = noise3(x * 0.8 + seed, y * 0.8, z * 0.8 - seed);
-    body.set(o.look.body).lerp(c.set(o.look.body2), sstep(mottle, 0.3, 0.7));
-    c.copy(body).lerp(under, 0.55 * (1 - up)).lerp(lit, 0.5 * sstep(up, 0.5, 1) * Math.max(0, ny));
-    c.multiplyScalar(mix(0.6, 1.05, up) * mix(0.78, 1, open) * mix(0.84, 1.04, sstep(lump[v], 0.25, 0.95)) * (0.97 + 0.06 * noise3(x * 2.4 - seed, y * 2.4, z * 2.4)));
-    c.toArray(colour, v * 3);
-  }
-  geometry.setAttribute('color', new T.BufferAttribute(colour, 3));
-  return { geometry, field: s.exact, top };
-}
+const TAU = Math.PI * 2;
+export type LeafLook = { body: Tone; body2: Tone; under: Tone; lit: Tone };
+/**
+ * A row of leaves on a cloud: how many, how far out their feet are, how long they are and how wide to
+ * either side (shares of the cloud's reach), how much steeper than the dome
+ * they leave it (`lift`) and how far they bend down over their length (`droop`, radians).
+ */
+export type LeafRow = { n: number; from: number; long: number; wide: number; lift: number; droop: number };
+/**
+ * A cloud of leaf: its rim's middle, its reach, how high it stands over its rim, the way it tips (its
+ * fall a unit toward +x and +z), and how much longer than wide it is, along the bearing `turn`. `out` is
+ * the bearing it stands on the crown's outline: there its rim's leaves are closed below too, because from
+ * across the tree they are seen from behind.
+ */
+export type Cloud = { at: V3; r: number; h: number; tip?: readonly [number, number]; seed: number; stretch?: number; turn?: number; out?: number };
+/** A broad leaf's outline: a foot, two rows across and a tip (4 faces); a fine crown's many small leaves have one row across (2 faces). */
+const BROAD: readonly (readonly [number, number])[] = [[0, 0], [0.3, 1], [0.68, 0.76], [1, 0]],
+  FINE: typeof BROAD = [[0, 0], [0.32, 1], [1, 0]];
 
+/** One cloud of leaf in `S`. `shade` darkens a point for what stands over it; one that `lies` on the ground is open below. */
+export function cloud(S: Sheet, k: Cloud, rows: readonly LeafRow[], look: LeafLook, o: { fine?: boolean; lies?: boolean; spokes?: number; round?: number; shade?: (p: V3) => number } = {}) {
+  const h = (n: number) => hash(k.seed * 13.7 + n * 1.93),
+    [px, py, pz] = k.at,
+    [tx, tz] = k.tip ?? [0, 0],
+    w1 = h(1) * TAU,
+    w2 = h(2) * TAU,
+    round = o.round ?? 1.05,
+    shade = o.shade ?? (() => 1),
+    m = o.spokes ?? 8,
+    // A soft irregular rim, never a circle.
+    long = k.stretch ?? 1,
+    reach = (a: number) => (k.r * (1 + 0.08 * Math.sin(2 * a + w1) + 0.09 * Math.sin(3 * a + w2))) / Math.hypot(Math.cos(a - (k.turn ?? 0)) / long, Math.sin(a - (k.turn ?? 0)) * long),
+    on = (a: number, q: number, sink = 0): V3 => {
+      const d = q * reach(a),
+        x = Math.cos(a) * d,
+        z = Math.sin(a) * d;
+      return [px + x, py + k.h * (1 - q * q) - tx * x - tz * z - sink, pz + z];
+    },
+    // The cloud's round at a point near it: up in the middle, well over at the rim.
+    normal = (p: V3): V3 => {
+      const x = p[0] - px,
+        z = p[2] - pz;
+      return unit([(round * x) / k.r + tx, 1, (round * z) / k.r + tz]);
+    };
+  const body = blend(look.body, look.body2, h(3));
+  // The dome of shade under the leaves, closed underneath (what casts its shadow).
+  const inner = blend(body, look.under, o.fine ? 0.22 : 0.55, o.fine ? 0.88 : 0.8),
+    outer = blend(body, look.under, o.fine ? 0.6 : 0.85, o.fine ? 0.8 : 0.72),
+    dark = blend(look.under, look.body, 0.1, 0.6),
+    ring = (q: number, c: Tone, sink: number) => {
+      const out = Array.from({ length: m }, (_, j) => {
+        const p = on((j / m) * TAU + w1, q, sink),
+          f = shade(p);
+        return S.corner(p, normal(p), [c[0] * f, c[1] * f, c[2] * f]);
+      });
+      out.push(out[0]);
+      return out;
+    },
+    top = on(0, 0, 0.03),
+    a = ring(0.55, inner, 0.03),
+    b = ring(o.fine && !o.lies ? 0.87 : 0.84, outer, o.fine ? 0.03 : 0.05);
+  joinRows(S, [S.corner(top, [tx, 1, tz], inner)], a);
+  joinRows(S, a, b);
+  // Below it is closed: by a leafy star where its shadow falls on the ground, not as a disc's would.
+  if (!o.lies) {
+    const n0 = o.fine ? 12 : k.out !== undefined ? m * 2 : m;
+    const star = Array.from({ length: n0 }, (_, j) => {
+      const p = on((j / n0) * TAU + w1, n0 > m ? (j % 2 ? 0.7 : 0.92) + 0.14 * h(60 + j) : 0.88, 0.07),
+        n = normal(p);
+      return S.corner(p, [n[0] * 0.3, -0.95, n[2] * 0.3], dark);
+    });
+    star.push(star[0]);
+    joinRows(S, star, [S.corner([px, py - 0.06, pz], [0, -1, 0], dark)]);
+  }
+  // The rows of leaves, from the rim up.
+  rows.forEach((row, j) => {
+    for (let i = 0; i < row.n; i++) {
+      const g = (n: number) => h(10 + j * 97 + i * 7 + n),
+        bearing = ((i + 0.5 * (j % 2) + 0.55 * (g(1) - 0.5)) / row.n) * TAU + w2,
+        q = row.from * (0.9 + 0.2 * g(2)),
+        from = on(bearing, q),
+        size = reach(bearing) * (o.fine ? 0.74 + 0.46 * g(3) : 0.86 + 0.28 * g(3)),
+        fall = Math.atan((2 * k.h * q) / k.r + tx * Math.cos(bearing) + tz * Math.sin(bearing)),
+        tint = 0.93 + 0.14 * g(4),
+        f = shade(on(bearing, Math.min(1, q + row.long * 0.6))) * tint,
+        foot = blend(body, look.under, o.fine ? 0.22 : 0.6, (o.fine ? 0.88 : 0.74) * f),
+        mid = blend(body, look.lit, 0.16, f),
+        tip = blend(body, look.lit, o.fine ? 0.2 + 0.42 * g(7) : 0.62, (o.fine ? 1.02 : 1.05) * f);
+      blade(S, {
+        from,
+        heading: bearing + (g(5) - 0.5) * (o.fine ? 1.4 : 0.7),
+        rise: row.lift - fall,
+        droop: row.droop * (0.8 + 0.4 * g(6)),
+        long: row.long * size,
+        rows: (o.fine ? FINE : BROAD).map(([u, w]): Row => [u, w * row.wide * size]),
+        paint: (u) => (u < 0.3 ? foot : u < 0.6 ? mid : tip),
+        pillow: 0.35,
+        soften: (n, p) => {
+          const r = normal(p);
+          return unit([r[0] * 0.68 + n[0] * 0.32, r[1] * 0.68 + n[1] * 0.32, r[2] * 0.68 + n[2] * 0.32]);
+        },
+        twoSided: j === 0 && k.out !== undefined && Math.cos(bearing - k.out) > 0.1,
+      });
+    }
+  });
+}
+/** How much of its light a point of the cloud `k` keeps under the others of its crown. */
+export const shadeOf = (clouds: readonly Cloud[], k: Cloud) => (p: V3) => {
+  let f = 1;
+  for (const over of clouds) {
+    if (over === k || over.at[1] < p[1] + 0.05) continue;
+    f *= mix(0.7, 1, sstep(Math.hypot(p[0] - over.at[0], p[2] - over.at[2]) / over.r, 0.55, 1.15));
+  }
+  return f;
+};
+/** A crown of clouds, each darker where another stands over it. */
+export function crownOf(S: Sheet, clouds: readonly Cloud[], rows: (k: Cloud) => readonly LeafRow[], look: LeafLook, o: { fine?: boolean; spokes?: number; round?: number } = {}) {
+  for (const k of clouds) cloud(S, k, rows(k), look, { ...o, shade: shadeOf(clouds, k) });
+}
