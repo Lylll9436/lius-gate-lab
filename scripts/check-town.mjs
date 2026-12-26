@@ -12808,6 +12808,21 @@ let cuyReport = '';
       assert(Math.abs(heightAt(i - 6) - heightAt(j + 6)) <= 0.2, `A bridge runs from ${heightAt(i - 6).toFixed(2)} to ${heightAt(j + 6).toFixed(2)}.`);
       for (const [a, b] of [[i - 14, i - 4], [j + 4, j + 14]]) assert(Math.abs(heightAt(a) - heightAt(b)) <= 0.05, 'A walk does not come level to its bridge.');
     }
+    // The lamps' stone feet (0.3 square, each turned as cuy-built turns it) stand whole on a walk or whole
+    // beside one, never across its edge, and 0.1 clear of the forest's boards, whose ends are cut unevenly;
+    // and near enough to a walk for their pools (1.15) to lie on it.
+    const arrivalWalk = (x, z) => Math.abs((x - C.PLAZA.x) * Math.cos(C.AXIS) - (z - C.PLAZA.z) * Math.sin(C.AXIS)) - C.ARRIVAL.half,
+      footOff = ([x, z], k) => {
+        const [c, s] = [0.15 * Math.cos(C.AXIS + k * 0.9), 0.15 * Math.sin(C.AXIS + k * 0.9)];
+        return [C.costaWalk, C.sierraWalk, C.selvaWalk, arrivalWalk].map((walk) => {
+          const at = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => walk(x + a * c + b * s, z - a * s + b * c)),
+            [low, high] = [Math.min(...at), Math.max(...at)];
+          return { low, across: walk === C.selvaWalk ? low < 0.1 && high > -0.1 : low < -0.01 && high > 0.01 };
+        });
+      },
+      stands = (lamp, k) => footOff(lamp, k).every(({ across }) => !across) && Math.min(...footOff(lamp, k).map(({ low }) => low)) < 0.6;
+    for (const [k, lamp] of C.LAMPS.entries()) assert(stands(lamp, k), `The zoo's lamp ${k + 1} stands across the edge of a walk, or too far from one.`);
+    assert(!stands(C.polar(2.35, 4.47), 4), "The rule for the lamps' feet does not refuse the one that stood on the ends of the forest's boards.");
     // Its floors are what lies on top all over their width, within 0.05 of the ground's plan: the paving
     // of the plaza, the forecourt and the arrival, the Costa's crushed shell, the crest walk's flags and
     // the dark strip under the boardwalk (each looked at where it is its own: off its kerbs, its ends and

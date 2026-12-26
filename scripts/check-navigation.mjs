@@ -4792,11 +4792,21 @@ const laneD3 = {};
         const opens = ts.createSourceFile('city-opening.ts', await fs.readFile(path.join(root, 'app/city-opening.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
         for (const s of opens.statements) if (ts.isFunctionDeclaration(s) && s.name?.text === 'arrival') code.push(s.getText(opens).replace(/^export /, ''));
         assert.equal(code.length, 3, 'The check of how the islands are raised must find raiseIslands, shows and arrival.');
-        const ids = ['sky-island', ...seas.map((n) => n.id)],
+        const ids = ['sky-island', ...seas.map((n) => n.id)];
+        // (And each is looked for in its own place: `neighbours`, what of it can show and which frames hide it.)
+        let table;
+        (function find(node) {
+          if (ts.isVariableDeclaration(node) && node.name.getText(syntax) === 'neighbours') table = node.initializer;
+          ts.forEachChild(node, find);
+        })(syntax);
+        const places = table.properties.map((p) => [p.name.text, p.initializer.getText(syntax)]);
+        assert.deepEqual(places.map(([id]) => id), ids, 'The scene does not know the place of every island that is built later.');
+        for (const [id, place] of places.slice(1)) assert.equal(place, `onTheSea('${id}')`, `The ${id} is looked for in another place than its own.`);
+        const unsent = () => assert.fail('The zoo is not begun: its code is not sent for.'),
           text = ts.transpileModule(code.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
           raise = (now) => {
             const told = [],
-              file = {},
+              file = { came: unsent, failed: unsent },
               place = (id) => ({
                 id,
                 waits: id === 'cuy-island',
