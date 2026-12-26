@@ -520,27 +520,45 @@ export function agave(S: Sheet, s: Spot, y: number, count = 12) {
     joinRows(S, rows[1].under, [S.corner(end, unit([-n1[0], -n1[1], -n1[2]]), out)]);
   }
 }
-/** Totora: the coast's tall rushes at the pool's edge, upright round stems, a small brown plume nodding from the points of a few. */
+/**
+ * Totora: the coast's tall rushes at the pool's edge, upright round stems. The three tallest of a clump
+ * carry their seed as the plant does: a small loose brown tuft that nods outward from just under the
+ * stem's point, a cap over the stem and three or four spikelets hanging from it.
+ */
 export function totora(S: Sheet, s: Spot, y: number) {
-  const k = s.s;
+  const k = s.s,
+    h = (i: number, n: number) => hash(s.seed * 5.3 + i * 2.9 + n),
+    seeding = Array.from({ length: 16 }, (_, i) => i)
+      .sort((i, j) => h(j, 1) - h(i, 1))
+      .slice(0, 3),
+    fingers = k < 0.78 ? 3 : 4,
+    seed = (toward: Tone, t: number, f: number) => blend(P('totoraHead'), toward, t, f);
   for (let i = 0; i < 16; i++) {
-    const h = (n: number) => hash(s.seed * 5.3 + i * 2.9 + n),
-      a = i * 2.39996,
+    const a = i * 2.39996,
       c = Math.cos(a),
       q = Math.sin(a),
       d = 0.08 * Math.sqrt(i) * k,
-      tall = (0.6 + 0.44 * h(1)) * k,
-      lean = 0.07 + 0.1 * h(2),
+      tall = (0.6 + 0.44 * h(i, 1)) * k,
+      lean = 0.07 + 0.1 * h(i, 2),
       x = s.x + c * d,
       z = s.z + q * d,
-      f = 1.1 + 0.16 * h(3),
+      f = 1.1 + 0.16 * h(i, 3),
       tip: V3 = [x + c * lean, y + tall, z + q * lean];
     limb(S, [[x, y - 0.12, z], [x + c * lean * 0.35, y + tall * 0.55, z + q * lean * 0.35], tip], [0.046, 0.041, 0.012], 3, 1, (t) => blend(P('totora'), P('totoraTip'), t, f));
-    if (i % 5 !== 1) continue;
-    const from: V3 = [x + c * lean * 0.8, y + tall * 0.9, z + q * lean * 0.8],
-      foot = blend(P('totoraHead'), P('ichuFoot'), 0.3, 0.9 * f),
-      end = blend(P('totoraHead'), P('totoraTip'), 0.18, f);
-    for (let j = 0; j < 3; j++) spike(S, from, a + (j - 1) * 0.4, -0.75 - 0.45 * h(8 + j), (0.14 + 0.06 * h(13 + j)) * k, 0.04, foot, end, (p) => unit([c * 0.7 + p[0] - from[0], 0.5, q * 0.7 + p[2] - from[2]]), true);
+    if (!seeding.includes(i)) continue;
+    // Its axis, outward and steeply down, and the two ways across it; a corner of it is so far along, so far off the axis and so far round.
+    const at = 1 - 0.035 / tall,
+      b = a + 0.9 * (h(i, 4) - 0.5),
+      long = (0.14 + 0.03 * h(i, 5)) * (0.5 + 0.5 * k),
+      [m, w] = [Math.cos(b), Math.sin(b)],
+      put = (u: number, r: number, turn: number, tint: Tone) => {
+        const [over, side] = [Math.cos(turn), Math.sin(turn)],
+          off: V3 = [m * 0.93 * over - w * side, 0.36 * over, w * 0.93 * over + m * side];
+        return S.corner([x + c * lean * at + m * 0.36 * u * long + off[0] * r, y + tall * at - 0.93 * u * long + off[1] * r, z + q * lean * at + w * 0.36 * u * long + off[2] * r], unit([off[0], off[1] + 0.3, off[2]]), tint);
+      },
+      cap = Array.from({ length: fingers }, (_, j) => put(0.24, 0.03, ((j + 0.5) / fingers) * TAU, seed(P('totoraTip'), 0.16, f)));
+    joinRows(S, [put(0, 0, 0, seed(P('totora'), 0.35, f))], [...cap, cap[0]]);
+    for (let j = 0; j < fingers; j++) S.face(cap[j], cap[(j + 1) % fingers], put(0.72 + 0.5 * h(i, 6 + j), 0.024 + 0.03 * h(i, 10 + j), ((j + 1 + 0.5 * (h(i, 14 + j) - 0.5)) / fingers) * TAU, seed(P('totoraTip'), 0.5, f)));
   }
 }
 /** One amancay of it: a few strap leaves and an open golden flower or two, thick in the drift's middle and single at its ends. */

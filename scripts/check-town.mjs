@@ -13107,7 +13107,8 @@ let cuyReport = '';
     // a head. The big ones have five to eight, their neighbours four or five, the tallest off the middle and
     // well over the next, a young one or two among them; no two plants alike.
     const { PLANTING } = await load('cuy-planting'),
-      grown = alone.planting.children.flatMap(piecesOf).map((piece) => {
+      plants = alone.planting.children.flatMap(piecesOf),
+      grown = plants.map((piece) => {
         const low = Math.min(...piece.map((q) => q.y)),
           foot = piece.filter((q) => q.y < low + 0.08),
           [x, z] = ['x', 'z'].map((axis) => foot.reduce((n, q) => n + q[axis], 0) / foot.length);
@@ -13129,6 +13130,22 @@ let cuyReport = '';
       });
     assert.equal(new Set(clumps.map(String)).size, clumps.length, 'Two of the cacti are alike.');
     cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
+    // The totora by the pool carries its seed as the plant does: on about every fifth stem one small brown tuft,
+    // which nods from just under the stem's point (they were flat rust shards at two thirds of its height).
+    {
+      const by = plants
+          .map((piece) => ({ piece, top: piece.reduce((a, b) => (b.y > a.y ? b : a)), low: Math.min(...piece.map((q) => q.y)) }))
+          .filter(({ top }) => PLANTING.totora.some((s) => Math.hypot(top.x - s.x, top.z - s.z) < 0.5 * s.s + 0.15)),
+        stems = by.filter((o) => o.low < 0 && o.top.y - o.low > 0.5),
+        tufts = by.filter((o) => !stems.includes(o) && o.low > 0.15),
+        under = tufts.map(({ top }) => stems.map((s) => ({ d: s.top.distanceTo(top), over: s.top.y - top.y })).sort((a, b) => a.d - b.d)[0]);
+      tufts.forEach(({ piece, top, low }, i) => {
+        const size = new T.Box3().setFromPoints(piece).getSize(new T.Vector3());
+        assert(under[i].d < 0.06 && under[i].over > 0 && top.y - low < 0.2 && Math.max(size.x, size.z) < 0.2 && size.y > 0.07, `A seed head of the totora at ${top.x.toFixed(2)}, ${top.z.toFixed(2)} is no small tuft just under a stem's point (${under[i].d.toFixed(2)} from the nearest, ${size.toArray().map((n) => n.toFixed(2)).join(' x ')}).`);
+      });
+      assert(stems.length === 16 * PLANTING.totora.length && tufts.length >= stems.length / 7 && tufts.length <= stems.length / 4, `The totora has ${tufts.length} seed heads on ${stems.length} stems.`);
+      cuyReport += `; ${tufts.length} seed tufts on its ${stems.length} totora stems, at most ${Math.max(...under.map((u) => u.d)).toFixed(2)} under their points`;
+    }
     // The macaws come to an open pergola by themselves: eight posts and a beam round them, and over the beam
     // nothing but the boughs of the tree in its middle and a climber (no ribs, no ring, no mesh: that was a
     // cage, and the zoo has none, in its words neither). The climber comes out of the ground at one post,
