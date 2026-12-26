@@ -161,6 +161,18 @@ export function finish<R>(steps: Steps<R>): R {
   }
 }
 
+/**
+ * A copy of a geometry, exactly as its own clone() makes it, without clone()'s waste: three clones a
+ * generated geometry (a box, an extrusion, a polyhedron, a rounded box) by generating a default one of
+ * its kind and then writing over all of it, which for a small part takes several times as long as the
+ * copy (a tenth of the town's build). This makes the empty geometry of that kind and copies into it.
+ */
+export function copyGeometry<G extends T.BufferGeometry>(geometry: G): G {
+  const copy = Reflect.construct(T.BufferGeometry, [], geometry.constructor as typeof T.BufferGeometry) as G;
+  (copy as { type: string }).type = geometry.type;
+  return copy.copy(geometry) as G;
+}
+
 export type TownContext = {
   library: ReturnType<typeof createCityMaterials>;
   material: ReturnType<typeof createCityMaterials>['material'];

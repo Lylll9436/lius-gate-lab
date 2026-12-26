@@ -3,6 +3,7 @@ import type { SurfaceKind } from './city-materials';
 import { blob, DEPTH, HEAD, lathe, paint, part, shade, TORSO, torsoAt } from './city-people';
 import { cupPieces, FORE, HIP, hsv, saucerPieces, SHOULDER, smooth, TAU, THIGH_R, toHsv, UPPER, type FigureJoints } from './figure-rig';
 import { ellipsoid, sculpt, strand, type Shape } from './town-sculpt';
+import { finish, type Steps } from './town-shared';
 
 /*
  * Filip Biljecki's little figure for the tropic island: his look only (his motion is the island's).
@@ -736,7 +737,7 @@ function shownOnly(geometry: T.BufferGeometry, hidden: (x: number, y: number, z:
  * their vertices from `colour` (sRGB, from each vertex's position and normal), every vertex and its
  * normal first carried by `carry` (the colour taken where it was, `hidden` asked where it goes).
  */
-function kept(geometry: T.BufferGeometry, hidden: (x: number, y: number, z: number) => boolean, colour: (p: T.Vector3, n: T.Vector3) => V3, carry?: (p: T.Vector3, n: T.Vector3) => void) {
+function* keptSteps(geometry: T.BufferGeometry, hidden: (x: number, y: number, z: number) => boolean, colour: (p: T.Vector3, n: T.Vector3) => V3, carry?: (p: T.Vector3, n: T.Vector3) => void): Steps<T.BufferGeometry> {
   const p = geometry.getAttribute('position').clone(),
     nrm = geometry.getAttribute('normal').clone(),
     index = geometry.index!,
@@ -745,6 +746,7 @@ function kept(geometry: T.BufferGeometry, hidden: (x: number, y: number, z: numb
     v = new T.Vector3(),
     n = new T.Vector3();
   for (let i = 0; i < p.count; i++) {
+    if (i % 256 === 255) yield;
     const [r, g, b] = colour(v.fromBufferAttribute(p, i), n.fromBufferAttribute(nrm, i));
     srgb.setRGB(r, g, b, T.SRGBColorSpace).toArray(rgb, i * 3);
     if (carry) {
@@ -862,19 +864,24 @@ function turnTo(x: V3, y: V3): V3 {
  * what faces up, deeper on what faces down, towards the nape and in the creases (all taken before
  * the carry). Returns the cap and `covers`: whether a point (on his head) lies under the hair.
  */
-function hair() {
+function* hair(): Steps<{ cap: T.BufferGeometry; covers: (x: number, y: number, z: number) => boolean }> {
   const s = sculpt([-0.205, 0.62, -0.215], [0.205, 0.985, 0.205], HAIR_GRID);
   // The crop: its middle above the skull's, so it is fuller over the crown and fades in close
   // towards the nape (about 0.01 off the skull where it ends there, 0.023 at the back of the head).
   s.add(ellipsoid([0, 0.772, 0], [0.165, 0.157, 0.158]));
+  yield;
   // The swept mass: its high end at the parting, falling to his right and a little back.
   s.add(ellipsoid([-0.042, 0.856, 0.03], [0.118, 0.07, 0.122], turnTo([1, 0.2, 0.12], [-0.2, 1, 0])), 0.05);
+  yield;
   // The lift over the front of the forehead, its front edge running from the parting down to his
   // right temple.
   s.add(ellipsoid([-0.012, 0.866, 0.085], [0.1, 0.046, 0.05], turnTo([1, 0.16, 0.18], [0, 1, -0.45])), 0.045);
+  yield;
   s.cut(underHairline, 0.012);
+  yield;
   // Sideburns: short and close, in front of each ear, down to its upper half.
   for (const side of [-1, 1]) s.add(strand([[side * 0.146, 0.806, 0.04], [side * 0.147, 0.782, 0.043], [side * 0.146, 0.764, 0.044]], [0.0125, 0.0115, 0.01]), 0.01);
+  yield;
   // The surface over a point of the top (stepping down from above to the first point inside the
   // hair, then halving), and its normal.
   const surface = (x: number, z: number) => {
@@ -894,6 +901,7 @@ function hair() {
       n = new T.Vector3(s.exact(x + e, y, z) - s.exact(x - e, y, z), s.exact(x, y + e, z) - s.exact(x, y - e, z), s.exact(x, y, z + e) - s.exact(x, y, z - e)).normalize();
     return { p: new T.Vector3(x, y, z), n };
   };
+  yield;
   // A groove along a line over the top ([x, z] points), `depth` deep, its round section `radius`.
   const groove = (line: [number, number][], radius: number, depth: number, k: number) => {
     const axis = line.map(([x, z]) => {
@@ -903,7 +911,10 @@ function hair() {
     s.cut(strand(axis, axis.map(() => radius)), k);
   };
   // The comb grooves first (each from near the parting across to his right and a little back), then the parting.
-  for (const z of [0.088, 0.028, -0.034]) groove([[0.04, z], [-0.02, z - 0.008], [-0.08, z - 0.022], [-0.13, z - 0.045]], 0.021, 0.0085, 0.012);
+  for (const z of [0.088, 0.028, -0.034]) {
+    groove([[0.04, z], [-0.02, z - 0.008], [-0.08, z - 0.022], [-0.13, z - 0.045]], 0.021, 0.0085, 0.012);
+    yield;
+  }
   groove([[0.066, 0.128], [0.068, 0.07], [0.07, 0.01], [0.068, -0.05]], 0.0125, 0.0105, 0.008);
   const [hue, sat, value] = toHsv(FILIP_LOOK.hair),
     brown = (p: T.Vector3, n: T.Vector3): V3 => {
@@ -916,12 +927,14 @@ function hair() {
         k = T.MathUtils.lerp(0.9, 1, smooth(p.y, 0.7, 0.86)) * (1 + 0.1 * up - 0.1 * down) * (1 - 0.34 * Math.min(1, shut));
       return hsv(hue + 2 * up, sat, value * k);
     };
+  yield;
+  const cap = yield* keptSteps(yield* s.meshSteps(), insideBody, brown, (p, n) => {
+    const q = onFilip([p.x, p.y, p.z]);
+    n.copy(carriedNormal(q, n));
+    p.set(...q);
+  });
   return {
-    cap: kept(s.mesh(), insideBody, brown, (p, n) => {
-      const q = onFilip([p.x, p.y, p.z]);
-      n.copy(carriedNormal(q, n));
-      p.set(...q);
-    }),
+    cap,
     covers: (x: number, y: number, z: number) => s.exact(...offFilip([x, y, z])) < -0.004,
   };
 }
@@ -997,7 +1010,9 @@ export type FilipJoints = FigureJoints;
  * look. Each part is one mesh per surface kind, as hers: batched part by part he is 10 meshes, and
  * each prop one more. Returns `{ root, joints, props }`, as createAlison does, standing at ease.
  */
-export function createFilip(material: Material) {
+export const createFilip = (material: Material) => finish(createFilipSteps(material));
+/** His figure in steps (createFilip builds it at once). */
+export function* createFilipSteps(material: Material): Steps<{ root: T.Group; joints: FilipJoints; props: FilipProps }> {
   const L = FILIP_LOOK,
     root = new T.Group(),
     body = new T.Group();
@@ -1007,9 +1022,17 @@ export function createFilip(material: Material) {
   root.add(body);
   // The shirt: the torso (its placket and buttons, and the chinos at the waist), the belt and the
   // buttoned collar; then the hair (on its own, as Alison's is).
-  part(body, [torsoGeometry(), beltGeometry(), collarGeometry()], material, 'fabric');
-  const locks = hair();
+  const shirt = [torsoGeometry()];
+  yield;
+  shirt.push(beltGeometry());
+  yield;
+  shirt.push(collarGeometry());
+  yield;
+  part(body, shirt, material, 'fabric');
+  yield;
+  const locks = yield* hair();
   part(body, [locks.cap], material, 'fabric', 'filip-hair');
+  yield;
   // Skin: his head with his eyes and brows drawn on it (less what the hair covers), the neck (hidden
   // between his head and his shoulders), a resident's small nose and two low ears, the nose and the
   // ears where they sit on a resident's head, carried onto his (FILIP_FACE).
@@ -1027,6 +1050,7 @@ export function createFilip(material: Material) {
     arms: T.Object3D[] = [],
     elbows: T.Object3D[] = [];
   for (const side of [-1, 1]) {
+    yield;
     // The legs: Alison's, in navy chinos over brown shoes.
     const hip = new T.Group();
     hip.name = side < 0 ? 'leg-left' : 'leg-right';

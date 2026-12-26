@@ -10,13 +10,15 @@ import {
   hash,
   bandstandAt,
   WATER,
+  finish,
+  type Steps,
   type TownContext,
 } from './town-shared';
 import { createKit } from './town-kit';
 import { createBatch } from './town-batch';
 import { createNature } from './town-nature';
 import { createProps } from './town-props';
-import { addAirportShallows, buildGroundMasks, createGround } from './town-ground';
+import { addAirportShallows, buildGroundMasksSteps, createGround } from './town-ground';
 import { createStreets } from './town-streets';
 import { createHarbour } from './town-harbour';
 import { createHomes } from './town-homes';
@@ -28,7 +30,7 @@ import { createSkyVilla } from './town-sky-villa';
 import { createTropicIsland, tropicGroundAt, type TropicIsland } from './town-tropic';
 import { createSde4, type Sde4Build } from './town-sde4';
 import { createTropicGarden, tropicGardenSite } from './town-tropic-garden';
-import { placeFilip } from './tropic-figure';
+import { placeFilipSteps } from './tropic-figure';
 import { createCuyLand, worldGround } from './cuy-land';
 import { createCuyHouse } from './cuy-house';
 import { createCuyZoo } from './cuy-zoo';
@@ -37,7 +39,7 @@ import { createMovers } from './town-movers';
 import { createCountry } from './town-country';
 export { palette } from './town-shared';
 export { treeLook, heatherLook } from './town-nature';
-export { MASK_EXTENT, MASK_SIZE, AIRPORT_SHALLOWS, addAirportShallows, buildGroundMasks } from './town-ground';
+export { MASK_EXTENT, MASK_SIZE, AIRPORT_SHALLOWS, addAirportShallows } from './town-ground';
 export { BALLOON, followDrift } from './town-movers';
 export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
 
@@ -92,8 +94,8 @@ export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
  * - town-movers.ts: the balloon, the tram, the boat and the bicycle;
  * - town-country.ts: the Highland herd and its paddock, the sheep, the standing stones and the
  *   ducks on the gate's pool;
- * - town-batch.ts: batch(), which merges each group by surface family and bakes contact and
- *   eave shade into it.
+ * - town-batch.ts: batchSteps() (batch() at once), which merges each group by surface family, bakes
+ *   contact and eave shade into it and packs its vertices.
  * Each module's create* factory takes the build's TownContext (and the kit, planting or props
  * it uses) and returns its builders. All factories run before the terrain and make no material
  * or object themselves except the props' one shared lantern glass, so everything keeps its
@@ -122,28 +124,60 @@ export type Walker = { root: T.Group; loop: XZ[]; distance: number; speed: numbe
  */
 export type SkyIsland = { root: T.Group; land: T.Group; rock: T.Group; shell: T.Group };
 
+/**
+ * A neighbour island left out of the town as it goes up and built after the town is on screen (the
+ * opening view hides them all, so no visitor should wait for one): `build` is its stepwise work, out
+ * of the town and unseen, and gives what the town then takes in. They are built one at a time, each
+ * to its end, in the list's order (each window pane claims a night time of its own, so an island built
+ * out of turn would have a few panes go out a moment earlier or later than it does now). A new
+ * neighbour island is one more LaterId, one more entry in buildTownInSteps' `later` (its groups made by
+ * generators, its moving parts in a context of its own) and one more in city-scene's `neighbours`.
+ * The first two fill what time the browser and the GPU leave idle as the town opens; one that `waits` is
+ * not begun before the town shows.
+ */
+export type LaterId = 'sky-island' | 'tropic-island' | 'cuy-island';
+export type LaterPlace = { id: LaterId; waits?: boolean; build: () => Steps<PlaceBuilt> };
+/**
+ * What an island hands the town once it is built and batched: its groups, for the town's own
+ * (`city`); its moving parts, for the town's `animated`; and its building, where that is one of the
+ * town's models.
+ */
+export type PlaceBuilt = { groups: T.Object3D[]; animated: TownContext['animated']; model?: Model };
+
 type TownOptions = {
   library?: ReturnType<typeof createCityMaterials>;
   /** Which season the trees wear (blossom, autumn tones); summer, all green, by default. */
   season?: Season;
+  /** Leave the neighbour islands out, to be built after the town is on screen (the town's `later`). */
+  later?: boolean;
 };
 export type Town = ReturnType<typeof buildTown>;
 
-/** The whole town at once (the checks, and anything that cannot wait). */
+/** The whole town at once, its neighbour islands in it (the checks, and anything that cannot wait). */
 export function buildTown(options: TownOptions = {}) {
-  const phases = buildTownInPhases(options);
+  return finish(buildTownInSteps(options));
+}
+
+/**
+ * The town in phases: it stops after each one, yielding the phase's name (the checks hold some of
+ * them to a time limit of their own). Run to the end, it returns the same town as buildTown.
+ */
+export function* buildTownInPhases(options: TownOptions = {}) {
+  const steps = buildTownInSteps(options);
   for (;;) {
-    const step = phases.next();
+    const step = steps.next();
     if (step.done) return step.value;
+    if (step.value) yield step.value;
   }
 }
 
 /**
- * The town in phases: it stops after each one (yielding the phase's name), so the page can
- * hand the main thread back to the browser between them instead of freezing for the whole
- * build. Run to the end, it returns the same town as buildTown.
+ * The town in steps of a few milliseconds each (town-shared's Steps; at a phase's end its step yields
+ * the phase's name), so the page can hand the main thread back to the browser all through it instead
+ * of freezing for the whole build, or for any one phase of it. The order in which things are made
+ * never changes with it, nor a vertex of what is made.
  */
-export function* buildTownInPhases(options: TownOptions = {}) {
+export function* buildTownInSteps(options: TownOptions = {}) {
   const library = options.library || createCityMaterials();
   const season = options.season ?? 'summer';
   const material = library.material;
@@ -168,48 +202,66 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   sky.root.add(sky.land, sky.rock, sky.shell);
   tropicLand.name = 'tropic-land';
   cuyLand.name = 'cuy-land';
-  city.add(land, airportLand, sky.root, tropicLand, cuyLand);
+  city.add(land, airportLand);
+  // (Built later, they join the town when they stand.)
+  if (!options.later) city.add(sky.root, tropicLand, cuyLand);
   const lamps: T.Mesh[] = [],
     clocks: { hour: T.Object3D; minute: T.Object3D }[] = [],
     animated: TownContext['animated'] = [];
-  const ctx: TownContext = { library, material, season, land, lamps, clocks, animated };
+  const ctx: TownContext = { library, material, season, land, lamps, clocks, animated },
+    // Each neighbour island's own context where it is built later: its moving parts must not move (the
+    // frame loop is running by then) before it is batched.
+    apart = (): TownContext => (options.later ? { ...ctx, animated: [] } : ctx),
+    skyCtx = apart(),
+    tropicCtx = apart(),
+    cuyCtx = apart();
+  yield;
   const kit = createKit(ctx), nature = createNature(ctx, kit), props = createProps(ctx, kit);
-  const { buildTerrain } = createGround(ctx);
-  const { buildStreets } = createStreets(ctx, kit, nature);
-  const { pierAndHarbour, lighthouse } = createHarbour(ctx, kit, props);
-  const { buildTerrace, buildCottage } = createHomes(ctx, kit, nature);
-  const { buildResidence } = createResidence(ctx, kit, nature, props);
-  const { airportGround, buildAirport } = createAirport(ctx, kit, props, nature);
-  const skyGarden = createSkyGarden(ctx, kit, props, nature);
-  const skyIsland = createSkyIsland(ctx, props, nature, skyGarden);
-  const { buildSkyVilla } = createSkyVilla(ctx, kit, props, nature);
-  const tropicIsland = createTropicIsland(ctx);
-  const { buildSde4 } = createSde4(ctx, kit, props, nature);
-  const tropicGarden = createTropicGarden(ctx, kit);
-  const cuyGrounds = createCuyLand(ctx);
-  const { buildCuyHouse } = createCuyHouse(ctx);
-  const { cuyZoo } = createCuyZoo(ctx);
-  const { buildGate, buildHall, buildStudio, buildArchive } = createBuildings(ctx, kit, nature, props);
-  const { hotAirBalloon, buildTram, buildBoat, buildPlane, bicycle } = createMovers(ctx, kit);
-  const { highlandPaddock, blackfaceSheep, standingStoneRing, pondDucks } = createCountry(ctx, kit);
-  const { batch, windows } = createBatch(ctx);
+  yield;
+  const { buildTerrainSteps } = createGround(ctx);
+  const { buildStreetsSteps } = createStreets(ctx, kit, nature);
+  const { pierAndHarbourSteps, lighthouseSteps } = createHarbour(ctx, kit, props);
+  const { buildTerraceSteps, buildCottageSteps } = createHomes(ctx, kit, nature);
+  const { buildResidenceSteps } = createResidence(ctx, kit, nature, props);
+  const { airportGroundSteps, buildAirportSteps } = createAirport(ctx, kit, props, nature);
+  const skyGarden = createSkyGarden(skyCtx, kit, props, nature);
+  const skyIsland = createSkyIsland(skyCtx, props, nature, skyGarden);
+  const { buildSkyVillaSteps } = createSkyVilla(skyCtx, kit, props, nature);
+  const tropicIsland = createTropicIsland(tropicCtx);
+  const { buildSde4Steps } = createSde4(tropicCtx, kit, props, nature);
+  const tropicGarden = createTropicGarden(tropicCtx, kit);
+  const cuyGrounds = createCuyLand(cuyCtx);
+  const { buildCuyHouseSteps } = createCuyHouse(cuyCtx);
+  const { cuyZooSteps } = createCuyZoo(cuyCtx);
+  const { buildGateSteps, buildHallSteps, buildStudioSteps, buildArchiveSteps } = createBuildings(ctx, kit, nature, props);
+  const { hotAirBalloon, buildTramSteps, buildBoatSteps, buildPlaneSteps, bicycle } = createMovers(ctx, kit);
+  const { highlandPaddockSteps, blackfaceSheep, standingStoneRingSteps, pondDucks } = createCountry(ctx, kit);
+  const { batchSteps, windows } = createBatch(ctx);
+  yield;
   /**
    * A figure batched part by part (the body, each hip and knee, each arm, and each prop a figure
    * holds: every child of its root on its own, and every joint in a child on its own), so its joints
    * still bend.
    */
-  function batchFigure(root: T.Object3D) {
+  function* batchFigure(root: T.Object3D): Steps {
     for (const part of root.children) {
       const joints = part.children.filter((o) => o instanceof T.Group);
       for (const joint of joints) {
         part.remove(joint);
-        batch(joint as T.Group, { contact: 'none' });
+        yield* batchSteps(joint as T.Group, { contact: 'none' });
       }
-      batch(part as T.Group, { contact: 'none' });
+      yield* batchSteps(part as T.Group, { contact: 'none' });
       if (joints.length) part.add(...joints);
+      yield;
     }
   }
-  const { box } = kit, { tree, flowerBed, moorland } = nature, { bench, cycleHoop, lamp, trafficSignals, phoneBox, bin, pavilion, memoryBoard, crane, picnic, wellington } = props;
+  /** The moving parts of `entries` that are not batched already, each on its own. */
+  function* batchMoving(entries: TownContext['animated']): Steps {
+    for (const entry of entries)
+      if (!entry.object.userData.prebatched && (entry.object.children.length > 1 || entry.object.children.some((c) => c instanceof T.Mesh)))
+        yield* batchSteps(entry.object, { contact: 'none' });
+  }
+  const { box } = kit, { tree, flowerBed, moorlandSteps } = nature, { bench, cycleHoop, lamp, trafficSignals, phoneBox, bin, pavilionSteps, memoryBoard, craneSteps, picnic, wellingtonSteps } = props;
   /**
    * The herd answers the pointer as the Corner park does (its label; a click opens Life, where
    * the Highland-cow outing lives) through an invisible box under the park's own hit box. The
@@ -224,18 +276,164 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     parkHit.add(hit);
   }
 
+  /** A building's root and its empty shell where the plan puts it, not in the town yet. */
+  function modelAt(id: BuildingId): Model {
+    const site = plan.sites[id],
+      root = new T.Group(),
+      shell = new T.Group();
+    root.add(shell);
+    root.position.set(site.x, 0, site.z);
+    root.rotation.y = site.rotation;
+    root.userData.buildingId = id;
+    root.name = 'building-' + id;
+    return { root, shell, fade: [], center: new T.Vector3(site.x, 0, site.z) };
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The neighbour islands, in parts                                    */
+  /* ---------------------------------------------------------------- */
+  /**
+   * The sky island in parts. The town built at once runs each in its own place in the town's order;
+   * built later, they follow one another (`later`, below).
+   */
+  let alison: T.Object3D | undefined;
+  const skyParts = {
+    /** Its deck, its villa in the shell's own frame on it, and Alison in her chair at tea. */
+    *ground(): Steps {
+      yield* skyIsland.skyGroundSteps(sky.land);
+      const site = plan.sites['sky-island'];
+      sky.shell.position.set(site.x, site.y ?? 0, site.z);
+      sky.shell.rotation.y = site.rotation;
+      yield* buildSkyVillaSteps(sky.shell, site);
+      alison = yield* skyIsland.alisonSteps(sky.root);
+    },
+    /** The rock under it, sculpted from a distance grid (tens of ms). */
+    *rock(): Steps {
+      yield* skyIsland.skyUndersideSteps(sky.rock);
+    },
+    /**
+     * Contact shade from its own lawn for what stands on it; none for its underside, where every
+     * height is below the lawn (it would all bake to the darkest foot). And Alison, part by part as
+     * the town's figures are, so her joints still bend and her props still come and go.
+     */
+    *batch(): Steps {
+      yield* batchSteps(sky.land, { floor: plan.skyTop });
+      yield* batchSteps(sky.rock, { contact: 'none' });
+      yield* batchFigure(alison!);
+    },
+    /** Its villa, on its deck. */
+    *batchVilla(): Steps {
+      yield* batchSteps(sky.shell, { place: 'sky-island', floor: plan.skyTop });
+    },
+  };
+  /**
+   * The tropic island in parts, likewise. `tropic`, which shows and hides it whole, is made in the
+   * town's own build either way (below, with the terrain's foam and masks): hidden before the island is
+   * built, its tide line is left out of the town's foam, and everything of it is hidden as it is built.
+   */
+  let sde4: Sde4Build | undefined, filip: T.Object3D | undefined;
+  const tropicGardenGroup = new T.Group(),
+    filipGroup = new T.Group();
+  tropicGardenGroup.name = 'tropic-garden';
+  filipGroup.name = 'tropic-figure';
+  for (const g of [tropicGardenGroup, filipGroup]) g.position.set(plan.TROPIC.x, 0, plan.TROPIC.z);
+  const tropicParts = {
+    /** Its lawn, beach, walks and rocks, and its shallows baked into the masks' G (its tide line is in the shore's foam already). */
+    *ground(): Steps {
+      yield* tropicIsland.tropicGroundSteps(tropic);
+    },
+    /**
+     * Its building, SDE4, in the island's own frame (its root is at the island's middle), its podium's
+     * top 0.12 over the island's level terrace (SDE4_AT). It goes and comes with the island (setShown).
+     */
+    *building(shell: T.Group): Steps {
+      sde4 = yield* buildSde4Steps(shell);
+    },
+    /**
+     * Its garden and Filip, round SDE4 (its plan: tropicGardenSite), each in a group of its own in the
+     * island's frame (at its middle, unturned), handed to the island so they go and come with it;
+     * Filip one entry in the animated list, batched part by part with the island's ground.
+     */
+    *garden(): Steps {
+      yield* tropicGarden.tropicGardenSteps(tropicGardenGroup, tropicGardenSite(sde4!, tropicLand));
+      yield;
+      filip = (yield* placeFilipSteps(tropicCtx, filipGroup)).root;
+      tropic.join(tropicGardenGroup, filipGroup);
+    },
+    /** Contact shade from its own lawn (plan.tropicTop), not the sea; Filip part by part, as Alison. */
+    *batch(): Steps {
+      yield* batchSteps(tropicLand, { floor: plan.tropicTop });
+      yield* batchSteps(tropicGardenGroup, { floor: tropicGroundAt });
+      yield* batchFigure(filip!);
+    },
+    /**
+     * Its building, on its terrace, last of the buildings: its panes' night lights claim their times
+     * after every other building's, so none of theirs moves.
+     */
+    *batchBuilding(shell: T.Group): Steps {
+      yield* batchSteps(shell, { windows: 'campus', place: 'tropic-island', floor: plan.tropicTop });
+    },
+  };
+  /**
+   * The cuy island in parts, likewise: `cuy`, made in the town's own build either way, shows and hides
+   * it whole, its shallows and its own tide line with it.
+   */
+  let keeper: T.Group[] = [];
+  const cuyGarden = new T.Group(),
+    cuyFigures = new T.Group();
+  cuyGarden.name = 'cuy-garden';
+  cuyFigures.name = 'cuy-figures';
+  for (const g of [cuyGarden, cuyFigures]) g.position.set(plan.sites['cuy-island'].x, 0, plan.sites['cuy-island'].z);
+  const cuyParts = {
+    /** Its three landscapes, terraces, walks, walls, rocks and water, its tide line, and its shallows baked into the masks' G. */
+    *ground(): Steps {
+      yield* cuyGrounds.cuyGroundSteps(cuy);
+    },
+    /** The zoo's house, in the island's own frame (its root is at the island's middle). It goes and comes with the island. */
+    *building(shell: T.Group): Steps {
+      yield* buildCuyHouseSteps(shell);
+    },
+    /**
+     * All else that stands on it: the zoo, and its keeper, each in a group of its own in the island's
+     * frame, handed to the island so they go and come with it.
+     */
+    *garden(): Steps {
+      keeper = yield* cuyZooSteps(cuyGarden, cuyFigures);
+      cuy.join(cuyGarden, cuyFigures);
+    },
+    /** Contact shade from its own terraces and beaches (cuy-land's worldGround), not the sea. */
+    *batch(): Steps {
+      yield* batchSteps(cuyLand, { floor: worldGround });
+    },
+    /**
+     * The zoo, whose cuys' houses have panes, and then its house, after every other building: so none of
+     * the others' night lights moves. The keeper part by part, as Alison and Filip.
+     */
+    *batchGarden(): Steps {
+      yield* batchSteps(cuyGarden, { floor: worldGround });
+      for (const figure of keeper) yield* batchFigure(figure);
+    },
+    *batchBuilding(shell: T.Group): Steps {
+      yield* batchSteps(shell, { windows: 'villa', place: 'cuy-island', floor: worldGround });
+    },
+  };
+
   /* ---------------------------------------------------------------- */
   /* Assembly                                                          */
   /* ---------------------------------------------------------------- */
-  const { foam } = buildTerrain();
+  const { foam } = yield* buildTerrainSteps();
   yield 'terrain';
-  buildStreets();
+  yield* buildStreetsSteps();
   yield 'streets';
   const lampSpecs = plan.lampPlan();
-  for (const spec of lampSpecs) lamp(land, spec.x, spec.z);
+  for (const spec of lampSpecs) {
+    lamp(land, spec.x, spec.z);
+    yield;
+  }
   const trees = plan.plantingPlan();
+  yield;
   // Ground shade, shallows and the town lawn, shared by every ground material (and later the sea).
-  const groundMasks = buildGroundMasks(trees, lampSpecs);
+  const groundMasks = yield* buildGroundMasksSteps(trees, lampSpecs);
   library.bakeUniforms.groundMasks.value = groundMasks;
   yield 'ground masks';
   // The airport's own faint shallows, in G (a phase of its own).
@@ -247,10 +445,11 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   city.add(parkGroup);
   // Each tree's spin, tone and season accent come from its id, so a tree left out of the plan
   // (the one the paddock took) does not change the look of every tree planted after it.
-  trees.forEach((spec) => {
+  for (const spec of trees) {
     const inPark = Math.abs(spec.x - plan.park.x) < plan.park.w / 2 + 0.2 && Math.abs(spec.z - plan.park.z) < plan.park.d / 2 + 0.2;
     tree(inPark ? parkGroup : land, spec, Number(spec.id.slice(5)));
-  });
+    yield;
+  }
   yield 'trees';
   // The corner park, a raised plot: a bevelled turf slab (top 0.10) inside stone edging that opens
   // on the ring side, a gravel strip along that side with spurs to the bandstand and to the ring's
@@ -275,7 +474,8 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     gravel(parkGroup, P.x, 0.115, P.z + 1.625, 0.8, 0.03, 0.45); // to the bandstand plinth (z 10.6 to 11.05)
     // To the ring's inner pavement: it starts under the strip, so no grass shows between them.
     gravel(land, P.x, 0.05, 12.35, 2 * OPEN, 0.1, 1.4);
-    pavilion(parkGroup, bandstandAt()[0], 0.1, bandstandAt()[1]);
+    yield;
+    yield* pavilionSteps(parkGroup, bandstandAt()[0], 0.1, bandstandAt()[1]);
     memoryBoard(parkGroup, P.x + P.w / 2 - 1.0, 0.1, P.z + 1.6, -0.6);
     // At z + 2.1 the benches' back legs stay on the strip.
     bench(parkGroup, P.x - 2.6, 0.13, P.z + 2.1, Math.PI);
@@ -284,92 +484,88 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     flowerBed(parkGroup, P.x + 2.6, 0.1, P.z - 1.2, 1.4, 0.7, 19);
     bin(parkGroup, P.x + 3.3, 0.13, P.z + 2.2);
   }
+  yield;
   picnic(parkGroup);
+  yield;
   // Plaza furniture.
   phoneBox(land, plan.phoneBoxSpot[0], plan.levels.plaza, plan.phoneBoxSpot[1], -0.6);
+  yield;
   bin(land, 0.9, plan.levels.plaza, 4.9);
   bin(land, -4.9, plan.levels.plaza, 0.9);
   // Traffic signals at the three ring junctions; their lenses follow town time (plan.signalState).
   trafficSignals(land);
+  yield;
   // Terrace gardens: a flower bed in each gap between the three homes, standing on the lawn (y 0).
   for (const [side, seed] of [[-0.5, 41], [0.5, 43]] as const)
     flowerBed(land, plan.terraceRow.x + 0.4, 0, plan.terraceRow.z + side * plan.terraceRow.spacing, 1.4, 0.8, seed);
-  plan.cottages.forEach((c) => buildCottage(land, c));
-  crane(land, plan.reservedPlot.x, plan.reservedPlot.z);
-  pierAndHarbour(land);
-  lighthouse(land);
-  moorland(land, trees);
-  plan.flock.forEach((spec, i) => blackfaceSheep(land, spec, i));
-  standingStoneRing(land);
+  yield;
+  for (const c of plan.cottages) yield* buildCottageSteps(land, c);
+  yield* craneSteps(land, plan.reservedPlot.x, plan.reservedPlot.z);
+  yield* pierAndHarbourSteps(land);
+  yield* lighthouseSteps(land);
+  yield* moorlandSteps(land, trees);
+  for (const [i, spec] of plan.flock.entries()) {
+    blackfaceSheep(land, spec, i);
+    yield;
+  }
+  yield* standingStoneRingSteps(land);
   yield 'park, harbour and moorland';
   // The statue's bronze is sculpted from distance grids (tens of ms), so it is a phase of its own.
-  wellington(land);
+  yield* wellingtonSteps(land);
   yield 'the Wellington statue';
   hotAirBalloon(city);
-  highlandPaddock(land);
+  yield;
+  yield* highlandPaddockSteps(land);
   yield 'park, harbour and landmarks';
   // The airport's island, its road and causeway (the Departures Hall is a building, below).
-  airportGround(airportLand);
+  yield* airportGroundSteps(airportLand);
   yield 'airport ground';
-  // The sky island: its deck, and its villa in the shell's own frame on it, and Alison in her chair
-  // at tea; then the rock under it, sculpted from a distance grid (tens of ms), in a phase of its own.
-  skyIsland.skyGround(sky.land);
-  {
-    const site = plan.sites['sky-island'];
-    sky.shell.position.set(site.x, site.y ?? 0, site.z);
-    sky.shell.rotation.y = site.rotation;
-    buildSkyVilla(sky.shell, site);
+  // The handles of the islands on the sea (setShown), whether they are built now or later.
+  const tropic = tropicIsland.tropicHandle(tropicLand, { foam, masks: groundMasks }),
+    cuy = cuyGrounds.cuyHandle(cuyLand, { foam, masks: groundMasks });
+  if (!options.later) {
+    yield* skyParts.ground();
+    yield 'sky ground';
+    yield* skyParts.rock();
+    yield 'sky rock';
+    // (The buildings of the islands on the sea are models, built with the town's below.)
+    yield* tropicParts.ground();
+    yield 'tropic ground';
+    yield* cuyParts.ground();
+    yield 'cuy ground';
   }
-  const alison = skyIsland.alison(sky.root);
-  yield 'sky ground';
-  skyIsland.skyUnderside(sky.rock);
-  yield 'sky rock';
-  // The tropic island's ground (its lawn, beach, walks and rocks), its shallows baked into the
-  // masks' G as it is built (its tide line is in the shore's foam already); its building is a model,
-  // built with the town's below and joined to it there.
-  const tropic = tropicIsland.tropicGround(tropicLand, { foam, masks: groundMasks });
-  yield 'tropic ground';
-  // The cuy island's ground (its three landscapes, terraces, walks, walls, rocks and water), its own
-  // tide line and its shallows; its house is a model, built with the town's below.
-  const cuy = cuyGrounds.cuyGround(cuyLand, { foam, masks: groundMasks });
-  yield 'cuy ground';
 
   const models = new Map<BuildingId, Model>();
-  let sde4: Sde4Build | undefined;
   for (const b of buildings) {
-    // The sky island is no model: it is built above, in groups of its own.
-    if (b.model === 'sky') continue;
-    const site = plan.sites[b.id];
-    const root = new T.Group(),
-      shell = new T.Group();
-    root.add(shell);
-    root.position.set(site.x, 0, site.z);
-    root.rotation.y = site.rotation;
-    root.userData.buildingId = b.id;
-    root.name = 'building-' + b.id;
-    city.add(root);
-    if (b.model === 'gate') buildGate(shell);
-    else if (b.model === 'hall') buildHall(shell, site);
-    else if (b.model === 'studio') buildStudio(shell, site);
-    else if (b.model === 'archive') buildArchive(shell, site);
-    else if (b.model === 'residence') buildResidence(shell, site);
-    else if (b.model === 'airport') buildAirport(shell, site);
-    // The tropic island's building, SDE4, in the island's own frame (its root is at the island's
-    // middle), its podium's top 0.12 over the island's level terrace (SDE4_AT).
-    else if (b.model === 'tropic') sde4 = buildSde4(shell);
-    // The zoo's house on the cuy island, likewise in the island's own frame.
-    else if (b.model === 'zoo') buildCuyHouse(shell);
-    else buildTerrace(shell, site, b.variant ?? 'villa', b.id === 'pengyuan-liu' ? 0 : b.id === 'yunlong-liu' ? 1 : 2);
-    models.set(b.id, { root, shell, fade: [], center: new T.Vector3(site.x, 0, site.z) });
+    // The sky island is no model: it is built in groups of its own. And a later island's building
+    // comes with its island.
+    if (b.model === 'sky' || ((b.model === 'tropic' || b.model === 'zoo') && options.later)) continue;
+    const site = plan.sites[b.id],
+      m = modelAt(b.id),
+      { shell } = m;
+    city.add(m.root);
+    if (b.model === 'gate') yield* buildGateSteps(shell);
+    else if (b.model === 'hall') yield* buildHallSteps(shell, site);
+    else if (b.model === 'studio') yield* buildStudioSteps(shell, site);
+    else if (b.model === 'archive') yield* buildArchiveSteps(shell, site);
+    else if (b.model === 'residence') yield* buildResidenceSteps(shell, site);
+    else if (b.model === 'airport') yield* buildAirportSteps(shell, site);
+    else if (b.model === 'tropic') yield* tropicParts.building(shell);
+    else if (b.model === 'zoo') yield* cuyParts.building(shell);
+    else yield* buildTerraceSteps(shell, site, b.variant ?? 'villa', b.id === 'pengyuan-liu' ? 0 : b.id === 'yunlong-liu' ? 1 : 2);
+    models.set(b.id, m);
+    yield;
   }
-  // The tropic island's building goes and comes with the island (setShown), and the zoo's house with its.
-  tropic.join(models.get('tropic-island')!.root);
-  cuy.join(models.get('cuy-island')!.root);
+  if (!options.later) {
+    tropic.join(models.get('tropic-island')!.root);
+    cuy.join(models.get('cuy-island')!.root);
+  }
 
   // People: seven residents on the pavements of the ring.
   const walkers: Walker[] = [];
   for (let i = 0; i < 7; i++) {
     const root = createResident(i, material);
+    yield;
     city.add(root);
     const inner = i % 2 === 0;
     walkers.push({
@@ -383,9 +579,11 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   // townsperson in muted clothes and a flat cap. Every 15 s they stop for 4 while the dog sniffs
   // and wags faster; the walker's hand on the dog's side is held forward, as if on a lead (a lead
   // itself would be too thin to draw). Both pose from town time, so reduced motion holds them.
+  yield;
   const dogWalk = new T.Group(),
-    dogWalker = createResident(7, material, { coat: '#7a6a52', legs: '#3a4654', hair: '#8c8577', scarf: '#c4a878' }),
-    dog = createDog(material);
+    dogWalker = createResident(7, material, { coat: '#7a6a52', legs: '#3a4654', hair: '#8c8577', scarf: '#c4a878' });
+  yield;
+  const dog = createDog(material);
   dogWalk.name = 'dog-walk';
   dogWalk.userData.prebatched = true; // batched with the walkers below, not by the animated loop
   dogWalk.add(dogWalker, dog);
@@ -418,6 +616,7 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     update(0);
     animated.push({ object: dogWalk, update });
   }
+  yield;
   // A cyclist on the ring, keeping left on its outer side a signal cycle ahead of the tram: a generic
   // rider in an oat jacket and a slate helmet on a red bike with a front lamp (a dot the frame
   // loop lights at night). The bike, the body and the arms are one rigid rig; the legs pedal.
@@ -448,8 +647,10 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     update(0);
     animated.push({ object: cyclist, update });
   }
+  yield;
   // Three ducks on the gate's pool; the animated list's batching makes each one mesh.
   pondDucks(city);
+  yield;
   // The bike rack at the Research Studio's entrance: two hoops on its apron and a bike on each, front
   // to the plaza, their frames leaning on the hoops. Two, not three: three bikes by the studio of a
   // three-member group would read as theirs. The rack joins the studio's shell, so it batches,
@@ -469,72 +670,47 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     });
     studio.shell.attach(rack);
   }
-  const tram = buildTram();
+  yield;
+  const tram = yield* buildTramSteps();
   city.add(tram);
-  const boat = buildBoat();
+  yield;
+  const boat = yield* buildBoatSteps();
   city.add(boat);
+  yield;
   // The plane, parked on its stand: nose east, its forward door at the jet bridge (the frame loop
   // poses it there too, beside the tram and the boat).
-  const plane = buildPlane();
+  const plane = yield* buildPlaneSteps();
   plane.position.set(plan.STAND.x, plan.AIRSIDE, plan.STAND.z);
   plane.rotation.y = plan.STAND.heading;
   city.add(plane);
   yield 'buildings and vehicles';
-  // The tropic island's garden and Filip, round SDE4 (its plan: tropicGardenSite), each in a group of
-  // its own in the island's frame (at its middle, unturned), handed to the island so they go and come
-  // with it; Filip one entry in the animated list, batched part by part with the island's ground.
-  const tropicGardenGroup = new T.Group(),
-    filipGroup = new T.Group();
-  tropicGardenGroup.name = 'tropic-garden';
-  filipGroup.name = 'tropic-figure';
-  for (const g of [tropicGardenGroup, filipGroup]) {
-    g.position.set(plan.TROPIC.x, 0, plan.TROPIC.z);
-    city.add(g);
+  if (!options.later) {
+    city.add(tropicGardenGroup, filipGroup);
+    yield* tropicParts.garden();
+    yield 'tropic garden';
+    city.add(cuyGarden, cuyFigures);
+    yield* cuyParts.garden();
+    yield 'cuy garden';
   }
-  tropicGarden.tropicGarden(tropicGardenGroup, tropicGardenSite(sde4!, tropicLand));
-  const filip = placeFilip(ctx, filipGroup).root;
-  tropic.join(tropicGardenGroup, filipGroup);
-  yield 'tropic garden';
-  // All that stands on the cuy island but its house: the zoo, and its keeper (one of his places shown),
-  // each in a group of its own in the island's frame, handed to it.
-  const cuyGarden = new T.Group(),
-    cuyFigures = new T.Group();
-  cuyGarden.name = 'cuy-garden';
-  cuyFigures.name = 'cuy-figures';
-  for (const g of [cuyGarden, cuyFigures]) {
-    g.position.set(plan.sites['cuy-island'].x, 0, plan.sites['cuy-island'].z);
-    city.add(g);
-  }
-  const keeper = cuyZoo(cuyGarden, cuyFigures);
-  cuy.join(cuyGarden, cuyFigures);
-  yield 'cuy garden';
 
   /* ---------------------------------------------------------------- */
   /* Static batching by surface family                                 */
   /* ---------------------------------------------------------------- */
   city.updateMatrixWorld(true);
-  batch(land);
+  yield* batchSteps(land);
   yield 'batch land';
   // Contact shade from the airport's own deck and causeway, not the sea under them.
-  batch(airportLand, { floor: plan.deckHeight });
+  yield* batchSteps(airportLand, { floor: plan.deckHeight });
   yield 'batch airport';
-  // The sky island: contact shade from its own lawn for what stands on it; none for its underside,
-  // where every height is below the lawn (it would all bake to the darkest foot).
-  batch(sky.land, { floor: plan.skyTop });
-  batch(sky.rock, { contact: 'none' });
-  // Alison, part by part as the town's figures are, so her joints still bend and her props still come and go.
-  batchFigure(alison);
-  yield 'batch sky';
-  // The tropic island's ground and its garden: contact shade from its own lawn (plan.tropicTop), not
-  // the sea; Filip part by part, as Alison.
-  batch(tropicLand, { floor: plan.tropicTop });
-  batch(tropicGardenGroup, { floor: tropicGroundAt });
-  batchFigure(filip);
-  yield 'batch tropic';
-  // The cuy island's ground: contact shade from its own terraces and beaches (cuy-land's worldGround).
-  batch(cuyLand, { floor: worldGround });
-  yield 'batch cuy';
-  batch(parkGroup);
+  if (!options.later) {
+    yield* skyParts.batch();
+    yield 'batch sky';
+    yield* tropicParts.batch();
+    yield 'batch tropic';
+    yield* cuyParts.batch();
+    yield 'batch cuy';
+  }
+  yield* batchSteps(parkGroup);
   yield 'batch park';
   // Each glass pane carries its own night light in aWindow (batch() draws it; see town-batch.ts).
   for (const [id, m] of models) {
@@ -542,37 +718,29 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     if (id === 'tropic-island' || id === 'cuy-island') continue;
     const windows = id === 'town-hall' || id === 'city-archive' || id === 'airport' ? 'civic' : id === 'research-studio' ? 'studio' : id === 'visiting-phd' ? 'residence' : 'home';
     // The airport stands on its deck (0.4 up), so its contact shade starts there.
-    batch(m.shell, { windows, place: id, floor: id === 'airport' ? plan.deckHeight : undefined });
+    yield* batchSteps(m.shell, { windows, place: id, floor: id === 'airport' ? plan.deckHeight : undefined });
     // (Its ground's phase is 'batch airport'.)
     yield id === 'airport' ? 'batch departures hall' : `batch ${id}`;
   }
-  // The sky island's villa, on its deck.
-  batch(sky.shell, { place: 'sky-island', floor: plan.skyTop });
-  yield 'batch sky villa';
-  // The tropic island's building, on the island's terrace, last of the buildings: its panes' night
-  // lights claim their times after every other building's, so none of theirs moves.
-  batch(models.get('tropic-island')!.shell, { windows: 'campus', place: 'tropic-island', floor: plan.tropicTop });
-  yield 'batch tropic building';
-  // The zoo and its house after it, for the same reason: the cuys' houses have panes too.
-  batch(cuyGarden, { floor: worldGround });
-  // (A keeper who goes about his day, as Alison and Filip do, part by part; a still figure whole.)
-  for (const figure of keeper)
-    if (figure.userData.prebatched) batchFigure(figure);
-    else batch(figure, { contact: 'none' });
-  yield 'batch cuy garden';
-  batch(models.get('cuy-island')!.shell, { windows: 'villa', place: 'cuy-island', floor: worldGround });
-  yield 'batch cuy building';
-  for (const walker of walkers) batchFigure(walker.root);
-  batchFigure(dogWalker);
-  batchFigure(cyclist);
-  for (const name of ['dog-head', 'dog-tail']) batch(dog.getObjectByName(name)!, { contact: 'none' });
-  batch(dog, { contact: 'none' });
-  batch(tram, { contact: 'local', localFloor: 0, windows: 'vehicle' });
-  batch(boat, { contact: 'none', windows: 'vehicle' });
-  batch(plane, { contact: 'none', windows: 'vehicle' });
-  for (const entry of animated)
-    if (!entry.object.userData.prebatched && (entry.object.children.length > 1 || entry.object.children.some((c) => c instanceof T.Mesh)))
-      batch(entry.object, { contact: 'none' });
+  if (!options.later) {
+    yield* skyParts.batchVilla();
+    yield 'batch sky villa';
+    yield* tropicParts.batchBuilding(models.get('tropic-island')!.shell);
+    yield 'batch tropic building';
+    yield* cuyParts.batchGarden();
+    yield 'batch cuy garden';
+    yield* cuyParts.batchBuilding(models.get('cuy-island')!.shell);
+    yield 'batch cuy building';
+  }
+  for (const walker of walkers) yield* batchFigure(walker.root);
+  yield* batchFigure(dogWalker);
+  yield* batchFigure(cyclist);
+  for (const name of ['dog-head', 'dog-tail']) yield* batchSteps(dog.getObjectByName(name)!, { contact: 'none' });
+  yield* batchSteps(dog, { contact: 'none' });
+  yield* batchSteps(tram, { contact: 'local', localFloor: 0, windows: 'vehicle' });
+  yield* batchSteps(boat, { contact: 'none', windows: 'vehicle' });
+  yield* batchSteps(plane, { contact: 'none', windows: 'vehicle' });
+  yield* batchMoving(animated);
   city.updateMatrixWorld(true);
 
   const parkHit = new T.Mesh(new T.BoxGeometry(plan.park.w, 2.2, plan.park.d), new T.MeshBasicMaterial({ visible: false }));
@@ -580,6 +748,62 @@ export function* buildTownInPhases(options: TownOptions = {}) {
   parkHit.userData.placeId = 'corner-park';
   city.add(parkHit);
   herdHit(parkHit);
+
+  /**
+   * The neighbour islands still to be built (none, when the town was built at once with them in it).
+   * Each part finds what it would have found in the town's own order: an island stands on nothing of
+   * the town's, and its panes claim their night times after every one of the town's.
+   */
+  const later: LaterPlace[] = options.later
+    ? [
+        {
+          id: 'sky-island',
+          *build() {
+            yield* skyParts.ground();
+            yield* skyParts.rock();
+            sky.root.updateMatrixWorld(true);
+            yield* skyParts.batch();
+            yield* skyParts.batchVilla();
+            yield* batchMoving(skyCtx.animated);
+            return { groups: [sky.root], animated: skyCtx.animated };
+          },
+        },
+        {
+          id: 'tropic-island',
+          *build() {
+            const model = modelAt('tropic-island'),
+              groups = [tropicLand, model.root, tropicGardenGroup, filipGroup];
+            yield* tropicParts.ground();
+            yield* tropicParts.building(model.shell);
+            tropic.join(model.root);
+            yield* tropicParts.garden();
+            for (const g of groups) g.updateMatrixWorld(true);
+            yield* tropicParts.batch();
+            yield* tropicParts.batchBuilding(model.shell);
+            yield* batchMoving(tropicCtx.animated);
+            return { groups, animated: tropicCtx.animated, model };
+          },
+        },
+        {
+          id: 'cuy-island',
+          waits: true,
+          *build() {
+            const model = modelAt('cuy-island'),
+              groups = [cuyLand, model.root, cuyGarden, cuyFigures];
+            yield* cuyParts.ground();
+            yield* cuyParts.building(model.shell);
+            cuy.join(model.root);
+            yield* cuyParts.garden();
+            for (const g of groups) g.updateMatrixWorld(true);
+            yield* cuyParts.batch();
+            yield* cuyParts.batchGarden();
+            yield* cuyParts.batchBuilding(model.shell);
+            yield* batchMoving(cuyCtx.animated);
+            return { groups, animated: cuyCtx.animated, model };
+          },
+        },
+      ]
+    : [];
 
   return {
     city,
@@ -592,7 +816,9 @@ export function* buildTownInPhases(options: TownOptions = {}) {
     cuy,
     // The neighbours on the sea by their places (each one's land: setShown), as the scene shows and hides them.
     sea: new Map<BuildingId, TropicIsland>([['tropic-island', tropic], ['cuy-island', cuy]]),
-    // SDE4's plan and height as built (town-sde4's Sde4Build), and the garden's and Filip's groups.
+    later,
+    // SDE4's plan and height as built (town-sde4's Sde4Build; none yet if it is built later), and the
+    // garden's and Filip's groups.
     tropicSde4: sde4!,
     tropicGarden: tropicGardenGroup,
     filip: filipGroup,

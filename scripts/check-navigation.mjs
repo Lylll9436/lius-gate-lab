@@ -46,6 +46,7 @@ for (const name of [
   'lab-navigation',
   'people-photos',
   'glasgow-sun',
+  'chapter-bearings',
   'town-plan',
   'town-shared',
   'city-atmosphere',
@@ -367,6 +368,7 @@ const camera = new T.OrthographicCamera(-24, 24, 24, -24, 0.1, 180),
     WIDEST: WIDEST_ZOOM,
     ink: { resize() {} },
     autoFocus: false,
+    veil: null,
     renderer: {
       setSize(w, h) {
         sizes.push([w, h]);
@@ -3837,9 +3839,19 @@ const laneD3 = {};
     //   panned to it by Recentre, it goes only on a frame where neither it nor its shallows reach more
     //   than a pixel into the frame, or once the camera has come to rest there with no more than half
     //   the box round them in the frame; where more of it stands in the resting frame it is kept.
+    // The three are built after the town (city-scene's raiseIslands; for (d1) to (d4) they stand):
+    // (d5) until an island has landed (built and ready on the GPU) it is in no view, whatever the rule
+    //   says; it then comes in a frame that doesn't show it come: where the rule hides it or it is out of
+    //   the frame, under the visitor's hand as it moves the view, or as the camera that waited for the
+    //   last of them sets off. Where a frame at rest has its place in it (a phone's, grown to the whole
+    //   screen as City mode was asked for), it fades in: the picture without it, laid over the canvas in
+    //   the frame before, goes, and the camera sets off after that. The page's calls that would show it
+    //   wait for it, in their order, while the town stays as it is; going back to reading, the visitor's
+    //   own hand on the map, or an island that could not be built lets them go. The reading page's own
+    //   framing calls never wait.
     {
-      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize', 'seaNeighbour'],
-        vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'SEA_NEIGHBOURS', 'settling', 'SIDE_HUD', 'CONTROLS_CLEAR'],
+      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize', 'seaNeighbour', 'admitIslands', 'dissolve', 'release', 'patient'],
+        vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'SEA_NEIGHBOURS', 'settling', 'SIDE_HUD', 'CONTROLS_CLEAR', 'awaited', 'onTheSea', 'neighbours', 'wouldShow', 'ready', 'visitorWaits', 'FRAMING', 'DISSOLVE_MS'],
         methods = ['setYaw', 'setFrameShift', 'zoom', 'focusPark', 'rotate'],
         code = [];
       let pitchSource, firstShown, tropicFirst, seaSource;
@@ -3873,6 +3885,20 @@ const laneD3 = {};
         // The tropic island in the scene, as its land builder's setShown leaves it (land, building,
         // garden, figure, shallows and foam all at once), and the calls the scene makes to it.
         lands = seas.map(() => ({ visible: true, calls: [] })),
+        // The pictures laid over the canvas for the islands to fade in under (dissolve): each with what
+        // the frame it was taken of showed, whether it is still there, and what ends it.
+        pictures = [],
+        picture = () => {
+          const it = { style: {}, on: false, of: null, getContext: () => ({ drawImage: (from) => (it.of = from === sky.renderer.domElement && [sky.skyShown, ...run.sea.map((n) => n.shown)]) }), remove: () => (it.on = false) };
+          it.animate = ({ opacity }, ms) => {
+            Object.assign(it, { opacity, ms });
+            // (Not a promise: what waits for the fade's end is told within the frame that ends it.)
+            // oxlint-disable-next-line unicorn/no-thenable
+            return { finished: { then: (over) => (it.over = over) }, finish: () => it.over(), cancel: () => it.over() };
+          };
+          pictures.push(it);
+          return it;
+        },
         sky = {
           T,
           Math,
@@ -3883,6 +3909,8 @@ const laneD3 = {};
           CUY_SEEN,
           cuy,
           model: {
+            // (The town's list of the islands on their way: (d5).)
+            later: [{ id: 'sky-island' }, ...seas.map((n) => ({ id: n.id }))],
             sea: new Map(
               seas.map((n, i) => [
                 n.id,
@@ -3908,8 +3936,8 @@ const laneD3 = {};
           camera: new T.OrthographicCamera(-24, 24, 24, -24, -200, 180),
           controls: { target: new T.Vector3(), minZoom: WIDEST_ZOOM.wide, zoomToCursor: false },
           WIDEST: WIDEST_ZOOM,
-          container: { clientWidth: 1, clientHeight: 1 },
-          renderer: { setSize() {} },
+          container: { clientWidth: 1, clientHeight: 1, appendChild: (it) => (it.on = true) },
+          renderer: { setSize() {}, domElement: { width: 1, height: 1 } },
           ink: { resize() {} },
           target: new T.Vector3(),
           shiftApplied: new T.Vector3(),
@@ -3928,6 +3956,8 @@ const laneD3 = {};
           pitch: 0,
           driftAngle: 0,
           tween: false,
+          veil: null,
+          disposed: false,
           reduced: false,
           dt: 1 / 60,
           blend: 1 - Math.exp(-5.5 / 60),
@@ -3982,9 +4012,16 @@ const laneD3 = {};
           placeSun() {
             keyOffset.set(-16, 32, 20).applyAxisAngle(UP, sky.yaw - Math.PI / 4);
           },
+          // Whether anyone looks (d5).
+          skyKnown: true,
+          document: { hidden: false, createElement: picture },
+          inViewport: true,
+          // The view as the last frame left it.
+          shownZoom: 1,
+          panLast: new T.Vector3(),
         },
         run = runInNewContext(
-          `${ts.transpileModule([...code, seaSource, turning, glideSource, pitchSource].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ sea, followPanel, turnStep, glideStep, pitchStep, align, followIslands, followSky, reset, select, focusBuildings, cancel, resize, overview, setYaw, setFrameShift, zoomBy, focusPark, aim, rotate, fitFocused })`,
+          `${ts.transpileModule([...code, seaSource, turning, glideSource, pitchSource].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ sea, followPanel, turnStep, glideStep, pitchStep, align, followIslands, followSky, reset, select, focusBuildings, cancel, resize, overview, setYaw, setFrameShift, zoomBy, focusPark, aim, rotate, fitFocused, admitIslands, dissolve, release, patient, visitorWaits, awaited, landed, kept, giveUp(on) { gaveUp = on; } })`,
           sky,
         ),
         tropicTurns = { count: 0 },
@@ -3993,12 +4030,15 @@ const laneD3 = {};
         // for the frame. Each time the tropic island goes or comes, its land goes or comes with it and the
         // sun's shadow is drawn again in that very frame (it casts in the town's box).
         step = () => {
+          run.admitIslands();
           run.followPanel();
           run.turnStep();
           run.pitchStep();
           run.glideStep();
           run.align();
+          sky.panLast.copy(sky.controls.target);
           if (!sky.tween) sky.target.copy(sky.controls.target);
+          sky.shownZoom = sky.camera.zoom;
           sky.camera.updateMatrixWorld();
           const before = run.sea.map((n) => n.shown);
           sky.shadowDirty = false;
@@ -4014,6 +4054,8 @@ const laneD3 = {};
           sky.placeSun();
           pool.update(keyOffset, 0, 0, sky.skyShown);
           pool.mesh.updateMatrixWorld();
+          // (The frame is drawn here.)
+          if (sky.veil === 'due') run.dissolve();
         },
         // The camera at rest in the framing it chose: its glide, turn and pitch done.
         rests = () => sky.autoFocus && !sky.tween && Math.abs(sky.targetYaw - sky.yaw) <= 1e-4 && Math.abs(run.aim(sky.camera.zoom) - sky.pitch) <= 1e-4,
@@ -4131,6 +4173,15 @@ const laneD3 = {};
           worst.glides++;
           return went;
         };
+      // (The scene lets them in before it moves the view, so the frame they come in is the first to show them.)
+      assert(
+        stepSource.indexOf('admitIslands();') > 0 && stepSource.indexOf('admitIslands();') < stepSource.indexOf('followPanel();') && stepSource.indexOf('followPanel();') < stepSource.indexOf('followIslands();'),
+        'The frame loop no longer lets the islands in before it moves the view and shows them.',
+      );
+      // (And the picture they fade in under is taken of the frame just drawn: the canvas is empty a task later.)
+      assert(/ink\.render\(\);\s*if \(veil === 'due'\) dissolve\(\);/.test(stepSource), 'The frame loop no longer takes the picture the islands fade in under right after it has drawn it.');
+      assert(run.awaited.size === 3 && [...run.awaited].join() === ['sky-island', ...seas.map((n) => n.id)].join(), 'The town no longer opens without its neighbour islands: (d5) checks nothing.');
+      run.awaited.clear();
       // (d1) About, People from it, Departures after it; City mode and Inspect.
       open(1440, 900);
       chapter('town-hall', 1440, true);
@@ -4454,7 +4505,253 @@ const laneD3 = {};
         laneD3.pressed = `${pressed.turns} Rotate presses in the overview and the group files each ending on their stop's framing (${pressed.off.toFixed(2)} px off at most)`;
       }
       assert(tropicWorst.gone > 0 && tropicTurns.count > 0, 'The check never sees the tropic island go.');
-      tropicNav.hero = `hidden in the opening view (it would stand in ${tropicIn.length} of 13 opening frames: ${tropicIn.join(', ')}) and the last shot until the visitor pans or zooms them, shown in City mode and Inspect, its land shown and hidden with it and its shadow drawn again in that frame (${tropicTurns.count} times), and never taken away in view: ${worst.glides - glidesBefore} glides from its file, from About panned to it and from the opening view dragged toward it, ${tropicWorst.gone} goings (${tropicWorst.unseen} where none of it was drawn the frame before${tropicWorst.gone > tropicWorst.unseen ? `, ${tropicWorst.gone - tropicWorst.unseen} out of view as the camera moved, ${tropicWorst.went.toFixed(1)} px of it in the frame at most` : ''}), kept at rest through ${tropicWorst.drifts} drift frames where a glide left it in view (${kept.join(', ')}); the + button in the opening view ${plus.join(', ')}`;
+      // (d5) The islands on their way.
+      const waits = { frames: 0, calls: 0, fades: [] };
+      {
+        const all = ['sky-island', ...seas.map((n) => n.id)],
+          inScene = () => [sky.skyShown || sky.island.root.visible || pool.mesh.visible, ...run.sea.map((n, i) => n.shown || lands[i].visible)],
+          // How far each of their places reaches into the frame (px).
+          inFrame = () => [island().reach, ...seas.map((_, i) => tropicIsland(i).reach)],
+          allInFrame = () => inFrame().every((reach) => reach > 1),
+          none = (label) => assert(!inScene().includes(true), `${label}, an island that is still being built is shown.`),
+          // The page as it opens at w x h, the islands not there yet; the page's calls as the scene hands them out.
+          begin = (w = 1440, h = 900) => {
+            run.awaited.clear();
+            run.landed.clear();
+            run.kept.length = 0;
+            run.giveUp(false);
+            pictures.length = 0;
+            sky.veil = null;
+            for (const id of all) run.awaited.add(id);
+            open(w, h);
+            hero(w > 960);
+            settle();
+          },
+          calls = run.patient({
+            select: run.select,
+            enter() {},
+            reset: run.reset,
+            overview: run.overview,
+            rotate() {},
+            zoom: run.zoomBy,
+            setPlan() {},
+            focusDistrict() {},
+            focusPark: run.focusPark,
+            focusBuildings: run.focusBuildings,
+            setCityMode(on) {
+              sky.cityMode = on;
+            },
+            setYaw: run.setYaw,
+            setFrameShift: run.setFrameShift,
+          }),
+          // City mode's overview, as the page asks for it (page.tsx: the mode, the frame, the file's place).
+          city = (shift = 492 / 2880, drop = 0, foot = 1) => {
+            calls.setCityMode(true);
+            calls.setYaw(Math.PI / 4);
+            calls.overview(true);
+            calls.setFrameShift(shift, drop, 1, foot);
+          },
+          view = () => [sky.camera.zoom, sky.yaw, ...sky.controls.target.toArray()].map((v) => +v.toFixed(6)).join(' '),
+          // The islands that have landed fade in: the frame at hand is drawn without them once more and
+          // laid over the canvas, whole and out of the pointer's way, and the next has them, under it.
+          fadeIn = (label) => {
+            const canvas = Object.assign(sky.renderer.domElement, { width: 2 * sky.width, height: 2 * sky.height });
+            pictures.length = 0;
+            step();
+            none(label);
+            const [it] = pictures;
+            assert(it?.on && it.of && !it.of.includes(true) && it.width === canvas.width && it.height === canvas.height && /inset: 0;.*pointer-events: none;/.test(it.style.cssText), `${label}, the picture without the islands is not laid over the canvas.`);
+            assert(it.opacity.join() === '1,0' && /opacity: 0;/.test(it.style.cssText) && it.ms >= 150 && it.ms <= 400, `${label}, the picture without the islands does not fade out in a moment.`);
+            step();
+            assert(!inScene().includes(false) && it.on && pictures.length === 1 && !run.awaited.size, `${label}, the islands are not there under the fading picture.`);
+            return it;
+          };
+        // In City mode's own view, which shows them all, none is there before it stands.
+        begin();
+        sky.cityMode = true;
+        run.overview(true);
+        for (let f = 0; f < 240; f++) {
+          step();
+          none(`In City mode's overview at frame ${f}`);
+          waits.frames++;
+        }
+        assert(allInFrame(), 'City mode\'s overview no longer holds the three islands: the check looks at nothing.');
+        assert(run.visitorWaits(), 'With City mode open on islands still to come, they are not built in a hurry.');
+        // Landed there as the visitor moves the view, they come in that very frame, under the hand.
+        for (const id of all) run.landed.add(id);
+        run.cancel();
+        dragToward(tropicMiddle.x, tropicMiddle.z);
+        step();
+        assert(run.awaited.size === 0 && !inScene().includes(false) && !pictures.length, 'Dragged on City mode\'s overview, the islands that have landed do not come under the hand.');
+        // Landed there with the view at rest, they fade in, one alone as well; and not while a glide is under way.
+        begin();
+        sky.cityMode = true;
+        run.overview(true);
+        while (sky.tween && island().reach <= 1) step();
+        run.landed.add('sky-island');
+        let gliding = 0;
+        for (; sky.tween; gliding++) {
+          step();
+          if (sky.tween) assert(!pictures.length && !sky.skyShown, 'In City mode an island comes into a frame that is still moving.');
+        }
+        assert(gliding > 10, 'The glide to City mode\'s overview is over before the sky island is in it: the check looks at nothing.');
+        for (let f = 0; f < 3; f++) step();
+        assert(pictures.length === 1 && pictures[0].on && sky.skyShown && !inScene().slice(1).includes(true), 'At the end of the glide the island that landed on the way does not fade in.');
+        for (const [i, id] of all.entries()) {
+          if (!i) continue;
+          run.landed.add(id);
+          for (let f = 0; f < 3; f++) step();
+          assert(pictures.length === i && !inScene()[i], 'An island comes while the picture of another\'s coming is still there.');
+          pictures[i - 1].over();
+          run.cancel();
+          for (let f = 0; f < 3; f++) step();
+          assert(pictures.length === i + 1 && pictures[i].on && !pictures[i].of[i] && inScene()[i] && !run.awaited.has(id), `${id}, the next to land in a frame of City mode at rest, does not fade in.`);
+        }
+        pictures.at(-1).over();
+        assert(sky.veil === null && !pictures.at(-1).on && !run.awaited.size, 'The picture the islands faded in under stays over the town.');
+        // In the opening view, which hides them, each is let in as it lands, unseen, and nothing is hurried.
+        begin();
+        assert(!run.visitorWaits(), 'The islands are built in a hurry behind the reading page.');
+        for (const id of all) {
+          run.landed.add(id);
+          step();
+          assert(!run.awaited.has(id) && !run.landed.has(id), `Landed behind the opening view, ${id} is not let into the town.`);
+          none('In the opening view');
+        }
+        // City mode asked for before they stand: the town stays as it is until the last has landed, then
+        // everything asked for happens in its order, and the glide shows each from its first frame in which it is in view.
+        {
+          const label = 'City mode';
+          begin();
+          const still = view();
+          city();
+          assert(run.kept.length > 0 && run.visitorWaits(), `${label}, asked for before the islands stand, does not wait for them.`);
+          waits.calls += run.kept.length;
+          for (let f = 0; f < 60; f++) {
+            if (f === 20) run.landed.add('sky-island');
+            if (f === 40) run.landed.add('tropic-island');
+            step();
+            none(`While ${label} waits`);
+            assert(view() === still, `${label} moves the town before the islands stand.`);
+          }
+          run.landed.add('cuy-island');
+          shownInView(`${label}, once the islands stand`, 200);
+          assert(!run.kept.length && !run.awaited.size && view() !== still, `${label} never happens once the islands stand.`);
+          assert(!pictures.length, `${label}, asked for in a frame that has no more than a corner of the islands in it, does not set off as they stand.`);
+          assert(!inScene().includes(false) && allInFrame(), `${label}, which waited for the islands, does not show them.`);
+          assert(sky.cityMode && Math.abs(sky.frameShift - 492 / 2880) < 1e-9 && sky.overviewFit, 'City mode\'s calls are not all made once the islands stand.');
+        }
+        // The - button on the opening view answers at once: the islands' places come into the frame bare, and they fade in there.
+        {
+          begin();
+          const still = view();
+          calls.zoom(1 / 1.25 ** 3);
+          step();
+          assert(!run.kept.length && run.visitorWaits() && view() !== still, 'The - button, pressed before the islands stand, does not answer at once, or they are not built in a hurry.');
+          while (sky.tween) {
+            step();
+            none('Zoomed out before they stand');
+          }
+          assert(allInFrame(), 'Zoomed out three times from the opening view, the islands\' places are no longer in the frame: the check looks at nothing.');
+          for (const id of all) run.landed.add(id);
+          fadeIn('Zoomed out before they stood').over();
+        }
+        // Calls made in City mode once the hand has let those that waited go wait as well, and the islands fade in before the camera sets off.
+        {
+          begin();
+          city();
+          run.release();
+          settle();
+          run.cancel();
+          for (let f = 0; f < 60; f++) step();
+          const still = view();
+          calls.select('town-hall');
+          assert(run.kept.length === 1 && view() === still, 'A place picked in City mode before the islands stand does not wait for them.');
+          for (const id of all) run.landed.add(id);
+          const it = fadeIn('A place picked in City mode before they stood');
+          assert(run.kept.length === 1 && view() === still, 'The camera sets off for a place picked in City mode while the islands fade in.');
+          it.over();
+          assert(!run.kept.length && sky.focusedIds.join() === 'town-hall', 'A place picked in City mode before the islands stood is lost.');
+        }
+        // Asked for where the frame has their places in it (narrow, it grows to the whole screen as City mode
+        // begins; a tall window's opening view), they would pop up as it sets off: there they fade in first,
+        // City mode entered under the picture, and the camera sets off once it is gone. Under reduced
+        // motion, where the overview is a cut, they come with it.
+        const tall = [[390, 388, 844, 0.692], [820, 543, 1180, 0.494], [1100, 1300, 1300, 1]],
+          grown = ([w, h, full, foot]) => {
+            begin(w, h);
+            if (w <= 960) city(0, -0.12, foot);
+            else city();
+            stage(w, full);
+            settle();
+            assert(tropicIsland().share > 0.5, `The islands' places are no longer in a frame of ${w} x ${full} as City mode begins: the check looks at nothing.`);
+            return `City mode asked for on a stage of ${w} x ${h}`;
+          };
+        for (const size of tall) {
+          const label = grown(size),
+            still = view();
+          for (const id of all.slice(0, -1)) {
+            run.landed.add(id);
+            step();
+            none(`${label}, one more of them there`);
+          }
+          run.landed.add(all.at(-1));
+          const it = fadeIn(label);
+          for (let f = 0; f < 15; f++) step();
+          assert(sky.cityMode && run.kept.length > 0 && view() === still, `${label}, the camera sets off while the islands fade in.`);
+          it.over();
+          assert(!run.kept.length && sky.overviewFit && !it.on, `${label}, the camera never sets off.`);
+          shownInView(`${label}, once the islands are there`, 200);
+          assert(view() !== still && pictures.length === 1 && !inScene().includes(false) && allInFrame(), `${label} does not end in the overview with the three islands.`);
+          waits.fades.push(`${size[0]} x ${size[2]}`);
+        }
+        {
+          const label = grown(tall[0]);
+          Object.assign(sky, { reduced: true, blend: 1 });
+          for (const id of all) run.landed.add(id);
+          step();
+          assert(!pictures.length && !run.kept.length && !inScene().includes(false), `${label} under reduced motion, the islands do not come with the cut to the overview.`);
+          Object.assign(sky, { reduced: false, blend: 1 - Math.exp(-5.5 / 60) });
+          // Back to reading while they fade in, what still waited goes first; and the stage, its size again, drops the picture.
+          grown(tall[0]);
+          for (const id of all) run.landed.add(id);
+          const it = fadeIn(label);
+          calls.setCityMode(false);
+          assert(!run.kept.length && !sky.cityMode && sky.overviewFit, `${label} and left as the islands fade in, the calls are not made in their order.`);
+          stage(390, 388);
+          assert(!it.on && sky.veil === null, 'The picture the islands fade in under stays over a stage of another size.');
+          // A place picked while they fade in is where the view ends: what waited before it goes first.
+          grown(tall[0]);
+          for (const id of all) run.landed.add(id);
+          const under = fadeIn(label);
+          calls.select('town-hall');
+          under.over();
+          settle();
+          assert(!run.kept.length && !sky.overviewFit && sky.focusedIds.join() === 'town-hall', `${label}, a place picked while the islands fade in is lost to the overview asked for before it.`);
+        }
+        // Left again before they stand: everything asked for has happened, the page is as it was, and they are still to come.
+        begin();
+        city();
+        calls.setCityMode(false);
+        assert(!run.kept.length && !sky.cityMode && sky.overviewFit, 'Back on the reading page before the islands stand, the calls City mode made are lost.');
+        hero(true);
+        settle();
+        none('Back on the reading page');
+        // The reading page's own framing never waits: nor does anything once an island has failed to go up.
+        begin();
+        calls.focusBuildings([...plan.chapterSubjects.people]);
+        calls.setFrameShift(0.21, 0, 0.6);
+        assert(!run.kept.length && sky.autoFocus && Math.abs(sky.frameShift - 0.21) < 1e-9, 'The reading page\'s own framing waits for the islands.');
+        begin();
+        run.giveUp(true);
+        city();
+        assert(!run.kept.length && sky.cityMode, 'City mode waits for an island that could not be built.');
+        settle();
+        none('Without the island that could not be built');
+        run.giveUp(false);
+        run.awaited.clear();
+      }
+      tropicNav.hero = `not shown before they stand (${waits.frames} frames of City mode without them; ${waits.calls} calls kept for them; faded in at ${waits.fades.join(', ')}), hidden in the opening view (it would stand in ${tropicIn.length} of 13 opening frames: ${tropicIn.join(', ')}) and the last shot until the visitor pans or zooms them, shown in City mode and Inspect, its land shown and hidden with it and its shadow drawn again in that frame (${tropicTurns.count} times), and never taken away in view: ${worst.glides - glidesBefore} glides from its file, from About panned to it and from the opening view dragged toward it, ${tropicWorst.gone} goings (${tropicWorst.unseen} where none of it was drawn the frame before${tropicWorst.gone > tropicWorst.unseen ? `, ${tropicWorst.gone - tropicWorst.unseen} out of view as the camera moved, ${tropicWorst.went.toFixed(1)} px of it in the frame at most` : ''}), kept at rest through ${tropicWorst.drifts} drift frames where a glide left it in view (${kept.join(', ')}); the + button in the opening view ${plus.join(', ')}`;
     }
     // Every other reading frame leaves it out of sight through the idle drift: each chapter's
     // subject framed beside the reading panel from 1024 wide (its buildings as their sites' boxes,
@@ -5092,12 +5389,33 @@ restoring.contextLost();
 assert.deepEqual(reports, [false, true], 'A context lost for good is reported.');
 restoring.contextRestored();
 assert.deepEqual(reports, [false, true, false], 'Its return is reported too.');
+// The canvas goes on the page once the town can be drawn, and only then to OrbitControls, whose connect()
+// takes every touch gesture for the map: the scene gives the page its share back, or no finger on the
+// map could scroll the page.
+{
+  let given, share;
+  (function find(node) {
+    if (ts.isExpressionStatement(node) && node.getText(syntax) === 'controls.connect(renderer.domElement);') {
+      const { statements } = node.parent;
+      given = statements.slice(statements.indexOf(node), statements.indexOf(node) + 2).map((s) => s.getText(syntax)).join('\n');
+    }
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'setCityMode') share = node.getText(syntax);
+    ts.forEachChild(node, find);
+  })(syntax);
+  assert(given && share, 'The touch check must find where OrbitControls takes the canvas.');
+  for (const [cityMode, touch] of [[false, 'pan-y'], [true, 'none']]) {
+    const canvas = { style: {}, addEventListener() {}, removeEventListener() {}, getRootNode: () => ({ addEventListener() {}, removeEventListener() {} }) },
+      controls = new OrbitControls(new T.OrthographicCamera());
+    runInNewContext(ts.transpileModule(`${share}\n${given}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, { T, controls, renderer: { domElement: canvas }, cityMode });
+    assert.equal(canvas.style.touchAction, touch, `Once the canvas is on the page, a finger on it ${cityMode ? 'scrolls the page in City mode' : 'no longer scrolls the page'}.`);
+  }
+}
 // The frame-time governor: a slow moment lowers the quality, and it comes back once frames are
 // fast again, on a 120 Hz screen too, without stepping to and fro.
 const governPieces = [];
 function collectGovern(node) {
   const text = node.getText?.(syntax) ?? '';
-  if (ts.isExpressionStatement(node) && text.startsWith('frameCost = T.MathUtils.lerp(frameCost, dt'))
+  if (ts.isExpressionStatement(node) && text.startsWith('frameCost = T.MathUtils.lerp(frameCost, '))
     governPieces.push(text);
   if (
     ts.isIfStatement(node) &&
@@ -5108,10 +5426,12 @@ function collectGovern(node) {
 }
 collectGovern(syntax);
 assert.equal(governPieces.length, 3, 'The governor check must find every piece it runs.');
-function runGovernor(costOf, seconds, dip = () => 0) {
+// (`lentOf`: how much of each frame, in ms, went to building or warming something up.)
+function runGovernor(costOf, seconds, dip = () => 0, lentOf = () => 0) {
   const g = {
     T,
     Math,
+    lent: 0,
     intervals: new Float32Array(120),
     intervalCount: 0,
     frameCost: 0.016,
@@ -5132,6 +5452,7 @@ function runGovernor(costOf, seconds, dip = () => 0) {
   for (let frame = 0; now < 1000 + seconds * 1000; frame++) {
     const dt = Math.min((dip(now / 1000) || costOf(g.quality, frame)) / 1000, 0.05);
     now += dt * 1000;
+    g.lent = lentOf(frame) / 1000;
     govern(dt, now);
   }
   return g;
@@ -5149,6 +5470,13 @@ assert.deepEqual(dipped.changes, [1, 0], 'The governor stepped to and fro.');
 const steps = [[1, 3, 3, 3, 3], [1, 3, 2, 3, 2], [1, 2, 2, 2, 2], [1, 2, 1, 2, 1], [1, 1, 1, 1, 1]],
   slow = runGovernor((quality, frame) => (steps[quality][frame % 5] * 1000) / 60, 300);
 assert.deepEqual(slow.changes, [1, 2], 'A slow machine steps down once to each level it needs, and no further.');
+// While the neighbour islands go up behind the town (or its shaders are warmed up), each frame shares its
+// time with a slice of that. A slow machine still steps down as soon, and a fast one whose frames only
+// that work holds up never does.
+const busy = runGovernor((quality, frame) => (steps[quality][frame % 5] * 1000) / 60, 300, undefined, () => 7),
+  building = runGovernor(() => 45, 60, undefined, () => 32);
+assert.deepEqual(busy.changes, [1, 2], 'A slow machine no longer steps down while something is built behind the town.');
+assert.deepEqual(building.changes, [], 'Frames held up by what is built behind the town lower the quality.');
 // Selection adds two depth-aware mask passes (the multisampled test, then its pixel centres;
 // check-hover holds their shaders); all renderer state survives failure.
 const { createCityInk } = await import(
@@ -5185,10 +5513,6 @@ const renderer = {
     clearAlpha = a;
   },
   clear() {},
-  compileAsync(s) {
-    compiledInto = currentTarget;
-    return Promise.resolve(s);
-  },
   render(s, c) {
     renders++;
     if (s === scene && scene.overrideMaterial) {
@@ -5222,10 +5546,22 @@ ink.setSelection([]);
 renders = 0;
 ink.render();
 assert.equal(renders, 2);
-// Shaders compiled ahead are compiled as the beauty pass draws them: into its own target.
-await ink.compile();
-assert(compiledInto && compiledInto !== priorTarget, 'Ink compiles into the beauty pass’s target.');
+// Shaders compiled ahead are compiled as the beauty pass draws them: into a target of its own kind
+// (its colour type, its samples, a depth texture; a few pixels, so the pass's own is left alone), and
+// whatever is drawn ahead there is off the screen. The target before is back after it, whatever happens.
+let beauty = null;
+renderer.render = (s) => {
+  if (s === scene) beauty = currentTarget;
+};
+ink.render();
+assert.equal(ink.apart(() => ((compiledInto = currentTarget), 'done')), 'done', 'What is done apart gives what it made.');
+assert(compiledInto && compiledInto !== priorTarget && compiledInto !== beauty, 'Ink compiles ahead into a target of its own.');
+for (const [what, of] of Object.entries({ type: (t) => t.texture.type, format: (t) => t.texture.format, 'colour space': (t) => t.texture.colorSpace, samples: (t) => t.samples, 'depth texture': (t) => t.depthTexture?.type }))
+  assert.equal(of(compiledInto), of(beauty), `Ink compiles ahead into a target of another ${what} than the beauty pass’s.`);
+assert(beauty.width === 1920 && compiledInto.width * compiledInto.height <= 64, 'What is drawn ahead is drawn into a few pixels.');
 assert.equal(currentTarget, priorTarget, 'Compiling leaves the render target as it was.');
+assert.throws(() => ink.apart(() => { throw new Error('compile failure'); }), /compile failure/);
+assert.equal(currentTarget, priorTarget, 'A failed compile leaves the render target as it was.');
 ink.dispose();
 visibleMesh.geometry.dispose();
 visibleMesh.material.dispose();

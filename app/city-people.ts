@@ -18,7 +18,14 @@ export type ResidentLook = { coat: string; legs: string; skin: string; hair: str
  * thigh, shin and arm in fabric (trousers and shoe, sleeve and mitten). The kit and the body's
  * measures are exported for sky-figure.ts, whose one named figure is built to the same scale.
  */
-const tone = new T.Color();
+const tone = new T.Color(),
+  parsed = new Map<string, T.Color>();
+/** A colour as three reads it, worked out once (a figure paints thousands of vertices in a handful of colours). */
+function colourOf(name: string) {
+  let c = parsed.get(name);
+  if (!c) parsed.set(name, (c = new T.Color(name)));
+  return c;
+}
 /**
  * A geometry's colour on its vertices: one colour, or one picked per vertex from its position;
  * `grade` [y0, y1, k0, k1] shades it from k0 at y0 to k1 at y1, so cloth darkens towards its hem.
@@ -31,7 +38,7 @@ export function paint(geometry: T.BufferGeometry, colour: string | ((p: T.Vector
     v = new T.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
-    tone.set(typeof colour === 'string' ? colour : colour(v));
+    tone.copy(colourOf(typeof colour === 'string' ? colour : colour(v)));
     if (grade) tone.multiplyScalar(T.MathUtils.lerp(grade[2], grade[3], T.MathUtils.smoothstep(v.y, grade[0], grade[1])));
     tone.toArray(out, i * 3);
   }

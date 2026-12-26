@@ -1,6 +1,6 @@
 import * as T from 'three';
 import * as plan from './town-plan';
-import { palette, type TownContext } from './town-shared';
+import { palette, type Steps, type TownContext } from './town-shared';
 import type { SurfaceKind } from './city-materials';
 import type { Kit, Piece } from './town-kit';
 import type { Nature } from './town-nature';
@@ -136,7 +136,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
    * inside a low limestone wall: a bench, two cycle hoops and planters. No lettering or numbers.
    * Night: one light per flat (window groups `visiting-phd-<flat>`), the lobby lit late.
    */
-  function buildResidence(shell: T.Group, site: plan.Site) {
+  function* buildResidenceSteps(shell: T.Group, site: plan.Site): Steps {
     const hw = site.w / 2,
       hd = site.d / 2,
       { base: B, first: F1, terrace: TR, top: TOP, coping: COPE } = RESIDENCE_LEVELS;
@@ -161,6 +161,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
     block(shell, -hw, EX0, B, TR, ER, hd - 0.2, L.stone, 'stone');
     block(shell, EX1, hw, B, TR, ER, hd - 0.2, L.stone, 'stone');
     block(shell, EX0, EX1, 1.82, TR, ER, hd - 0.2, L.stone, 'stone');
+    yield;
     // The set-back top floor: 1.15 back from the front and 0.95 in from the south side (toward
     // the row and the opening camera), so the terrace wraps that corner and the block steps down
     // toward the homes; 0.25 in from the north side and the back. Its glazed front stands 0.12
@@ -170,6 +171,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
       TZ0 = -hd + 0.2,
       TZ1 = hd - 1.15;
     block(shell, TXS, TXN, TR, TOP, TZ0, TZ1 - 0.12, L.stone, 'stone');
+    yield;
     // The top floor's roof: a slab overhanging 0.15 at the sides and back and 0.47 over the glazed
     // front (the floor's eave: batch() shades the glass under it). On it a crisp limestone coping
     // round a field of pale grey gravel, a rooflight over the stair and a small plant room.
@@ -210,6 +212,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
     const FZ = hd - 0.2, // the core's front face
       MX0 = 0.2,
       MX1 = EX0; // the middle pier
+    yield;
     // Piers (corner and middle), in large-format panels with V joints between them.
     for (const [x0, x1] of [[-hw, -hw + 0.34], [MX0, MX1], [EX1, hw]] as const)
       for (const [y0, y1] of [[B, 1.06], [1.06, 1.82], [2.02, 2.72], [2.72, 3.42]])
@@ -221,6 +224,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
       for (const s of [-1, 1]) dress.push(piece(s > 0 ? hw - 0.2 : -hw - 0.06, s > 0 ? hw + 0.06 : -hw + 0.2, y0, y1, -hd, hd));
     }
 
+    yield;
     // Ground floor, left bay: the ground flat's floor-to-ceiling window, three lights.
     {
       const x0 = -hw + 0.34,
@@ -234,6 +238,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
       for (let k = 0; k < 2; k++) pane(shell, x0 + (w * (k + 0.5)) / 2, cy, FZ + 0.03, w / 2, y1 - y0, g('ground'));
       bronze.push(piece(cx - 0.04, cx + 0.04, y0, y1, FZ, FZ + 0.08));
     }
+    yield;
     // Ground floor, right bay: the recessed entrance. Its glass screen at ER: a door and a side
     // light in bronze, warm lobby glass lit late; a brass pull; the recess's jambs are the piers
     // and the core, its ceiling the floor above. A step in front of the base course.
@@ -261,6 +266,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
       stone.push(piece(c0, c1, 1.93, 2.0, hd, hd + 0.62));
       oak.push(piece(c0 + 0.02, c1 - 0.02, 1.78, 1.93, hd, hd + 0.6));
     }
+    yield;
     // First floor, left bay: full glazing (two doors) behind a projecting balcony with a glass
     // balustrade on a limestone kerb and a champagne-brass handrail.
     {
@@ -298,6 +304,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
         brass.push(piece(x - 0.035, x + 0.035, top - 0.01, top + 0.06, hd + 0.2, out - 0.035));
       }
     }
+    yield;
     // First floor, right bay: a tall window behind a screen of six oak fins.
     {
       const x0 = EX0,
@@ -476,6 +483,7 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
         stone.push(piece(x0 + 0.02, x1 - 0.02, 0, 0.4, wz - 0.08, wz + 0.08));
         dress.push(piece(x0, x1, 0.4, 0.47, wz - 0.12, wz + 0.12));
       }
+      yield;
       // A low planter before the ground flat's window, its shrubs clipped below the sill.
       const pl0 = -hw + 0.3,
         pl1 = MX0 - 0.05;
@@ -495,12 +503,15 @@ export function createResidence(ctx: TownContext, kit: Kit, nature: Nature, prop
       }
     }
 
+    yield;
     cluster(shell, stone, L.stone, 'stone');
+    yield;
     cluster(shell, dress, L.dressing, 'stone');
+    yield;
     cluster(shell, bronze, L.bronze, 'iron', { shadow: false });
     cluster(shell, brass, L.brass, 'brass', { shadow: false });
     cluster(shell, oak, L.timber, 'wood');
   }
-  return { buildResidence };
+  return { buildResidenceSteps };
 }
 export type Residence = ReturnType<typeof createResidence>;

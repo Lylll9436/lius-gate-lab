@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { SurfaceKind } from './city-materials';
 import { animateResident, blob, DEPTH, HEAD, lathe, paint, part, shade, torsoAt } from './city-people';
-import type { AnimationFrame } from './town-shared';
+import type { AnimationFrame, Steps } from './town-shared';
 
 /*
  * The rig the town's named figures share: Alison Heppenstall on the sky island (sky-figure.ts) and
@@ -98,9 +98,9 @@ export function shown(geometry: T.BufferGeometry, hidden: (x: number, y: number,
 }
 /**
  * The triangles of an indexed geometry that are not wholly `hidden`, un-indexed, with colours on
- * their vertices from `colour` (sRGB, from each vertex's position and normal).
+ * their vertices from `colour` (sRGB, from each vertex's position and normal), in steps.
  */
-export function kept(geometry: T.BufferGeometry, hidden: (x: number, y: number, z: number) => boolean, colour: (p: T.Vector3, n: T.Vector3) => V3) {
+export function* keptSteps(geometry: T.BufferGeometry, hidden: (x: number, y: number, z: number) => boolean, colour: (p: T.Vector3, n: T.Vector3) => V3): Steps<T.BufferGeometry> {
   const p = geometry.getAttribute('position'),
     nrm = geometry.getAttribute('normal'),
     index = geometry.index!,
@@ -109,6 +109,7 @@ export function kept(geometry: T.BufferGeometry, hidden: (x: number, y: number, 
     v = new T.Vector3(),
     n = new T.Vector3();
   for (let i = 0; i < p.count; i++) {
+    if (i % 32 === 31) yield;
     gone[i] = hidden(p.getX(i), p.getY(i), p.getZ(i)) ? 1 : 0;
     const [r, g, b] = colour(v.fromBufferAttribute(p, i), n.fromBufferAttribute(nrm, i));
     srgb.setRGB(r, g, b, T.SRGBColorSpace).toArray(rgb, i * 3);

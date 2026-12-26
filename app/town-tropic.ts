@@ -1,8 +1,8 @@
 import * as T from 'three';
 import { LAWN_TINT, WASH_PEAK, type SurfaceKind } from './city-materials';
 import * as plan from './town-plan';
-import { palette, hash, noise2, WATER, type TownContext } from './town-shared';
-import { SHORE_PROFILE, addTropicShallows, shoreHeight } from './town-ground';
+import { palette, hash, noise2, WATER, type Steps, type TownContext } from './town-shared';
+import { SHORE_PROFILE, TROPIC_SHALLOWS, addShallowsSteps, shoreHeight, type SeaRing } from './town-ground';
 import { boulder } from './town-sky-garden';
 import { chisel } from './town-sky';
 import { RESIDENCE_LOOK } from './town-residence';
@@ -151,7 +151,7 @@ export function tropicLampSpots() {
  * `lamps` are the lamps' feet, world x, z. Returns the lawn's pool geometry (world space) and how many
  * of the paving's vertices took a wash.
  */
-export function tropicLampPools(material: TownContext['material'], lawn: T.Mesh, paving: T.Mesh[], lamps: [number, number][]) {
+export function* tropicLampPoolsSteps(material: TownContext['material'], lawn: T.Mesh, paving: T.Mesh[], lamps: [number, number][]): Steps<{ geometry: T.BufferGeometry; washed: number }> {
   const P = TROPIC_LAMPS.pool,
     map = material('#ffffff', 'grass').map,
     image = map?.image as { data: Uint8Array; width: number; height: number } | undefined,
@@ -179,6 +179,7 @@ export function tropicLampPools(material: TownContext['material'], lawn: T.Mesh,
       out = new Float32Array(p.count * 4),
       q = new T.Vector3();
     for (let i = 0; i < p.count; i++) {
+      if (i % 2048 === 2047) yield;
       // Every vertex carries the wash (past the pool's edge it is at the edge, where it has faded
       // to nothing), so a triangle that reaches into a pool fades smoothly across, never to a peak.
       q.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld);
@@ -188,6 +189,7 @@ export function tropicLampPools(material: TownContext['material'], lawn: T.Mesh,
     }
     m.geometry.setAttribute('aWash', new T.BufferAttribute(out, 4));
   }
+  yield;
   // The lawn as laid: its triangles near a lamp, in world space, to read heights, normals and colours off.
   lawn.updateMatrixWorld(true);
   const g = lawn.geometry,
@@ -244,7 +246,8 @@ export function tropicLampPools(material: TownContext['material'], lawn: T.Mesh,
       return grid.get(key) ?? null;
     };
   const seen = new Set<string>();
-  for (const [lx, lz] of lamps)
+  for (const [lx, lz] of lamps) {
+    yield;
     for (let i = Math.floor((lx - reach) / cell); i <= Math.ceil((lx + reach) / cell); i++)
       for (let j = Math.floor((lz - reach) / cell); j <= Math.ceil((lz + reach) / cell); j++) {
         if (seen.has(i + ',' + j)) continue;
@@ -259,6 +262,7 @@ export function tropicLampPools(material: TownContext['material'], lawn: T.Mesh,
           }
         }
       }
+  }
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
@@ -353,7 +357,7 @@ export function tropicGroundAt(x: number, z: number) {
   return width <= 0 ? plan.tropicTop(x, z) : shoreHeight(width);
 }
 /**
- * The tropic island's ground once built (town-build's 'tropic ground'): its group, and setShown,
+ * The tropic island in the town (its ground is town-build's 'tropic ground'): its ground's group, and setShown,
  * which shows or hides the whole island in the scene: its ground, every group joined to it (its
  * building's model root, its garden and Filip), its foam (the town's foam
  * mesh drawn only up to the island's rows) and its shallows (the ground masks' G over the island,
@@ -363,6 +367,8 @@ export function tropicGroundAt(x: number, z: number) {
  */
 export type TropicIsland = {
   land: T.Group;
+  /** Bakes its shallows into the ground masks, once its ground is built, in steps: shown, or kept back while it is hidden. */
+  flood: () => Steps;
   /** The groups setShown takes with the island's own ground. */
   join: (...groups: T.Object3D[]) => void;
   /**
@@ -469,7 +475,7 @@ export function createTropicIsland(ctx: TownContext) {
    * lawn greens. No stripes: the ground masks' lawn checker is not drawn here (B is nought), and
    * the ground shader's lawn tint is (as on the airport's deck).
    */
-  function lawn(g: T.Object3D) {
+  function* lawnSteps(g: T.Object3D): Steps {
     const rings = 13,
       stations = plan.tropicBearings,
       m = stations.length,
@@ -487,12 +493,14 @@ export function createTropicIsland(ctx: TownContext) {
       c.copy(lo).lerp(hi, T.MathUtils.smoothstep(n, 0.3, 0.7)).toArray(col, col.length);
     };
     put(P.x, P.z);
-    for (let i = 1; i <= rings; i++)
+    for (let i = 1; i <= rings; i++) {
+      yield;
       for (const bearing of stations) {
         const [ex, ez] = plan.tropicShorePoint(bearing, 0),
           t = i / rings;
         put(P.x + (ex - P.x) * t, P.z + (ez - P.z) * t);
       }
+    }
     const at = (i: number, j: number) => (i === 0 ? 0 : 1 + (i - 1) * m + (j % m));
     for (let j = 0; j < m; j++) index.push(0, at(1, j + 1), at(1, j));
     for (let i = 1; i < rings; i++)
@@ -575,7 +583,7 @@ export function createTropicIsland(ctx: TownContext) {
    * plaza's rim (0.01, over its stone) its edge is closed by a riser down to the lawn, in its own
    * colour and facing the plaza, so no lawn shows under it from across the plaza.
    */
-  function paths(g: T.Object3D) {
+  function* pathsSteps(g: T.Object3D): Steps {
     const W = plan.TROPIC_PATHS,
       Q = plan.TROPIC_PLAZA,
       G = PAVING_GRID,
@@ -672,8 +680,12 @@ export function createTropicIsland(ctx: TownContext) {
       C = W.cafe,
       box = { x0: Math.min(C.x0, W.bay.x - W.bay.width) - 0.4, x1: W.seat.x + W.seat.r + 0.4, z0: Math.min(F.z0, W.seat.z - W.seat.r) - 0.4, z1: W.bay.end + 0.3 },
       [i0, j0] = [Math.floor(box.x0 / G.cell) * n, Math.floor(box.z0 / G.cell) * n];
-    for (let i = i0; i * G.fine < box.x1; i += n) for (let j = j0; j * G.fine < box.z1; j += n) split(i, j, n);
-    for (const [i, j, size] of leaves) {
+    for (let i = i0; i * G.fine < box.x1; i += n) {
+      for (let j = j0; j * G.fine < box.z1; j += n) split(i, j, n);
+      if ((i - i0) % (4 * n) === 0) yield;
+    }
+    for (const [l, [i, j, size]] of leaves.entries()) {
+      if (l % 256 === 255) yield;
       // Its outline, round from its north-west corner, with any finer neighbour's corners on its sides.
       const ring: V[] = [];
       for (const [ai, aj, di, dj] of [[i, j, 1, 0], [i + size, j, 0, 1], [i + size, j + size, -1, 0], [i, j + size, 0, -1]]) {
@@ -700,6 +712,7 @@ export function createTropicIsland(ctx: TownContext) {
         for (let k = 0; k < ring.length; k++) piece([m, ring[k], ring[(k + 1) % ring.length]]);
       }
     }
+    yield;
     // The riser where the paving runs onto the plaza's rim: on every stretch of the rim the walks meet
     // (paved just outside it), at the paving's edge there, from its surface down to the lawn.
     {
@@ -728,7 +741,7 @@ export function createTropicIsland(ctx: TownContext) {
    * shelf under it, tipped and turned by its seed, toned from the granite greys (lighter where it
    * faces the sky, a shade darker low down, damp below the waterline).
    */
-  function rocks(g: T.Object3D) {
+  function* rocksSteps(g: T.Object3D): Steps {
     const R = TROPIC_ROCKS,
       greys = L.granite.map((t) => new T.Color(t)),
       parts: T.BufferGeometry[] = [],
@@ -763,6 +776,7 @@ export function createTropicIsland(ctx: TownContext) {
       parts.push(plain);
     };
     for (const cl of R.clusters) {
+      yield;
       const mirror = hash(cl.seed * 2.9) < 0.5 ? -1 : 1,
         a = (2 * hash(cl.seed * 4.7) - 1) * R.turn,
         ca = Math.cos(a),
@@ -775,8 +789,10 @@ export function createTropicIsland(ctx: TownContext) {
         stone(cl.bearing, cl.at, (t * ca - n * sa) * cl.size, (t * sa + n * ca) * cl.size, s.half.map((h) => h * cl.size * grow) as [number, number, number], s.detail, s.cuts, seed);
       });
     }
+    yield;
     for (const l of R.ledges) stone(l.bearing, l.at, 0, 0, R.ledge.half.map((h) => h * l.size) as [number, number, number], 1, R.ledge.cuts, l.seed, true);
     for (const b of R.lone) stone(b.bearing, b.at, 0, 0, [b.size * 1.35, b.size * 0.7, b.size * 1.05], 2, [], b.seed);
+    yield;
     const geometry = new T.BufferGeometry(),
       merged = parts.reduce((n, q) => n + q.getAttribute('position').count, 0),
       pos = new Float32Array(merged * 3),
@@ -801,21 +817,36 @@ export function createTropicIsland(ctx: TownContext) {
   /* ---------------------------------------------------------------- */
   /**
    * The island's ground into `land` (its own group, in world space): the lawn, the beach, the walks
-   * and the rocks; then its shallows into the ground masks (`masks`, max-combined with the
-   * town's, town-ground's addTropicShallows), with its foam already in the town's foam mesh (`foam`,
-   * its rows from userData.tropicFoam on). Returns the island (TropicIsland), shown.
+   * and the rocks; then its shallows into the ground masks (max-combined with the town's,
+   * town-ground's addShallowsSteps), or, while the island is hidden, only what they will be. In steps.
    */
-  function tropicGround(land: T.Group, sea: { foam: T.Mesh; masks: T.DataTexture }): TropicIsland {
-    lawn(land);
-    shore(land);
-    paths(land);
-    rocks(land);
-    const shallows = addTropicShallows(sea.masks),
-      foamRows = sea.foam.userData.tropicFoam as number,
+  function* tropicGroundSteps(island: TropicIsland): Steps {
+    yield* lawnSteps(island.land);
+    yield;
+    shore(island.land);
+    yield;
+    yield* pathsSteps(island.land);
+    yield;
+    yield* rocksSteps(island.land);
+    yield;
+    yield* island.flood();
+  }
+  /**
+   * The island in the town (TropicIsland), shown, before anything of it is built: its ground's group
+   * `land`, the ground masks (`masks`) its shallows go into and the town's foam mesh (`foam`), which
+   * has its tide line already (its rows from userData.tropicFoam on). Hidden (setShown), it may be
+   * built later, out of sight (tropicGroundSteps, join), and nothing of it shows on the sea meanwhile.
+   */
+  function tropicHandle(land: T.Group, sea: { foam: T.Mesh; masks: T.DataTexture }): TropicIsland {
+    const foamRows = sea.foam.userData.tropicFoam as number,
       groups: T.Object3D[] = [land];
-    let shown = true;
+    let shown = true,
+      shallows: SeaRing | undefined;
     return {
       land,
+      *flood() {
+        shallows = yield* addShallowsSteps(sea.masks, plan.tropicIsle, TROPIC_SHALLOWS, undefined, () => shown);
+      },
       join: (...more) => {
         for (const g of more) {
           if (!groups.includes(g)) groups.push(g);
@@ -828,12 +859,12 @@ export function createTropicIsland(ctx: TownContext) {
         shown = on;
         for (const g of groups) g.visible = on;
         sea.foam.geometry.setDrawRange(0, on ? Infinity : foamRows);
-        shallows.show(on);
+        shallows?.show(on);
       },
       shown: () => shown,
     };
   }
 
-  return { tropicGround };
+  return { tropicHandle, tropicGroundSteps };
 }
 export type TropicIslandKit = ReturnType<typeof createTropicIsland>;

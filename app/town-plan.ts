@@ -1,4 +1,6 @@
 import type { BuildingId } from './city-data';
+import { GATE_FILE } from './chapter-bearings';
+export { chapterBearings } from './chapter-bearings';
 
 /**
  * The plan of the town: one island, one plaza around the gate, a ring road,
@@ -61,9 +63,12 @@ export const mounds = [
 export function terrainHeight(x: number, z: number) {
   let y = 0;
   for (const m of mounds) {
+    // (Nothing outside the mound's square, where most of the town is: batch() asks this of every vertex.)
+    if (Math.abs(x - m.x) >= m.r || Math.abs(z - m.z) >= m.r) continue;
     const d = Math.hypot(x - m.x, z - m.z) / m.r;
     if (d < 1) y += m.h * (1 - d * d) ** 2;
   }
+  if (y === 0) return y;
   // Cut a flat pad under each cottage so its plinth sits level (cottages is only read at call time).
   for (const c of cottages) {
     const d = Math.hypot(x - c.x, z - c.z);
@@ -258,7 +263,7 @@ export type Site = {
  */
 export const SKY = { x: -52, z: -24, H: 10.5, top: 10.472, heading: Math.PI / 2, a: 7.5, b: 6, dome: 0.3, ring: 0.26, depth: 9, lean: 1 };
 /** The bearing the sky island's own file sees it from (chapterBearings['sky-island']): the gate's. */
-const SKY_FILE = Math.PI / 4 - 0.18;
+const SKY_FILE = GATE_FILE;
 /**
  * The rock's tip: SKY.depth under the deck's level, `lean` out from under the island's middle
  * toward the camera of its own file (SKY_FILE), so that from there the point hangs clear below
@@ -378,6 +383,25 @@ function rays(f: (bearing: number) => number, steps = 2048) {
     return (2 * t3 - 3 * t2 + 1) * values[k] + (t3 - 2 * t2 + t) * step * slopes[k] + (3 * t2 - 2 * t3) * values[k1] + (t3 - t2) * step * slopes[k1];
   };
 }
+/**
+ * A closed line's points (the last joins the first) in runs of `run`, with the circle round each (its
+ * middle and radius), so that a search for the line's nearest point looks only at the runs near
+ * enough to hold it.
+ */
+function lineRuns(line: XZ[], run = 16) {
+  const points = line.length,
+    runs = Array.from({ length: points / run }, (_, k) => {
+      const from = k * run,
+        at = (i: number) => line[(from + i) % points];
+      let x = 0,
+        z = 0;
+      for (let i = 0; i <= run; i++) [x, z] = [x + at(i)[0] / (run + 1), z + at(i)[1] / (run + 1)];
+      let radius = 0;
+      for (let i = 0; i <= run; i++) radius = Math.max(radius, Math.hypot(at(i)[0] - x, at(i)[1] - z));
+      return { from, x, z, radius };
+    });
+  return { line, run, runs };
+}
 /** A sea island's datum: its middle, the ellipse its coast is drawn on (half-axes a east-west, b north-south), its beach on plain sand and by its rocks. */
 export type SeaDatum = { x: number; z: number; a: number; b: number; beach: number; rocky: number };
 /** A sea island's coast on its datum's ellipse (as TROPIC_COAST has it); `sandy`: its plain sand's own width, where that is not the datum's `beach`. */
@@ -430,8 +454,15 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
     const along = (b: number) => reach(b) * (Math.sin(b) * dx + Math.cos(b) * dz),
       n = 720,
       step = TAU / n;
-    let best = 0;
-    for (let k = 1; k < n; k++) if (along(k * step) > along(best * step)) best = k;
+    let best = 0,
+      most = along(0);
+    for (let k = 1; k < n; k++) {
+      const far = along(k * step);
+      if (far > most) {
+        best = k;
+        most = far;
+      }
+    }
     let lo = (best - 1) * step,
       hi = (best + 1) * step;
     const g = (Math.sqrt(5) - 1) / 2;
@@ -441,7 +472,7 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
       if (along(a) > along(b)) hi = b;
       else lo = a;
     }
-    return Math.max(along(best * step), along((lo + hi) / 2));
+    return Math.max(most, along((lo + hi) / 2));
   }
   /** The waterline's box in the world. */
   const span = once(() => ({ x0: P.x - support(-1, 0), x1: P.x + support(1, 0), z0: P.z - support(0, -1), z1: P.z + support(0, 1) }));
@@ -536,27 +567,16 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
       return { x: P.x + Math.sin(b) * r + nx * offset, z: P.z + Math.cos(b) * r + nz * offset, nx, nz };
     });
   }
-  /** The waterline as a fine closed line of 1440 points, in runs of 16 with the circle round each (`distance` looks only at the near ones). */
-  const fine = once(() => {
-    const points = 1440,
-      run = 16,
-      line = Array.from({ length: points }, (_, i): XZ => {
-        const b = bearingAround(i / points),
+  /** The waterline as a fine closed line of 1440 points (a round 0.05 apart on these islands, so the line strays from the waterline by under a millimetre where it turns tightest). */
+  const fine = once(() =>
+    lineRuns(
+      Array.from({ length: 1440 }, (_, i): XZ => {
+        const b = bearingAround(i / 1440),
           r = reach(b);
         return [P.x + Math.sin(b) * r, P.z + Math.cos(b) * r];
       }),
-      runs = Array.from({ length: points / run }, (_, k) => {
-        const from = k * run,
-          of = (i: number) => line[(from + i) % points];
-        let x = 0,
-          z = 0;
-        for (let i = 0; i <= run; i++) [x, z] = [x + of(i)[0] / (run + 1), z + of(i)[1] / (run + 1)];
-        let radius = 0;
-        for (let i = 0; i <= run; i++) radius = Math.max(radius, Math.hypot(of(i)[0] - x, of(i)[1] - z));
-        return { from, x, z, radius };
-      });
-    return { line, run, runs };
-  });
+    ),
+  );
   /** Signed distance from the waterline (negative on the island): the true distance to its fine line, the sign from the ray. */
   function distance(x: number, z: number) {
     const { line, run, runs } = fine(),
@@ -571,15 +591,34 @@ export function seaIsland(P: SeaDatum, C: SeaCoast, rocks: SeaRocks[], samples =
   }
   /** The turf's edge all round (where the lawn meets the beach), a fine closed line in the island's own frame, for `inland`. */
   const turfLine = once(() =>
-    Array.from({ length: 1441 }, (_, k): XZ => {
-      const [x, z] = shorePoint(bearingAround(k / 1440), 0);
-      return [x - P.x, z - P.z];
-    }),
+    lineRuns(
+      Array.from({ length: 1440 }, (_, k): XZ => {
+        const [x, z] = shorePoint(bearingAround(k / 1440), 0);
+        return [x - P.x, z - P.z];
+      }),
+    ),
   );
-  /** How far a point of the island's own frame is in from its turf's edge (negative off the lawn). */
+  /** How far a point of the island's own frame is in from its turf's edge (negative off the lawn): the true distance to the edge's fine line. */
   function inland(x: number, z: number) {
-    const d = polylineDistance(turfLine(), x, z);
-    return at(x + P.x, z + P.z).lawn < 1 ? d : -d;
+    const { line, run, runs } = turfLine(),
+      n = line.length;
+    let best = Infinity;
+    // (The nearest middle's run first, so that its distance rules most of the others out.)
+    let first = runs[0];
+    for (const r of runs) if ((x - r.x) ** 2 + (z - r.z) ** 2 < (x - first.x) ** 2 + (z - first.z) ** 2) first = r;
+    const search = (from: number) => {
+      for (let i = from; i < from + run; i++) {
+        const [ax, az] = line[i],
+          [bx, bz] = line[(i + 1) % n],
+          dx = bx - ax,
+          dz = bz - az,
+          f = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+        best = Math.min(best, Math.hypot(x - ax - dx * f, z - az - dz * f));
+      }
+    };
+    search(first.from);
+    for (const r of runs) if (r !== first && Math.hypot(x - r.x, z - r.z) - r.radius < best + 1e-9) search(r.from);
+    return at(x + P.x, z + P.z).lawn < 1 ? best : -best;
   }
   /** On the island, inside the `margin` level of `distance`. */
   const on = (x: number, z: number, margin = 0) => distance(x, z) <= margin;
@@ -721,35 +760,7 @@ export const residencePlot = { x: residenceSite.x + 0.9, z: residenceSite.z, w: 
 /** The red phone box on the east edge of the plaza (the plaza tree beside it is left out). */
 export const phoneBoxSpot: XZ = [4.65, -0.9];
 
-/**
- * Reading-mode camera bearings per chapter. The camera sits along (sin b, cos b) from its
- * target and a building's front faces (sin r, cos r), so |b - r| is how far off-front the
- * subject is seen. Each chapter shows its subject's front from 15-50 degrees: a three-quarter
- * view of the doors, porches and bay windows rather than the back wall.
- */
-export const chapterBearings: Record<string, number> = {
-  overview: Math.PI / 4,
-  'town-hall': 0.9,
-  people: 1.9,
-  'research-studio': -0.7,
-  'city-archive': -0.97,
-  // Facing the park's notice board (turned -0.6) rather than its edge.
-  'corner-park': -0.35,
-  'lius-gate': Math.PI / 4 - 0.18,
-  // The gate's bearing again (so no new bearing enters the per-bearing checks): the hall's front
-  // and its arch are seen 35 degrees off, the island and the causeway's far half whole.
-  airport: Math.PI / 4 - 0.18,
-  // The sky island's own file (City mode only: no reading chapter frames it). The gate's bearing
-  // once more, so again no new bearing: the villa's south front is seen 35 degrees off, turned to
-  // the camera's left, the side the key light is on.
-  'sky-island': SKY_FILE,
-  // The tropic island's own file (City mode only, as the sky island's), from the gate's bearing as
-  // well: the building's south front 35 degrees off, on the camera's left.
-  'tropic-island': Math.PI / 4 - 0.18,
-  // The cuy island's own file (City mode only, too), from the same bearing.
-  'cuy-island': Math.PI / 4 - 0.18,
-};
-/** The buildings whose fronts each chapter is about (checked against the bearings above). */
+/** The buildings whose fronts each chapter is about (checked against chapter-bearings' chapterBearings). */
 export const chapterSubjects: Record<string, BuildingId[]> = {
   'town-hall': ['town-hall'],
   people: [...terraceHomes, 'visiting-phd'],
@@ -2006,7 +2017,7 @@ export function alisonStream(s: { front: number; tail: number }, pour: number, d
  * difference. Its shore's stations stand evenly along the waterline (tropicBearings), and
  * tropicDistance is the true distance from it. The town's other ground knows nothing of it (the
  * ground masks' R, B and A are nought over it, as over the airport's deck); only the sea's shallows
- * ring it (town-ground's addTropicShallows).
+ * ring it (town-ground's addShallowsSteps).
  */
 /** The rest of its shore's functions (seaIsland's, by their tropic names). */
 export const {
@@ -3381,6 +3392,10 @@ export function heatherPlan(trees: TreeSpec[] = plantingPlan()): HeatherDrift[] 
     const x = m.x + Math.cos(ma) * md,
       z = m.z + Math.sin(ma) * md,
       spin = hash(i * 7 + 6) * Math.PI * 2;
+    // (The tests that need only the drift's middle come first: most places fail one of them.)
+    if (Math.hypot(x - pier.start[0], z - pier.start[1]) < 5.5 || Math.hypot(x - stoneRing.x, z - stoneRing.z) < stoneRing.r + 2.2) continue;
+    if (drifts.some((o) => Math.hypot(o.x - x, o.z - z) < 3.5)) continue;
+    if (!(terrainHeight(x, z) > 0.2) || distanceToStreets(x, z) < 2.5) continue;
     const wide = hash(i * 7 + 2) < 0.3,
       n = wide ? 12 : 6 + Math.floor(hash(i * 7 + 1) * 3),
       spread = wide ? 0.42 : 0.3;
@@ -3393,17 +3408,15 @@ export function heatherPlan(trees: TreeSpec[] = plantingPlan()): HeatherDrift[] 
     });
     const drift = { id: 'heather-' + drifts.length, x, z, lumps },
       reach = heatherReach(drift);
-    if (!onIsland(x, z, 0.3 + reach) || !(terrainHeight(x, z) > 0.2)) continue;
-    if (lumps.some((l) => lawnCore(l.x, l.z) > 0.02) || distanceToStreets(x, z) < 2.5) continue;
+    if (!onIsland(x, z, 0.3 + reach)) continue;
+    if (lumps.some((l) => lawnCore(l.x, l.z) > 0.02)) continue;
     if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 0.35 * t.size + 0.5 + reach)) continue;
     if (cottages.some((c) => Math.hypot(c.x - x, c.z - z) < 3.4 + reach)) continue;
-    if (nearSite(x, z, 1.5 + reach) || Math.hypot(x - pier.start[0], z - pier.start[1]) < 5.5) continue;
+    if (nearSite(x, z, 1.5 + reach)) continue;
     if (insideRect(x, z, terraceClearing, reach) || insideRect(x, z, paddock, 1.0 + reach)) continue;
     if (insideRect(x, z, reservedPlot, 1.5 + reach)) continue;
     if (thistles.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 0.5 + reach)) continue;
     if (flock.some((s) => Math.hypot(s.x - x, s.z - z) < 0.8 + reach)) continue;
-    if (Math.hypot(x - stoneRing.x, z - stoneRing.z) < stoneRing.r + 2.2) continue;
-    if (drifts.some((o) => Math.hypot(o.x - x, o.z - z) < 3.5)) continue;
     drifts.push(drift);
   }
   return drifts;

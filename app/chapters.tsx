@@ -94,14 +94,19 @@ export const Hero = memo(function Hero({
   );
 });
 
-/** The seven chapters. Memoised: hovering a building must not re-render the page's text. */
+/**
+ * The seven chapters. Memoised: hovering a building must not re-render the page's text. `laid`: only
+ * the first so many (the page as it opens lays them out one after the other: page.tsx).
+ */
 export const Chapters = memo(function Chapters({
+  laid = chapterMeta.length,
   locale,
   onOpen,
   onVisit,
   onHoverBuilding,
   onExplore,
 }: {
+  laid?: number;
   locale: Locale;
   onOpen: (id: ContentId) => void;
   onVisit: (id: BuildingId) => void;
@@ -111,7 +116,7 @@ export const Chapters = memo(function Chapters({
   const zh = locale === 'zh';
   return (
     <>
-      {chapterMeta.map((chapter, index) => (
+      {chapterMeta.slice(0, laid).map((chapter, index) => (
         <section
           className="chapter"
           id={`read-${chapter.id}`}

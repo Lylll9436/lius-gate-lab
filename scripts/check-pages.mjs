@@ -77,7 +77,7 @@ for (const file of importedBy.keys()) {
   }
 }
 const chain = (file) => (file ? [...chain(importedBy.get(file)), path.relative('.', file)] : []);
-for (const needed of ['app/page.tsx', 'app/town-plan.ts'])
+for (const needed of ['app/page.tsx', 'app/chapter-bearings.ts'])
   assert(importedBy.has(path.resolve(needed)), `The import walk never reached ${needed}; module resolution is broken.`);
 for (const file of importedBy.keys())
   assert(

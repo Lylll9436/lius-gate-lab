@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { SurfaceKind } from './city-materials';
-import { palette, hash, type TownContext } from './town-shared';
+import { palette, hash, copyGeometry, finish, type Steps, type TownContext } from './town-shared';
 import { RESIDENCE_LOOK } from './town-residence';
 import type { Kit } from './town-kit';
 import type { Nature } from './town-nature';
@@ -294,7 +294,7 @@ const STONES = new Map<number, T.BufferGeometry>();
 export function boulder(seed: number, square = 0.3 + 0.35 * hash(seed * 7.31 + 1.913), detail = ROCK.detail) {
   let stone = STONES.get(detail);
   if (!stone) STONES.set(detail, (stone = mergeVertices(new T.IcosahedronGeometry(1, detail).deleteAttribute('normal').deleteAttribute('uv'))));
-  const geometry = stone.clone(),
+  const geometry = copyGeometry(stone),
     p = geometry.getAttribute('position'),
     normals = new Float32Array(p.count * 3),
     n = new T.Vector3(),
@@ -458,7 +458,7 @@ export function fuse(parts: Part[]) {
     p = new T.Vector3(),
     n = new T.Vector3();
   const list = parts.map(({ geometry, tint, matrix }) => {
-    const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+    const g = geometry.index ? geometry.toNonIndexed() : copyGeometry(geometry);
     for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && (tint || name !== 'color')) g.deleteAttribute(name);
     if (tint) {
       const q = g.getAttribute('position'),
@@ -658,7 +658,7 @@ export function tableSet(material: TownContext['material'], chamfered: Kit['cham
  * the field itself: how soon a step out along the normal meets another lobe), which is what parts
  * the lobes under the town's flat daylight.
  */
-function cloudGeometry(lobes: { c: V3; r: V3 }[], fillet: number, h: number, base: number) {
+function* cloudGeometrySteps(lobes: { c: V3; r: V3 }[], fillet: number, h: number, base: number): Steps<T.BufferGeometry> {
   const lo = [Infinity, Infinity, Infinity],
     hi = [-Infinity, -Infinity, -Infinity];
   for (const { c, r } of lobes)
@@ -670,7 +670,8 @@ function cloudGeometry(lobes: { c: V3; r: V3 }[], fillet: number, h: number, bas
     s = sculpt([lo[0] - pad, base - 3 * h, lo[2] - pad], [hi[0] + pad, hi[1] + pad, hi[2] + pad], h);
   lobes.forEach(({ c, r }, i) => s.add(ellipsoid(c, r), i ? fillet : 0));
   s.cut(roundBox([(lo[0] + hi[0]) / 2, base - 4, (lo[2] + hi[2]) / 2], [hi[0] - lo[0] + 4, 4, hi[2] - lo[2] + 4], 0), fillet * 0.8);
-  const geometry = s.mesh(),
+  yield;
+  const geometry = yield* s.meshSteps(),
     p = geometry.getAttribute('position'),
     n = geometry.getAttribute('normal'),
     colour = new Float32Array(p.count * 3),
@@ -678,6 +679,7 @@ function cloudGeometry(lobes: { c: V3; r: V3 }[], fillet: number, h: number, bas
     top = hi[1],
     reach = 2.2 * h;
   for (let i = 0; i < p.count; i++) {
+    if (i % 512 === 511) yield;
     const x = p.getX(i),
       y = p.getY(i),
       z = p.getZ(i),
@@ -727,6 +729,7 @@ function puffLobes(seed: number, R: number): { c: V3; r: V3 }[] {
 /* ------------------------------------------------------------------ */
 /* The garden kit                                                      */
 /* ------------------------------------------------------------------ */
+type FallOptions = { drop?: number; width?: number; rise?: number; seed?: number };
 export function createSkyGarden(ctx: TownContext, kit: Kit, _props: Props, nature: Nature) {
   const { material, animated, lamps } = ctx;
   const { chamfered, lampGlass } = kit;
@@ -873,10 +876,12 @@ export function createSkyGarden(ctx: TownContext, kit: Kit, _props: Props, natur
    * The water that stands still, one mesh on a pivot of its own (it dims at night): the stream, its
    * lip and the sheet (waterGeometry) and the puff the fall ends in.
    */
-  function stillWater(g: T.Object3D, F: FallLayout, seed: number) {
+  function* stillWaterSteps(g: T.Object3D, F: FallLayout, seed: number): Steps<T.Mesh> {
+    const puff = yield* cloudGeometrySteps(puffLobes(seed, FALL.puff), CLOUD.fillet, CLOUD.puffGrid, -FALL.puffSink);
+    yield;
     return solid(
       g,
-      [{ geometry: waterGeometry(F, seed) }, { geometry: cloudGeometry(puffLobes(seed, FALL.puff), CLOUD.fillet, CLOUD.puffGrid, -FALL.puffSink), matrix: placed(0, -F.drop, F.out) }],
+      [{ geometry: waterGeometry(F, seed) }, { geometry: puff, matrix: placed(0, -F.drop, F.out) }],
       'fabric',
       'sky-fall-water',
       ['stream', 'water', 'foam', 'cloud', 'cloudBase'],
@@ -925,13 +930,14 @@ export function createSkyGarden(ctx: TownContext, kit: Kit, _props: Props, natur
    * +z out over the sea; `rise` is how much higher the lawn is over the stream's head (FALL.stream.head
    * inland); `seed` picks the puff's lobes and the streaks.
    */
-  function fall({ drop = FALL.drop, width = FALL.width, rise = 0, seed = 1 }: { drop?: number; width?: number; rise?: number; seed?: number } = {}) {
+  function* fallSteps({ drop = FALL.drop, width = FALL.width, rise = 0, seed = 1 }: FallOptions = {}): Steps<T.Group> {
     const F = fallLayout(drop, width, rise),
       g = new T.Group();
     g.name = 'sky-fall';
     g.userData.fall = F;
     const water = pivot(g, 'sky-fall-still');
-    stillWater(water, F, seed);
+    yield* stillWaterSteps(water, F, seed);
+    yield;
     const moving = pivot(water, 'sky-fall-moving');
     lumps(moving, F);
     const settle = (_time: number, night = 0) => dim(water, night, 'fall'),
@@ -954,11 +960,11 @@ export function createSkyGarden(ctx: TownContext, kit: Kit, _props: Props, natur
    * at y 0 and its middle on the origin, long along x. It drifts a little along its length and
    * rises and sinks (cloudDrift), dims at night on the kit's own material, and casts nothing.
    */
-  function cloud({ size = 1, seed = 1 }: { size?: number; seed?: number } = {}) {
+  function* cloudSteps({ size = 1, seed = 1 }: { size?: number; seed?: number } = {}): Steps<T.Group> {
     const g = new T.Group();
     g.name = 'sky-cloud';
     const drift = pivot(g, 'sky-cloud-drift');
-    solid(drift, [{ geometry: cloudGeometry(cloudLobes(seed, size), CLOUD.fillet * size, CLOUD.grid * size, 0) }], 'fabric', 'sky-cloud-body', ['cloud', 'cloudBase'], { shadow: false });
+    solid(drift, [{ geometry: yield* cloudGeometrySteps(cloudLobes(seed, size), CLOUD.fillet * size, CLOUD.grid * size, 0) }], 'fabric', 'sky-cloud-body', ['cloud', 'cloudBase'], { shadow: false });
     const update = (time: number, night = 0) => {
       const d = cloudDrift(time, seed);
       drift.position.set(d.x * size, d.y * size, 0);
@@ -1192,6 +1198,11 @@ export function createSkyGarden(ctx: TownContext, kit: Kit, _props: Props, natur
     return g;
   }
 
-  return { fall, cloud, floatingRock, teaTable, telescope, gardenLamp, gardenLamps, urn };
+  return {
+    floatingRock, teaTable, telescope, gardenLamp, gardenLamps, urn, fallSteps, cloudSteps,
+    // Each at once, for the checks.
+    fall: (options?: FallOptions) => finish(fallSteps(options)),
+    cloud: (options?: { size?: number; seed?: number }) => finish(cloudSteps(options)),
+  };
 }
 export type SkyGarden = ReturnType<typeof createSkyGarden>;

@@ -8,6 +8,7 @@ import {
   sstep,
   mix,
   paddockRuns,
+  type Steps,
   type TownContext,
 } from './town-shared';
 import type { Kit } from './town-kit';
@@ -37,11 +38,15 @@ export function createCountry(ctx: TownContext, kit: Kit) {
    */
   const COAT = { coat: '#a0603f', tips: '#c4935f', dark: '#74472e', calf: '#a66a43', muzzle: '#4f423a' };
   /** The paddock, its gate and hay rack, and the herd in it. */
-  function highlandPaddock(g: T.Object3D) {
-    dyke(g);
+  function* highlandPaddockSteps(g: T.Object3D): Steps {
+    yield* dykeSteps(g);
+    yield;
     fieldGate(g);
     hayRack(g);
-    for (const animal of plan.herd) highlandCow(g, animal);
+    for (const animal of plan.herd) {
+      yield;
+      highlandCow(g, animal);
+    }
   }
   /**
    * A chunky lock (of hair, or a straw): a wedge from a root `w` wide (along `across`) and `t`
@@ -470,9 +475,10 @@ export function createCountry(ctx: TownContext, kit: Kit) {
    * height and turn), under a row of rounded cope stones set on edge. The top is about 0.5, so
    * the cows read over it.
    */
-  function dyke(g: T.Object3D) {
+  function* dykeSteps(g: T.Object3D): Steps {
     const wall = plan.paddock.wall;
-    paddockRuns().forEach(([x, z, length, ry], r) => {
+    for (const [r, [x, z, length, ry]] of paddockRuns().entries()) {
+      yield;
       const run = new T.Group();
       run.position.set(x, plan.terrainHeight(x, z), z);
       run.rotation.y = ry;
@@ -500,7 +506,7 @@ export function createCountry(ctx: TownContext, kit: Kit) {
           top = Math.max(...ends) + 0.1 + 0.04 * hash(r * 101 + i * 7 + 1);
         box(run, along, (bottom + top) / 2, 0, pitch + 0.01, top - bottom, wall - (i % 2 ? 0.04 : 0.055), PADDOCK.cope, 'stone', { rz: (hash(r * 101 + i * 7) - 0.5) * 0.08 });
       }
-    });
+    }
   }
   /** A field gate across the gateway: posts at the two wall ends, three rails and a brace on the paddock side. */
   function fieldGate(g: T.Object3D) {
@@ -736,10 +742,11 @@ export function createCountry(ctx: TownContext, kit: Kit) {
    * The standing-stone ring: grey slabs a little askew, broad faces to the centre, slightly
    * tapered, buried 0.08, paler and lichen-tinted towards the top; the recumbent lies on its side.
    */
-  function standingStoneRing(g: T.Object3D) {
+  function* standingStoneRingSteps(g: T.Object3D): Steps {
     const greys = ['#8f9a92', '#868f86', '#9aa196'],
       lichen = '#a9ad8c';
-    plan.standingStones().forEach((s, k) => {
+    for (const [k, s] of plan.standingStones().entries()) {
+      yield;
       const y = groundY(s.x, s.z),
         colour = greys[k % 3];
       const m = s.recumbent
@@ -752,7 +759,7 @@ export function createCountry(ctx: TownContext, kit: Kit) {
             rx: (hash(k * 5 + 4) - 0.5) * 0.08,
           });
       bakeRamp(m, colour, 0.85, 1.02, lichen, 0.25);
-    });
+    }
   }
   /** The pool's mid-line water as it reads through its pale surface, a shade darker (x 0.85), and the ripple's height. */
   const DUCK_RIPPLE = '#4696ac',
@@ -810,5 +817,5 @@ export function createCountry(ctx: TownContext, kit: Kit) {
       animated.push({ object: duck, update });
     });
   }
-  return { highlandPaddock, lockGeometry, coatCore, shaggyCoat, forelock, horn, highlandCow, headPose, tailPose, dyke, fieldGate, hayRack, hayMound, hayBale, blackfaceSheep, standingStoneRing, pondDucks };
+  return { highlandPaddockSteps, lockGeometry, coatCore, shaggyCoat, forelock, horn, highlandCow, headPose, tailPose, dykeSteps, fieldGate, hayRack, hayMound, hayBale, blackfaceSheep, standingStoneRingSteps, pondDucks };
 }

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as plan from './town-plan';
-import { palette, hash, WATER, type TownContext } from './town-shared';
+import { palette, hash, WATER, finish, type Steps, type TownContext } from './town-shared';
 import { shoreHeight } from './town-ground';
 import type { Kit } from './town-kit';
 import type { Props } from './town-props';
@@ -67,7 +67,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
     g.add(m);
     return m;
   }
-  function pierAndHarbour(g: T.Object3D) {
+  function* pierAndHarbourSteps(g: T.Object3D): Steps {
     const [sx, sz] = plan.pier.start,
       [dx, dz] = plan.pier.dir;
     const heading = Math.atan2(dx, dz);
@@ -103,6 +103,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       }
       Object.assign(box(p, 0, deck - 0.31, z, 2 * D.pileX + 0.36, 0.14, 0.16, dark, 'wood').userData, { band: true, pierFrame: true }); // headstock, its ends 0.04 past the piles
     }
+    yield;
     // X-bracing: 0.08 x 0.1 timbers, the second of each pair 0.07 further in (or back), so the two
     // never share a face where they cross. Along the sides they cross between neighbouring piles
     // (turned about x); across, under each headstock, between the pair (turned about z).
@@ -130,6 +131,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       for (const [n, s] of [[0, 1], [1, -1]])
         Object.assign(box(p, 0, (high + low) / 2, z - 0.12 - 0.09 * n, athwart, 0.1, 0.08, plank[1], 'wood', { rz: s * lean }).userData, { band: true, pierFrame: true, brace: true });
     const lastPile = D.piles[D.piles.length - 1]; // 6.1
+    yield;
     // The quay head the deck lands on: an ashlar block on the grass, cope stones along its sides and
     // its landward corners (a hair proud, with open joints), and steps down to the grass between them.
     {
@@ -163,6 +165,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       for (const s of [-1, 1]) box(p, lx + s * half, (deck + 0.3 - 0.3) / 2, lz, 0.07, deck + 0.6, 0.08, palette.metal, 'iron');
       for (let y = -0.05; y < deck + 0.3; y += 0.2) strut(p, new T.Vector3(lx - half, y, lz), new T.Vector3(lx + half, y, lz), 0.035, palette.metal, 'iron').userData.noShadow = true;
     }
+    yield;
     // Lamps stand on the boards, with the pier-local position passed straight through.
     lamp(p, 0.42, 0.45, 1.8, deck);
     lamp(p, -0.38, L - 0.45, 1.8, deck);
@@ -174,6 +177,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
     box(p, 1.45, 0.85, 1.48, 0.5, 0.5, 0.5, palette.gold, 'paint', { ry: -0.15 });
     cylinder(p, 2.85, 0.3, 1.6, 0.24, 0.22, 0.6, plank[0], 'wood', 18); // barrel with two hoops
     for (const y of [0.12, 0.48]) cylinder(p, 2.85, y, 1.6, 0.255, 0.255, 0.05, palette.metal, 'iron', 18);
+    yield;
     // A harbour master's hut on a plinth at the landward end: harled walls, a steep pantile roof on
     // two slabs over harled gables, white barge boards and a finial at each apex, a gable-end
     // chimney with a cope and a pot, a ledged-and-braced door in a painted frame over a step, a
@@ -215,6 +219,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
     box(hut, 0.5, (1.5 + stackTop) / 2, 0, 0.36, stackTop - 1.5, 0.4, palette.render, 'paint'); // gable-end stack
     box(hut, 0.5, stackTop + 0.04, 0, 0.46, 0.08, 0.5, palette.trim, 'stone').userData.band = true;
     cylinder(hut, 0.5, stackTop + 0.24, 0, 0.085, 0.1, 0.32, palette.pantile, 'pantile', 12); // the pot, 0.32 tall (so it casts)
+    yield;
     // The door: a ledged-and-braced blue leaf (three ledges, two braces rising from the hinge side)
     // in a cream frame, a round brass knob, and a stone step down from the plinth.
     const doorX = 0.32,
@@ -247,6 +252,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       quarter.userData.noShadow = true;
       buoyRing.add(quarter);
     }
+    yield;
     // Two chunky channel buoys, a red can and a green cone, flanking the pier head: out past both
     // foam lines in the bay's shallows, and at least 0.5 clear of the boat's loop.
     const marks = [[2.0, 5.7, palette.boat, 'can'], [-2.6, 5.9, palette.greenDoor, 'cone']] as const;
@@ -272,6 +278,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
         },
       });
     }
+    yield;
     // A dinghy moored alongside the deck, on the side away from the hut, its stern past the foam:
     // a shaped white hull with a blue rubbing band, a visible wooden floor and a seated thwart.
     const moor = plan.harbour.dinghy,
@@ -296,9 +303,12 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
         dinghy.rotation.x = Math.sin(time * 0.8) * 0.02;
       },
     });
+    yield;
     mooring(p, moor, pitch, deck);
     quay(g);
+    yield;
     dryingNet(g);
+    yield;
     strand(g, p);
   }
   /**
@@ -675,7 +685,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
     drift.castShadow = drift.receiveShadow = true;
     g.add(drift);
   }
-  function lighthouse(g: T.Object3D) {
+  function* lighthouseSteps(g: T.Object3D): Steps {
     const [x, z] = plan.lighthouseRock;
     const rock = new T.Group();
     rock.name = 'lighthouse';
@@ -701,6 +711,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
     const { buff, granite, white, red, iron } = LIGHT,
       L = plan.LIGHTHOUSE,
       face = L.door;
+    yield;
     // The walled yard: a battered granite platform on the rocks (its floor at 0.7) with a buff cope
     // band round its lip, a harled parapet with buff copes, and a gate on the landward side between
     // two piers, from which a stair with cheek walls goes down to the beach.
@@ -726,6 +737,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       box(rock, px, floor + 0.475, pz, 0.32, 0.07, 0.32, buff, 'stone', { ry: a }).userData.band = true;
       cone(rock, px, floor + 0.57, pz, 0.19, 0.12, buff, 'stone', 4, a + Math.PI / 4);
     }
+    yield;
     // The landing stair: four 0.14 risers from the platform's lip to the sand, nested into it, with a
     // harled cheek wall and its cope on either side.
     const stair = new T.Group();
@@ -747,6 +759,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
         box(stair, s * 0.38, mid.y + 0.125, mid.z, 0.19, 0.07, run.length() + 0.14, buff, 'stone', { rx: slope }).userData.band = true;
       }
     }
+    yield;
     // The tower: a painted shaft tapering from 0.9 to 0.66 between the floor and the gallery, on a
     // moulded buff base course (a plinth, a torus and a cavetto into the shaft) that opens for the
     // door case, with the red bands kept.
@@ -778,6 +791,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       m.castShadow = m.receiveShadow = true;
       doorCase.add(m);
     }
+    yield;
     // Small windows up the stair, each in a buff surround with a sill and a head: the one over the
     // door is the beacon window, lit all night; the others light like the cottages' rooms.
     for (const [a, y, lit] of L.windows) {
@@ -793,6 +807,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       box(w, 0, y - 0.26, r + 0.04, 0.4, 0.08, 0.16, buff, 'stone').userData.band = true;
       box(w, 0, y + 0.27, r + 0.02, 0.36, 0.1, 0.12, buff, 'stone').userData.band = true;
     }
+    yield;
     // The corbelled gallery: twelve buff consoles (an ogee each, from the shaft out to 1.0) carry a
     // moulded cornice whose top is the gallery floor, 0.22 wider than the shaft's foot.
     {
@@ -823,6 +838,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       if (!rail.castShadow) rail.userData.noShadow = true;
       rock.add(rail);
     }
+    yield;
     // The lantern: an iron pedestal, the glazing (the lamps entry the night loop lights) behind
     // diagonal astragals in a diamond lattice, as Stevenson's lanterns have, an iron frieze, then
     // a red dome with eight standing seams under a ventilator ball and a lightning rod.
@@ -874,6 +890,7 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
     sphere(rock, 0, top + 0.21, 0, 0.13, palette.brass, 'brass', 18); // the ventilator ball
     cylinder(rock, 0, top + 0.42, 0, 0.035, 0.035, 0.2, iron, 'iron', 8).userData.noShadow = true; // the lightning rod
     sphere(rock, 0, top + 0.53, 0, 0.045, palette.brass, 'brass');
+    yield;
     // The beam at night: a cone of light that only adds light. It is brightest by the lamp and
     // gone by its open end, and fades towards its edges (only the side facing the camera is
     // drawn, so the cone shows as one soft layer). It swings slowly either side of the seaward
@@ -975,5 +992,11 @@ export function createHarbour(ctx: TownContext, kit: Kit, props: Props) {
       },
     });
   }
-  return { pierAndHarbour, lighthouse };
+  return {
+    pierAndHarbourSteps,
+    lighthouseSteps,
+    // Each all at once, for the checks.
+    pierAndHarbour: (g: T.Object3D) => finish(pierAndHarbourSteps(g)),
+    lighthouse: (g: T.Object3D) => finish(lighthouseSteps(g)),
+  };
 }

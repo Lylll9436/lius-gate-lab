@@ -155,11 +155,26 @@ const h = {
   onPark: () => selection.push('corner-park'),
 };
 const code = [...functions.values()].join('\n');
-const registration = source.slice(
-  source.indexOf(
-    "  renderer.domElement.addEventListener('pointerdown', down);",
-  ),
-  source.indexOf('  function frame(now:'),
+// The scene's own pointer listeners, from the first to the last (attached once the canvas is on the page).
+const lastListener = "  document.addEventListener('visibilitychange', leave);",
+  registration = source.slice(
+    source.indexOf(
+      "  renderer.domElement.addEventListener('pointerdown', down);",
+    ),
+    source.indexOf(lastListener) + lastListener.length,
+  );
+assert.deepEqual(
+  [...registration.matchAll(/^  (\S+)\.addEventListener\('(\w+)', (\w+)\);$/gm)].map((m) => m.slice(1).join(' ')),
+  [
+    'renderer.domElement pointerdown down',
+    'renderer.domElement pointerup up',
+    'renderer.domElement pointermove move',
+    'renderer.domElement pointerleave leave',
+    'renderer.domElement pointercancel leave',
+    'window blur leave',
+    'document visibilitychange leave',
+  ],
+  'The hover check must find every pointer listener the scene attaches.',
 );
 const f = runInNewContext(
   compile(code) + '\n' + registration + '\n({' + names.join(',') + '});',
@@ -613,8 +628,9 @@ assert(
     setTimeout,
     clearTimeout,
   });
+  // (A lens map is drawn in a task of its own, a timer's.)
   const settle = async () => {
-    for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
+    for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 1));
   };
   const stopGlass = glass.installLiquidGlass('.hover-chip');
   await settle();

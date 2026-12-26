@@ -15,6 +15,7 @@ import {
   hoardingWalls,
   paddockRuns,
   WATER,
+  type Steps,
   type TownContext,
 } from './town-shared';
 
@@ -64,30 +65,34 @@ export function shoreHeight(width: number) {
 /** One RGBA8 grid over ±MASK_EXTENT (town-shared's; 0.34375 units per texel); texel i runs along x, row j along z. */
 export { MASK_EXTENT, MASK_SIZE };
 /** Separable box blur along rows or columns, with a running sum and clamped edges. */
-function boxBlur(src: Float32Array, dst: Float32Array, alongX: boolean, radius = 2) {
+function* boxBlurSteps(src: Float32Array, dst: Float32Array, alongX: boolean, radius = 2): Steps {
   const N = MASK_SIZE,
-    width = radius * 2 + 1;
-  for (let line = 0; line < N; line++) {
-    const at = (k: number) => {
-      const c = Math.min(N - 1, Math.max(0, k));
-      return alongX ? line * N + c : c * N + line;
+    width = radius * 2 + 1,
+    blur = (line: number) => {
+      const at = (k: number) => {
+        const c = Math.min(N - 1, Math.max(0, k));
+        return alongX ? line * N + c : c * N + line;
+      };
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) sum += src[at(k)];
+      for (let k = 0; k < N; k++) {
+        dst[at(k)] = sum / width;
+        sum += src[at(k + radius + 1)] - src[at(k - radius)];
+      }
     };
-    let sum = 0;
-    for (let k = -radius; k <= radius; k++) sum += src[at(k)];
-    for (let k = 0; k < N; k++) {
-      dst[at(k)] = sum / width;
-      sum += src[at(k + radius + 1)] - src[at(k - radius)];
-    }
+  for (let line = 0; line < N; line++) {
+    if (line % 100 === 99) yield;
+    blur(line);
   }
 }
 /**
  * Baked ground masks, all from plan data so later layout changes stay in sync.
  * R: ground darkening (footprint pads, canopy and trunk discs, lamp feet, the grass lip by the pavements).
  * G: the shallow-water ring round the coast and the lighthouse rock (and, added in phases of their
- *    own, the airport's and the neighbours' on the sea: addAirportShallows, addShallows).
+ *    own, the airport's and the neighbours' on the sea: addAirportShallows, addShallowsSteps).
  * B: the mown town lawn (plan.lawnCore). A: terrain height over GROUND_HEIGHT_RANGE.
  */
-export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpec[]) {
+export function* buildGroundMasksSteps(trees: plan.TreeSpec[], lampSpecs: plan.LampSpec[]): Steps<T.DataTexture> {
   const N = MASK_SIZE,
     E = MASK_EXTENT,
     texel = (2 * E) / N,
@@ -125,6 +130,7 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
   // island's or the cuy island's, whose ground is their own (their lawns, like the airport's deck,
   // take no mask shade).
   for (const s of plan.siteList) if (plan.onIsland(s.x, s.z)) rect(s.x, s.z, s.w + 0.4, s.d + 0.4, s.rotation, 1, 0.6);
+  yield;
   for (const c of plan.cottages) rect(c.x, c.z, 3.0, 2.6, c.rotation, 1, 0.5);
   const plot = plan.reservedPlot;
   rect(plot.x, plot.z, CRANE_BASE, CRANE_BASE, 0, 0.9, 0.4);
@@ -136,14 +142,15 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
     disc(t.x, t.z, 1.0 * t.size, 0.45, 0.5);
     disc(t.x, t.z, 0.3 * t.size, 0.85, 0.3);
   }
+  yield;
   paddockMasks(rect, disc);
   for (const s of plan.flock) disc(s.x, s.z, 0.3, 0.4, 0.3); // a soft trodden patch under each sheep
   for (const s of plan.standingStones()) disc(s.x, s.z, 0.3, 0.6, 0.25);
   disc(plan.statueSpot[0], plan.statueSpot[1], 1.6, 0.6, 0.5); // the statue's pad
   const scratch = new Float32Array(N * N);
   for (let pass = 0; pass < 2; pass++) {
-    boxBlur(ao, scratch, true);
-    boxBlur(scratch, ao, false);
+    yield* boxBlurSteps(ao, scratch, true);
+    yield* boxBlurSteps(scratch, ao, false);
   }
   // Features about a texel wide go in after the blur, which would flatten them to nothing;
   // their own falloffs and the texture's linear filtering keep them soft.
@@ -155,7 +162,7 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
   const { ring } = plan,
     [li0, li1] = range(-ring.hw - 3, ring.hw + 3),
     [lj0, lj1] = range(ring.cz - ring.hd - 3, ring.cz + ring.hd + 3);
-  for (let j = lj0; j <= lj1; j++)
+  const lipRow = (j: number) => {
     for (let i = li0; i <= li1; i++) {
       const x = centre(i),
         z = centre(j),
@@ -163,33 +170,43 @@ export function buildGroundMasks(trees: plan.TreeSpec[], lampSpecs: plan.LampSpe
       const lip = pd > 0 ? 0.35 * (1 - Math.max(0, pd - texel / 2) / 0.4) : 0;
       if (lip > ao[j * N + i]) ao[j * N + i] = lip;
     }
+  };
+  for (let j = lj0; j <= lj1; j++) {
+    if (j % 8 === 0) yield;
+    lipRow(j);
+  }
 
   const data = new Uint8Array(N * N * 4),
     [rockX, rockZ] = plan.lighthouseRock,
     // The farthest the town's own shallows reach (they fade out 7.5 off its coast).
     far = Math.max(...Array.from({ length: 720 }, (_, k) => plan.islandRadius((k * Math.PI) / 360))) + 7.55,
-    byte = (v: number) => Math.round(T.MathUtils.clamp(v, 0, 1) * 255);
-  for (let j = 0; j < N; j++)
-    for (let i = 0; i < N; i++) {
-      const x = centre(i),
-        z = centre(j),
-        k = (j * N + i) * 4;
-      // (Past every shore the town's masks know nothing: nought but the blurred shade, which ends long
-      // before. Passing over it there halves the bake's time.)
-      if (x * x + z * z > far * far && Math.hypot(x - rockX, z - rockZ) > 4) {
+    byte = (v: number) => Math.round(T.MathUtils.clamp(v, 0, 1) * 255),
+    row = (j: number) => {
+      for (let i = 0; i < N; i++) {
+        const x = centre(i),
+          z = centre(j),
+          k = (j * N + i) * 4;
+        // (Past every shore the town's masks know nothing: nought but the blurred shade, which ends long
+        // before. Passing over it there halves the bake's time.)
+        if (x * x + z * z > far * far && Math.hypot(x - rockX, z - rockZ) > 4) {
+          data[k] = byte(ao[j * N + i]);
+          continue;
+        }
+        const offshore = Math.hypot(x, z) - plan.islandRadius(Math.atan2(z, x));
+        const shallow = Math.max(
+          1 - T.MathUtils.smoothstep(offshore, 2.6, 7.5),
+          1 - T.MathUtils.smoothstep(Math.hypot(x - rockX, z - rockZ), 1.5, 4),
+        );
         data[k] = byte(ao[j * N + i]);
-        continue;
+        data[k + 1] = byte(shallow);
+        data[k + 2] = byte(plan.lawnCore(x, z));
+        data[k + 3] = byte(plan.terrainHeight(x, z) / GROUND_HEIGHT_RANGE);
       }
-      const offshore = Math.hypot(x, z) - plan.islandRadius(Math.atan2(z, x));
-      const shallow = Math.max(
-        1 - T.MathUtils.smoothstep(offshore, 2.6, 7.5),
-        1 - T.MathUtils.smoothstep(Math.hypot(x - rockX, z - rockZ), 1.5, 4),
-      );
-      data[k] = byte(ao[j * N + i]);
-      data[k + 1] = byte(shallow);
-      data[k + 2] = byte(plan.lawnCore(x, z));
-      data[k + 3] = byte(plan.terrainHeight(x, z) / GROUND_HEIGHT_RANGE);
-    }
+    };
+  for (let j = 0; j < N; j++) {
+    if (j % 8 === 0) yield;
+    row(j);
+  }
   const texture = new T.DataTexture(data, N, N, T.RGBAFormat, T.UnsignedByteType);
   texture.colorSpace = T.NoColorSpace;
   texture.minFilter = texture.magFilter = T.LinearFilter;
@@ -237,7 +254,7 @@ export function addAirportShallows(texture: T.DataTexture) {
     }
   texture.needsUpdate = true;
 }
-/** A sea island's shallows (addShallows): how strong at the waterline and how far past it they fade out, on its sand and by its rocks. */
+/** A sea island's shallows (addShallowsSteps): how strong at the waterline and how far past it they fade out, on its sand and by its rocks. */
 export type SeaShallows = { strength: number; width: number; rocky: { strength: number; width: number } };
 /**
  * The tropic island's shallows (plan.TROPIC): the town's own turquoise ring round a sandy beach,
@@ -265,17 +282,11 @@ export const TROPIC_TIDE = { waves: [[0.12, 22], [-0.08, 26]] as [number, number
  * given how strong the shore is there, `strength` or the rocks' own). It
  * returns how to take them away and bring them back: show(false) writes the region's G as it was
  * before them and show(true) as it is with them, so an island's shallows go and come with it (its
- * land's setShown) and leave no ring on the sea.
+ * land's setShown) and leave no ring on the sea. A few rows of the grid at a time, and nothing of it
+ * is in the masks before the last step; `shown`, asked then, says whether the island is on screen
+ * (one still hidden leaves the masks as they are, with nothing to send to the GPU).
  */
-export function addShallows(texture: T.DataTexture, isle: plan.SeaIsland, S: SeaShallows, tint?: (x: number, z: number, strength: number) => number) {
-  const baking = addShallowsSteps(texture, isle, S, tint);
-  for (;;) {
-    const s = baking.next();
-    if (s.done) return s.value;
-  }
-}
-/** The same in steps, a few rows of the grid at a time; nothing of it is in the masks before the last. */
-export function* addShallowsSteps(texture: T.DataTexture, isle: plan.SeaIsland, S: SeaShallows, tint?: (x: number, z: number, strength: number) => number) {
+export function* addShallowsSteps(texture: T.DataTexture, isle: plan.SeaIsland, S: SeaShallows, tint?: (x: number, z: number, strength: number) => number, shown: () => boolean = () => true): Steps<SeaRing> {
   const N = MASK_SIZE,
     E = MASK_EXTENT,
     texel = (2 * E) / N,
@@ -287,8 +298,8 @@ export function* addShallowsSteps(texture: T.DataTexture, isle: plan.SeaIsland, 
     [i0, i1] = [Math.max(1, cell(box.x0 - reach)), Math.min(N - 2, cell(box.x1 + reach))],
     [j0, j1] = [Math.max(1, cell(box.z0 - reach)), Math.min(N - 2, cell(box.z1 + reach))],
     width = i1 - i0 + 1,
-    hidden = new Uint8Array(width * (j1 - j0 + 1)),
-    shown = new Uint8Array(hidden.length),
+    before = new Uint8Array(width * (j1 - j0 + 1)),
+    after = new Uint8Array(before.length),
     each = (texel: (k: number, at: number, i: number, j: number) => void) => {
       for (let j = j0, k = 0; j <= j1; j++) for (let i = i0; i <= i1; i++, k++) texel(k, (j * N + i) * 4 + 1, i, j);
     };
@@ -300,30 +311,24 @@ export function* addShallowsSteps(texture: T.DataTexture, isle: plan.SeaIsland, 
         rocky = isle.rockiness(bearing),
         strength = S.strength + (S.rocky.strength - S.strength) * rocky,
         out = S.width + (S.rocky.width - S.width) * rocky;
-      shown[(j - j0) * width + (i - i0)] = Math.round(strength * (1 - T.MathUtils.smoothstep(shore, 2.6, P.beach + out)) * (tint ? tint(x, z, strength) : 1) * 255);
+      after[(j - j0) * width + (i - i0)] = Math.round(strength * (1 - T.MathUtils.smoothstep(shore, 2.6, P.beach + out)) * (tint ? tint(x, z, strength) : 1) * 255);
     }
     if ((j - j0) % 12 === 11) yield;
   }
   each((k, at) => {
-    hidden[k] = data[at];
-    shown[k] = Math.max(hidden[k], shown[k]);
+    before[k] = data[at];
+    after[k] = Math.max(before[k], after[k]);
   });
   const show = (on: boolean) => {
-    const from = on ? shown : hidden;
+    const from = on ? after : before;
     each((k, at) => (data[at] = from[k]));
     texture.needsUpdate = true;
   };
-  show(true);
-  return {
-    /** The region's texels (i0..i1 along x, j0..j1 along z). */
-    region: { i0, i1, j0, j1 },
-    show,
-  };
+  if (shown()) show(true);
+  return { region: { i0, i1, j0, j1 }, show };
 }
-/** The tropic island's, by the same rule. */
-export const addTropicShallows = (texture: T.DataTexture) => addShallows(texture, plan.tropicIsle, TROPIC_SHALLOWS);
-export type SeaRing = ReturnType<typeof addShallows>;
-export type TropicShallows = SeaRing;
+/** A sea island's shallows in the masks: their region's texels (i0..i1 along x, j0..j1 along z), and how to take them away and bring them back. */
+export type SeaRing = { region: { i0: number; i1: number; j0: number; j1: number }; show: (on: boolean) => void };
 type RectStamp = (cx: number, cz: number, w: number, d: number, ry: number, strength: number, margin: number) => void;
 type DiscStamp = (cx: number, cz: number, r: number, strength: number, feather: number) => void;
 /** Damp, darker sand under the harbour's beach details (stamped after the blur: each is only a texel or two wide). */
@@ -393,7 +398,7 @@ export function tideRows(isle: plan.SeaIsland, tide: { waves: [number, number][]
 
 export function createGround(ctx: TownContext) {
   const { material, land, animated } = ctx;
-  function buildTerrain() {
+  function* buildTerrainSteps(): Steps<{ foam: T.Mesh }> {
     const rings = 26,
       segments = plan.OUTLINE_SAMPLES;
     const positions: number[] = [],
@@ -407,7 +412,8 @@ export function createGround(ctx: TownContext) {
       crest = new T.Color('#b4cf5c');
     positions.push(0, plan.terrainHeight(0, 0), 0);
     colors.push(...new T.Color('#a2bf50').toArray());
-    for (let i = 1; i <= rings; i++)
+    for (let i = 1; i <= rings; i++) {
+      if (i % 4 === 0) yield;
       for (let j = 0; j < segments; j++) {
         const a = (j / segments) * Math.PI * 2,
           t = Math.pow(i / rings, 1.15),
@@ -421,6 +427,8 @@ export function createGround(ctx: TownContext) {
         c.lerp(crest, 0.45 * T.MathUtils.clamp(plan.terrainHeight(x, z) / 0.9, 0, 1));
         colors.push(c.r, c.g, c.b);
       }
+    }
+    yield;
     const index = (i: number, j: number) => (i === 0 ? 0 : 1 + (i - 1) * segments + (j % segments));
     for (let j = 0; j < segments; j++) indices.push(0, index(1, j + 1), index(1, j));
     for (let i = 1; i < rings; i++)
@@ -436,7 +444,9 @@ export function createGround(ctx: TownContext) {
     geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
+    yield;
     const ground = new T.Mesh(geometry, material('#ffffff', 'grass'));
+    yield;
     ground.receiveShadow = true;
     ground.name = 'island-ground';
     land.add(ground);
@@ -480,6 +490,7 @@ export function createGround(ctx: TownContext) {
     beach.receiveShadow = true;
     beach.name = 'shore';
     land.add(beach);
+    yield;
     // Foam: a bright wobbling band on the tide line and a fainter, straight one just beyond it.
     // RGBA vertex colours (itemSize 4) carry each band's alpha.
     const fp: number[] = [],
@@ -557,7 +568,9 @@ export function createGround(ctx: TownContext) {
     // Its rows come last in the index, from `tropicFoam` on, so the island takes its own foam away
     // with it when it is hidden (town-tropic's setShown draws the foam only up to there).
     const tropicFoam = fi.length;
+    yield;
     tideRows(plan.tropicIsle, TROPIC_TIDE, { p: fp, c: fc, i: fi });
+    yield;
     const foamGeometry = new T.BufferGeometry();
     foamGeometry.setAttribute('position', new T.Float32BufferAttribute(fp, 3));
     foamGeometry.setAttribute('color', new T.Float32BufferAttribute(fc, 4));
@@ -585,6 +598,7 @@ export function createGround(ctx: TownContext) {
     });
     // A few chunky, rounded boulders on the beach. They only turn about y, so their tops stay flat,
     // and brighten upwards; the batch's contact bake darkens their feet.
+    yield;
     for (let i = 0; i < n; i++) {
       if (hash(i) >= 0.07) continue;
       const width = 0.6 + 1.6 * hash(i * 3 + 1),
@@ -609,5 +623,5 @@ export function createGround(ctx: TownContext) {
     }
     return { foam };
   }
-  return { buildTerrain };
+  return { buildTerrainSteps };
 }

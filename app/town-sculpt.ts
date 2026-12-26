@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { finish, type Steps } from './town-shared';
 
 /* ------------------------------------------------------------------ */
 /* Sculpting: smooth-blended solids meshed from a distance field        */
@@ -231,7 +232,7 @@ export function sculpt(min: V3, max: V3, h: number) {
         ? (a: number, b: number) => smax(a, -b, k)
         : // A smooth minimum with the body too: a hard crease where the layer ends aliases into steps.
           (a: number, b: number) => smin(a, smax(a - g, b, k), k * 0.5);
-  function apply(s: Shape, k: number, kind: 'add' | 'cut' | 'layer', g = 0) {
+  function* applySteps(s: Shape, k: number, kind: 'add' | 'cut' | 'layer', g = 0): Steps {
     // The grid takes whole samples, so the exact field's box reaches one spacing further.
     const m = k + 3 * h,
       lo = (a: number, o: number) => Math.max(0, Math.floor((a - m - o) / h)),
@@ -242,11 +243,19 @@ export function sculpt(min: V3, max: V3, h: number) {
     const i0 = lo(s.min[0], min[0]), i1 = hi(s.max[0], min[0], nx),
       j0 = lo(s.min[1], min[1]), j1 = hi(s.max[1], min[1], ny),
       k0 = lo(s.min[2], min[2]), k1 = hi(s.max[2], min[2], nz);
-    for (let kk = k0; kk <= k1; kk++)
-      for (let j = j0; j <= j1; j++)
-        for (let i = i0, n = at(i0, j, kk); i <= i1; i++, n++)
-          v[n] = op(v[n], s.d(min[0] + i * h, min[1] + j * h, min[2] + kk * h));
+    // (About as many samples between two places to leave off, whatever the solid's size.)
+    const rows = Math.max(1, Math.ceil(4000 / Math.max(1, (i1 - i0 + 1) * (j1 - j0 + 1)))),
+      layer = (kk: number) => {
+        for (let j = j0; j <= j1; j++)
+          for (let i = i0, n = at(i0, j, kk); i <= i1; i++, n++)
+            v[n] = op(v[n], s.d(min[0] + i * h, min[1] + j * h, min[2] + kk * h));
+      };
+    for (let kk = k0; kk <= k1; kk++) {
+      if (kk > k0 && (kk - k0) % rows === 0) yield;
+      layer(kk);
+    }
   }
+  const apply = (s: Shape, k: number, kind: 'add' | 'cut' | 'layer', g = 0) => finish(applySteps(s, k, kind, g));
   /**
    * The steps that reach each block of the grid (B spacings a side), built when exact() is first
    * asked after a change: a point replays only those, in order, not the whole list.
@@ -308,9 +317,9 @@ export function sculpt(min: V3, max: V3, h: number) {
    * The surface net: one vertex per cell the surface crosses, one quad per crossed grid edge.
    * Each vertex is then put on the exact surface (a Newton step along the exact field's gradient,
    * at most half a spacing) and takes the exact gradient as its normal, so the trilinear grid's
-   * small dents never show in the shading or the silhouette.
+   * small dents never show in the shading or the silhouette. In steps (meshSteps), or all at once (mesh).
    */
-  function mesh() {
+  function* meshSteps(): Steps<T.BufferGeometry> {
     const cells = new Int32Array((nx - 1) * (ny - 1) * (nz - 1)).fill(-1),
       cell = (i: number, j: number, k: number) => i + (nx - 1) * (j + (ny - 1) * k),
       pos: number[] = [],
@@ -322,7 +331,10 @@ export function sculpt(min: V3, max: V3, h: number) {
       corner = [0, 1, nx, nx + 1, sxy, sxy + 1, sxy + nx, sxy + nx + 1],
       inside = new Uint8Array(v.length);
     for (let n = 0; n < v.length; n++) inside[n] = v[n] < 0 ? 1 : 0;
-    for (let k = 0; k < nz - 1; k++)
+    // (The grid is swept a few thousand cells between two places to leave off.)
+    const slab = Math.max(1, Math.ceil(12000 / (nx * ny)));
+    for (let k = 0; k < nz - 1; k++) {
+      if (k % slab === 0) yield;
       for (let j = 0; j < ny - 1; j++)
         for (let i = 0, base = at(0, j, k); i < nx - 1; i++, base++) {
           let mask = 0;
@@ -341,32 +353,41 @@ export function sculpt(min: V3, max: V3, h: number) {
           cells[cell(i, j, k)] = pos.length / 3;
           pos.push(min[0] + (i + sx / n) * h, min[1] + (j + sy / n) * h, min[2] + (k + sz / n) * h);
         }
+    }
+    yield;
     const quad = (a: number, b: number, cc: number, d: number, lowIn: boolean) => {
       if (a < 0 || b < 0 || cc < 0 || d < 0) return;
       if (lowIn) idx.push(a, b, cc, a, cc, d);
       else idx.push(a, d, cc, a, cc, b);
     };
-    for (let k = 1; k < nz - 1; k++)
+    for (let k = 1; k < nz - 1; k++) {
+      if (k % (2 * slab) === 0) yield;
       for (let j = 1; j < ny - 1; j++)
         for (let i = 0; i < nx - 1; i++) {
           const n = at(i, j, k), a = inside[n] === 1;
           if (inside[n] === inside[n + 1]) continue;
           quad(cells[cell(i, j - 1, k - 1)], cells[cell(i, j, k - 1)], cells[cell(i, j, k)], cells[cell(i, j - 1, k)], a);
         }
-    for (let k = 1; k < nz - 1; k++)
+    }
+    for (let k = 1; k < nz - 1; k++) {
+      if (k % (2 * slab) === 0) yield;
       for (let j = 0; j < ny - 1; j++)
         for (let i = 1; i < nx - 1; i++) {
           const n = at(i, j, k), a = inside[n] === 1;
           if (inside[n] === inside[n + nx]) continue;
           quad(cells[cell(i - 1, j, k - 1)], cells[cell(i - 1, j, k)], cells[cell(i, j, k)], cells[cell(i, j, k - 1)], a);
         }
-    for (let k = 0; k < nz - 1; k++)
+    }
+    for (let k = 0; k < nz - 1; k++) {
+      if (k % (2 * slab) === 0) yield;
       for (let j = 1; j < ny - 1; j++)
         for (let i = 1; i < nx - 1; i++) {
           const n = at(i, j, k), a = inside[n] === 1;
           if (inside[n] === inside[n + sxy]) continue;
           quad(cells[cell(i - 1, j - 1, k)], cells[cell(i, j - 1, k)], cells[cell(i, j, k)], cells[cell(i - 1, j, k)], a);
         }
+    }
+    yield;
     const count = pos.length / 3,
       p = Float32Array.from(pos),
       nor = new Float32Array(count * 3),
@@ -384,6 +405,7 @@ export function sculpt(min: V3, max: V3, h: number) {
       return Math.hypot(g[0], g[1], g[2]);
     };
     for (let i = 0; i < count; i++) {
+      if (i % 128 === 127) yield;
       const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2],
         f = exact(x, y, z),
         l = gradient(x, y, z) || 1;
@@ -405,6 +427,8 @@ export function sculpt(min: V3, max: V3, h: number) {
       apply(s, k, 'add');
       return api;
     },
+    /** add(), in steps: for a big solid, or one slow to measure. */
+    addSteps: (s: Shape, k = 0) => applySteps(s, k, 'add'),
     /** Carve a solid out, its edge softened by k. */
     cut(s: Shape, k = 0) {
       apply(s, k, 'cut');
@@ -418,6 +442,8 @@ export function sculpt(min: V3, max: V3, h: number) {
       apply(region, k, 'layer', g);
       return api;
     },
+    /** layer(), in steps. */
+    layerSteps: (region: Shape, g: number, k = 0) => applySteps(region, k, 'layer', g),
     /** Join another grid's solid (the same bounds and spacing), with a fillet of radius k (a small one keeps the seam crisp but unaliased). */
     union(other: Field, k = 0) {
       blocks = null;
@@ -427,7 +453,8 @@ export function sculpt(min: V3, max: V3, h: number) {
     },
     exact,
     sample,
-    mesh,
+    mesh: () => finish(meshSteps()),
+    meshSteps,
     values: v,
   };
   return api;

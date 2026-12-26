@@ -67,6 +67,16 @@ const BATCH_KIND: Partial<Record<SurfaceKind, SurfaceKind>> = { brick: 'stone', 
  * (across the face, and up it or up its slope), wood (along the grain, and across it).
  */
 export const SURFACE_UV_KINDS = new Set<SurfaceKind>(['brick', 'ashlar', 'slate', 'pantile', 'copper', 'wood']);
+/** Ground kinds whose shader reads uv: the streets' own coordinates (blister slabs, the road along itself), the shore's width. */
+const GROUND_UV_KINDS = new Set<SurfaceKind>(['paving', 'asphalt', 'sand']);
+/**
+ * Whether a kind's batch material reads uv at all: a pattern in surface coordinates, a pane's glint,
+ * the streets and the shore, or any texture (grass and soil have one). batch() leaves uv off the
+ * merged meshes that do not (the shader then reads one constant for every vertex, and its patterns there
+ * never look at it), so a material that starts reading uv has to be named here.
+ */
+export const readsUV = (kind: SurfaceKind | undefined, m: T.MeshStandardMaterial) =>
+  (!!kind && (SURFACE_UV_KINDS.has(kind) || GROUND_UV_KINDS.has(kind) || kind === 'glass')) || Object.values(m).some((v) => v instanceof T.Texture);
 /** The coursed kinds' course height (units): batch() starts each mesh's courses at its foot. */
 export const COURSE_HEIGHT: Partial<Record<SurfaceKind, number>> = { brick: 0.11, ashlar: 0.34 };
 

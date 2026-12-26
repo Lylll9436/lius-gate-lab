@@ -71,8 +71,20 @@ function lensMapURL(w: number, h: number, radius: number, bezel: number) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
-  canvas.getContext('2d')!.putImageData(img, 0, 0);
+  // (Read back at once and never shown: kept in memory, or the page would wait for the GPU to hand it back.)
+  canvas.getContext('2d', { willReadFrequently: true })!.putImageData(img, 0, 0);
   return canvas.toDataURL('image/png');
+}
+
+/**
+ * Lens maps are drawn one after the other, each in a task of its own: a page opens on a dozen panels, and
+ * neither the maps before it nor the work that asked for the first (the page's first layout) add to one.
+ */
+let drawn: Promise<unknown> = Promise.resolve();
+function inTurn<R>(draw: () => R): Promise<R> {
+  const map = drawn.then(() => new Promise((resolve) => setTimeout(resolve))).then(draw);
+  drawn = map.catch(() => {});
+  return map;
 }
 
 const maps = new Map<string, Promise<string>>();
@@ -81,10 +93,11 @@ function lensMap(w: number, h: number, radius: number, bezel: number) {
   const key = `${w}x${h}r${radius}b${bezel}`;
   let map = maps.get(key);
   if (!map) {
-    const url = lensMapURL(w, h, radius, bezel);
-    const image = new Image();
-    image.src = url;
-    map = image.decode().then(() => url);
+    map = inTurn(() => lensMapURL(w, h, radius, bezel)).then((url) => {
+      const image = new Image();
+      image.src = url;
+      return image.decode().then(() => url);
+    });
     maps.set(key, map);
     if (maps.size > 48) maps.delete(maps.keys().next().value!);
   }

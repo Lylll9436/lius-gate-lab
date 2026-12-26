@@ -1,5 +1,5 @@
 import type * as T from 'three';
-import { finish, type Steps, type TownContext } from './town-shared';
+import type { Steps, TownContext } from './town-shared';
 import { groundAt } from './cuy-land';
 import { TERRACE_POTS } from './cuy-house';
 import { createCuyBuilt } from './cuy-built';
@@ -20,5 +20,5 @@ export function createCuyZoo(ctx: TownContext) {
     yield* animalsSteps(ctx, g, perch, MATIAS_DAY);
     return [root];
   }
-  return { cuyZooSteps, cuyZoo: (g: T.Group, figures: T.Group) => finish(cuyZooSteps(g, figures)) };
+  return { cuyZooSteps };
 }

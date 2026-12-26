@@ -3,7 +3,7 @@ import type { SurfaceKind } from './city-materials';
 import * as C from './cuy-plan';
 import type { Field, XZ } from './cuy-plan';
 import { FOREST_SHADE, lomaDrift } from './cuy-plants';
-import { finish, palette, hash, noise2, WATER, type Steps, type TownContext } from './town-shared';
+import { palette, hash, noise2, WATER, type Steps, type TownContext } from './town-shared';
 import { SHORE_PROFILE, addShallowsSteps, shoreHeight, type SeaRing } from './town-ground';
 import { hullRing, type TropicIsland } from './town-tropic';
 
@@ -604,8 +604,6 @@ function boulder(s: Sheet, o: Rock) {
 /* ------------------------------------------------------------------ */
 /* The island                                                           */
 /* ------------------------------------------------------------------ */
-/** The island in the town: what the scene shows and hides as one (as the tropic island's TropicIsland); `flood` bakes its shallows once its ground is laid. */
-type CuyIsland = TropicIsland & { flood: () => Steps };
 /** Its shallows on the sea (as town-ground's TROPIC_SHALLOWS): how strong at the waterline and how far out, on the sand and by the rocks. */
 export const CUY_SHALLOWS = { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } };
 
@@ -1328,7 +1326,7 @@ export function createCuyLand(ctx: TownContext) {
   }
 
   /** The island's ground into its own group (the world's frame), a part at a time; then its shallows into the masks. */
-  function* cuyGroundSteps(island: CuyIsland): Steps {
+  function* cuyGroundSteps(island: TropicIsland): Steps {
     const g = new T.Group();
     g.position.set(C.CUY.x, 0, C.CUY.z);
     island.land.add(g);
@@ -1378,7 +1376,7 @@ export function createCuyLand(ctx: TownContext) {
    * its shallows go into, and the town's foam mesh, whose material its own tide line is drawn in. Hidden
    * (setShown), it may be built later, out of sight, and nothing of it shows on the sea meanwhile.
    */
-  function cuyHandle(land: T.Group, sea: { foam: T.Mesh; masks: T.DataTexture }): CuyIsland {
+  function cuyHandle(land: T.Group, sea: { foam: T.Mesh; masks: T.DataTexture }): TropicIsland {
     const groups: T.Object3D[] = [land];
     let shown = true,
       shallows: SeaRing | undefined;
@@ -1393,8 +1391,7 @@ export function createCuyLand(ctx: TownContext) {
             deep = C.pool(lx, lz) < C.channels(lx, lz) ? 0.62 : 0.8,
             here = d < 0 ? 1 - step(C.coast(lx, lz).shore, 1.2, 3.4) : 0;
           return 1 + (((1 + (deep - 1) * step(-d, 0.25, 1.0)) / strength) - 1) * here;
-        });
-        if (!shown) shallows.show(false);
+        }, () => shown);
       },
       join: (...more) => {
         for (const m of more) {
@@ -1412,14 +1409,8 @@ export function createCuyLand(ctx: TownContext) {
       shown: () => shown,
     };
   }
-  /** The island's ground, all at once. */
-  function cuyGround(land: T.Group, sea: { foam: T.Mesh; masks: T.DataTexture }): CuyIsland {
-    const island = cuyHandle(land, sea);
-    finish(cuyGroundSteps(island));
-    return island;
-  }
 
-  return { cuyHandle, cuyGroundSteps, cuyGround, rocks: rockList };
+  return { cuyHandle, cuyGroundSteps, rocks: rockList };
 }
 
 /** The ground a thing stands on (the island's frame): the land, or the beach and the shelf off it; `off` samples a little inland of a bank. */

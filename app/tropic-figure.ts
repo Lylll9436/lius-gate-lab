@@ -33,10 +33,10 @@ import {
   type V3,
 } from './figure-rig';
 import { angleDiff, blendDay, planDay, samplePolyline, smoothstep, TROPIC, TROPIC_PATHS, TROPIC_PLAZA, tropicFloor, tropicInland, walkProgress, type DayGait, type XZ } from './town-plan';
-import type { TownContext } from './town-shared';
+import { finish, type Steps, type TownContext } from './town-shared';
 import { sde4Plan } from './town-sde4';
 import { TEA } from './town-sky-garden';
-import { createFilip, FILIP_FACE, FILIP_PHONE, FILIP_SCALE, type FilipJoints, type FilipProps } from './tropic-figure-look';
+import { createFilipSteps, FILIP_FACE, FILIP_PHONE, FILIP_SCALE, type FilipJoints, type FilipProps } from './tropic-figure-look';
 
 /*
  * Filip Biljecki's figure on the tropic island (the neighbour island off the south shore, with the
@@ -347,7 +347,9 @@ export const FILIP_SITE: FilipSite = (() => {
  */
 export type FilipBody = { root: T.Group; joints: FilipJoints; props: FilipProps; face: FilipFace };
 /** His body as the island builds him: tropic-figure-look's createFilip, with his face (FILIP_FACE). */
-export const filipBody = (material: Material): FilipBody => ({ ...createFilip(material), face: FILIP_FACE });
+export function* filipBody(material: Material): Steps<FilipBody> {
+  return { ...(yield* createFilipSteps(material)), face: FILIP_FACE };
+}
 /** His phone, as built (tropic-figure-look's FILIP_PHONE, the rig's units): long, wide and thick. */
 const PHONE = { long: FILIP_PHONE[1], wide: FILIP_PHONE[0], thick: FILIP_PHONE[2] };
 
@@ -1439,9 +1441,13 @@ export function filipClock(body: FilipBody, plan: FilipPlan = FILIP_DAY) {
  * dropped. Night and rain change nothing, as for the town's walkers. Returns his root, his day and his
  * body.
  */
-export function placeFilip(ctx: { material: Material; animated: TownContext['animated'] }, parent: T.Object3D, o: { site?: FilipSite; body?: (m: Material) => FilipBody } = {}) {
+export function placeFilip(...[ctx, parent, o]: Parameters<typeof placeFilipSteps>) {
+  return finish(placeFilipSteps(ctx, parent, o));
+}
+/** Filip placed in steps (placeFilip does it at once). */
+export function* placeFilipSteps(ctx: { material: Material; animated: TownContext['animated'] }, parent: T.Object3D, o: { site?: FilipSite; body?: (m: Material) => FilipBody } = {}): Steps<{ root: T.Group; plan: FilipPlan; body: FilipBody }> {
   const plan = !o.site || o.site === FILIP_SITE ? FILIP_DAY : filipDayOf(o.site),
-    body = (o.body ?? filipBody)(ctx.material),
+    body = o.body ? o.body(ctx.material) : yield* filipBody(ctx.material),
     { root } = body;
   // A saucer his body brings is never his to show (the café table carries its own): it goes, and its mesh with it.
   if (body.props.saucer) {

@@ -6,6 +6,9 @@ import {
   CRANE_BASE,
   HOARDING_THICKNESS,
   hoardingWalls,
+  copyGeometry,
+  finish,
+  type Steps,
   type TownContext,
 } from './town-shared';
 import type { Kit } from './town-kit';
@@ -116,7 +119,7 @@ function mergePieces(pieces: Piece[]) {
   const m4 = new T.Matrix4(),
     q = new T.Quaternion();
   const parts = pieces.map(({ geometry, at = [0, 0, 0], rotation = [0, 0, 0], scale = [1, 1, 1], matrix }) => {
-    const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+    const g = geometry.index ? geometry.toNonIndexed() : copyGeometry(geometry);
     for (const n of Object.keys(g.attributes)) if (n !== 'position' && n !== 'normal') g.deleteAttribute(n);
     if (!g.getAttribute('normal')) g.computeVertexNormals();
     return g.applyMatrix4(matrix ?? m4.compose(new T.Vector3(...at), q.setFromEuler(new T.Euler(...rotation)), new T.Vector3(...scale)));
@@ -587,7 +590,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
    * what is in the frieze's plane above about 0.37 under them, so the roundels and the brackets
    * sit in the frieze's lower half. Thin parts are merged per material, so they all cast.
    */
-  function pavilion(g: T.Object3D, x: number, y: number, z: number) {
+  function* pavilionSteps(g: T.Object3D, x: number, y: number, z: number): Steps<T.Group> {
     const p = new T.Group(); p.position.set(x, y, z); g.add(p);
     const CREAM = palette.frame, // painted cast iron
       FLOOR = 0.47,
@@ -624,6 +627,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
         { geometry: chamferBox(0.27, 0.05, 0.27), at: atAngle(th, R, FRIEZE - 0.025), rotation: [0, th, 0] }, // abacus
       );
     }
+    yield;
     // The railing panels, the arched brackets and the frieze, bay by bay.
     const hw = span / 2 - 0.065;
     const railing = (() => {
@@ -665,7 +669,9 @@ export function createProps(ctx: TownContext, kit: Kit) {
     }
     // The cornice under the eaves, and the ceiling.
     iron.push({ geometry: turned([{ r: 0, y: EAVE - 0.06 }, { r: A + 0.03, y: EAVE - 0.06, sharp: true }, { r: A + 0.09, y: EAVE - 0.03 }, { r: A + 0.16, y: EAVE, sharp: true }], 8, { facets: true }) });
+    yield;
     part(p, iron, CREAM, 'enamel');
+    yield;
     // The roof: the soffit, a fascia and the ogee, faceted on the plan, smooth up its profile.
     const ogee: Turn[] = [
       { r: 1.86, y: 2.94, sharp: true }, { r: 1.8, y: 3.06 }, { r: 1.68, y: 3.18 }, { r: 1.5, y: 3.29 }, { r: 1.28, y: 3.37 }, { r: 1.04, y: 3.44 },
@@ -750,7 +756,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
    * a gravel floor, a site cabin on sleepers, a cement mixer, a ground slab with the formwork for
    * a wall (shutters, soldiers, walers, props and rebar), a stack of boards and a pallet of bricks.
    */
-  function crane(g: T.Object3D, x: number, z: number) {
+  function* craneSteps(g: T.Object3D, x: number, z: number): Steps<T.Group> {
     const Y = palette.gold, // crane yellow, enamelled
       IRON = palette.metal,
       CONCRETE = '#a8a59c';
@@ -782,6 +788,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
     }
     part(base, chords, Y, 'enamel');
     part(base, plates, IRON, 'iron');
+    yield;
     // The slewing part.
     const jib = new T.Group();
     jib.position.set(0, 7.86, 0);
@@ -870,7 +877,9 @@ export function createProps(ctx: TownContext, kit: Kit) {
     );
     for (let k = 0; k < 3; k++) boards.push({ geometry: chamferBox(1.2, 0.07, 0.5), at: [TX, -3.95 + k * 0.075, 0] });
     for (const s of [-1, 1]) boards.push({ geometry: chamferBox(0.1, 0.07, 0.56), at: [TX + s * 0.4, -4.02, 0] });
+    yield;
     part(jib, yellow, Y, 'enamel');
+    yield;
     part(jib, hook, palette.boat, 'enamel');
     part(jib, cream, palette.tramCream, 'enamel');
     part(jib, iron, IRON, 'iron');
@@ -883,11 +892,12 @@ export function createProps(ctx: TownContext, kit: Kit) {
         jib.rotation.y = Math.sin(time * 0.07) * 0.9;
       },
     });
-    buildingSite(g);
+    yield;
+    yield* buildingSiteSteps(g);
     return base;
   }
   /** The reserved plot's hoarding and the building site inside it (see crane). */
-  function buildingSite(g: T.Object3D) {
+  function* buildingSiteSteps(g: T.Object3D): Steps<T.Group> {
     const plot = plan.reservedPlot,
       site = new T.Group();
     site.position.set(plot.x, plan.terrainHeight(plot.x, plot.z), plot.z);
@@ -949,6 +959,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
           blue.push(member([a.x, a.y, a.z], [b.x, b.y, b.z], 0.07));
         }
     }
+    yield;
     // The corner posts outside the hoarding's corners.
     for (const sx of [-1, 1])
       for (const sz of [-1, 1]) blue.push({ geometry: chamferBox(0.18, 1.12, 0.18), at: [sx * (plot.w / 2 + 0.02), 0.56, sz * (plot.d / 2 + 0.02)] });
@@ -981,6 +992,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
     // a dark engine cover behind the drum, a stand leg and a tow bar. Its mouth looks north, away
     // from the overview and the Research chapter alike: seen end-on, the round drum and its dark
     // mouth read as a face with one eye.
+    yield;
     const mixer = new T.Group();
     mixer.position.set(-0.45, 0, -1.5);
     mixer.rotation.y = -Math.PI / 2;
@@ -1006,6 +1018,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
       member([-0.5, 0.2, 0], [-0.7, 0.08, 0], 0.07), // tow bar
       { geometry: chamferBox(0.1, 0.08, 0.1), at: [-0.7, 0.04, 0] },
     ], palette.metal, 'iron');
+    yield;
     // The ground slab and the formwork for a wall on it: two plywood shutters, soldiers and walers
     // either side, raking props, and rebar standing out of the top.
     const slab = { x: -1.7, z: 0.1 };
@@ -1024,8 +1037,10 @@ export function createProps(ctx: TownContext, kit: Kit) {
     for (let layer = 0; layer < 2; layer++) for (const u of [1.45, 1.65, 1.85]) timber.push({ geometry: chamferBox(0.16, 0.07, 1.4), at: [u + layer * 0.02, 0.155 + layer * 0.075, -0.7] });
     timber.push({ geometry: chamferBox(0.86, 0.1, 0.66), at: [1.7, 0.08, 0.55] });
     part(site, [{ geometry: chamferBox(0.76, 0.4, 0.58), at: [1.7, 0.33, 0.55] }], palette.brick, 'stone');
+    yield;
     part(site, panels, PANEL, 'paint');
     part(site, kick, KICK, 'paint');
+    yield;
     part(site, blue, BAND, 'paint');
     part(site, timber, palette.wood, 'wood');
     part(site, stone, '#c8c2b4', 'stone'); // concrete
@@ -1097,7 +1112,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
    * muzzle and the Duke's boot toes. The plinth has a base moulding, a die with a plain raised
    * panel on each face (no inscription), and a cornice whose top the plate stands on.
    */
-  function wellington(g: T.Object3D) {
+  function* wellingtonSteps(g: T.Object3D): Steps<T.Group> {
     const [x, z] = plan.statueSpot;
     const root = new T.Group();
     root.position.set(x, 0, z);
@@ -1134,7 +1149,8 @@ export function createProps(ctx: TownContext, kit: Kit) {
     }
     // The bronze plate the horse stands on (a band, so batching never takes it for an overhang).
     box(root, 0, y0 + 0.02, 0, 0.64, 0.06, 1.36, STATUE.plate, 'iron', { bevel: 0.025 }).userData.band = true;
-    const casting = bronzeCasting(),
+    yield;
+    const casting = yield* bronzeCasting(),
       bronze = solid(casting.geometry, '#ffffff', 'iron');
     bronze.position.y = y0 + 0.05;
     // The cone, knocked askew on the Duke's head: an orange square foot, the cone and its white band.
@@ -1162,7 +1178,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
    * 0.025: finer things (the ears, the bridle, the reins, the stirrups and their leathers) are
    * small meshes of their own, merged in.
    */
-  function bronzeCasting() {
+  function* bronzeCasting(): Steps<{ geometry: T.BufferGeometry; crown: [number, number, number] }> {
     type V = [number, number, number];
     const add = (a: V, b: V, k = 1): V => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
     const G = 0.025,
@@ -1171,12 +1187,14 @@ export function createProps(ctx: TownContext, kit: Kit) {
     const horse = sculpt(lo, hi, G);
     // The body, compact and deep, Clash-chunky: barrel, chest and croup, the two lobes of the
     // breast, the withers and the dock; then the haunches and the sloped shoulders on each side.
+    horse.add(ellipsoid([0, 0.74, -0.02], [0.2, 0.225, 0.42]));
+    yield;
     horse
-      .add(ellipsoid([0, 0.74, -0.02], [0.2, 0.225, 0.42]))
       .add(ellipsoid([0, 0.75, 0.27], [0.19, 0.235, 0.22]), 0.1)
       .add(ellipsoid([0, 0.79, -0.33], [0.195, 0.23, 0.25]), 0.1)
       .add(ellipsoid([0, 0.92, 0.2], [0.075, 0.07, 0.16]), 0.08)
       .add(ellipsoid([0, 0.93, -0.55], [0.06, 0.065, 0.07]), 0.06);
+    yield;
     for (const s of [-1, 1])
       horse
         .add(ellipsoid([s * 0.07, 0.66, 0.43], [0.085, 0.11, 0.075]), 0.06)
@@ -1184,16 +1202,20 @@ export function createProps(ctx: TownContext, kit: Kit) {
         .add(ellipsoid([s * 0.095, 0.76, 0.3], [0.105, 0.2, 0.12], [-0.35, 0, 0]), 0.06);
     // A saddle cloth over the barrel (a rounded outline, a soft rolled edge) and a girth under it,
     // laid over the body as blended so far; the saddle itself, with its pommel and cantle.
+    yield;
+    yield* horse.layerSteps(roundBox([0, 0.83, -0.06], [0.32, 0.17, 0.26], 0.12), 0.03, 0.05);
+    yield;
     horse
-      .layer(roundBox([0, 0.83, -0.06], [0.32, 0.17, 0.26], 0.12), 0.03, 0.05)
       .layer(roundBox([0, 0.5, 0.13], [0.32, 0.25, 0.035], 0.02), 0.022, 0.025)
       .add(ellipsoid([0, 0.975, -0.06], [0.165, 0.06, 0.21]), 0.03)
       .add(ellipsoid([0, 1.03, -0.22], [0.12, 0.05, 0.05]), 0.03)
       .add(ellipsoid([0, 1.02, 0.12], [0.07, 0.045, 0.045]), 0.03);
+    yield;
     // The neck, arched, thick and deeper than it is wide.
     const N: V[] = [[0, 0.84, 0.36], [0, 1.05, 0.5], [0, 1.22, 0.6], [0, 1.34, 0.65]],
       NR = [0.175, 0.15, 0.12, 0.1];
-    horse.add(squashX(strand(N, NR), 0.74), 0.1);
+    yield* horse.addSteps(squashX(strand(N, NR), 0.74), 0.1);
+    yield;
     // The head, big and bowed: P the poll, D from the poll to the muzzle's tip, F the way the face looks.
     const P: V = [0, 1.37, 0.67],
       D: V = [0, -0.3, 0.25],
@@ -1212,6 +1234,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
         .add(ellipsoid(H(0.9, 0.0, s * 0.045), [0.026, 0.03, 0.028], tilt), 0.015) // flared nostrils
         .add(ellipsoid(H(0.26, 0.03, s * 0.083), [0.024, 0.03, 0.036], tilt), 0.012) // eyes
         .add(ellipsoid(H(0.2, 0.06, s * 0.07), [0.026, 0.018, 0.045], tilt), 0.015); // brows
+    yield;
     // The mane: a rolled crest from poll to withers and six broad locks along it, each leaning a
     // little to the off side, so the crest's line is scalloped.
     const crest = (t: number): V => {
@@ -1224,11 +1247,13 @@ export function createProps(ctx: TownContext, kit: Kit) {
         l = Math.hypot(b[1] - a[1], b[2] - a[2]);
       return add(add(a, [0, b[1] - a[1], b[2] - a[2]], f), [0, (b[2] - a[2]) / l, -(b[1] - a[1]) / l], r * 0.86);
     };
-    horse.add(strand([0.98, 0.7, 0.4, 0.08].map(crest), [0.032, 0.04, 0.044, 0.036]), 0.04);
+    yield* horse.addSteps(strand([0.98, 0.7, 0.4, 0.08].map(crest), [0.032, 0.04, 0.044, 0.036]), 0.04);
+    yield;
     for (let i = 0; i < 6; i++) {
       const c = crest(0.93 - i * 0.165);
       horse.add(ellipsoid(add(c, [-0.014, 0.012, 0]), [0.034, 0.05, 0.055], [-0.55, 0, 0.35]), 0.03);
     }
+    yield;
     // The legs through their joints, each one smooth strand: forearm or gaskin, knee or hock,
     // cannon, fetlock and pastern; the knees and fetlocks rounded out and the hooves flat-soled.
     // The off foreleg (-x, the side the opening view sees) is lifted mid-stride, its knee forward
@@ -1237,28 +1262,33 @@ export function createProps(ctx: TownContext, kit: Kit) {
       const c = roundCone(a, b, 0.05, 0.066);
       horse.add(flat ? within(c, roundBox([b[0], 0.08, b[2]], [0.12, 0.08, 0.12], 0), 0.012) : c, 0.015);
     };
-    const leg = (pts: V[], r: number[], flat: boolean) => {
-      horse.add(strand(pts.slice(0, -1), r), 0.08);
+    const leg = function* (pts: V[], r: number[], flat: boolean): Steps {
+      yield* horse.addSteps(strand(pts.slice(0, -1), r), 0.08);
+      yield;
       horse.add(ellipsoid(pts[2], [0.062, 0.066, 0.066]), 0.03).add(ellipsoid(pts[3], [0.054, 0.052, 0.058]), 0.02);
       hoof(pts[pts.length - 2], pts[pts.length - 1], flat);
     };
-    leg([[0.1, 0.66, 0.31], [0.1, 0.5, 0.36], [0.1, 0.33, 0.38], [0.1, 0.12, 0.38], [0.1, 0.075, 0.405], [0.1, 0.0, 0.43]], [0.1, 0.08, 0.06, 0.052, 0.046], true);
-    leg([[-0.1, 0.66, 0.31], [-0.1, 0.52, 0.42], [-0.1, 0.42, 0.52], [-0.1, 0.22, 0.47], [-0.1, 0.175, 0.43], [-0.1, 0.12, 0.375]], [0.1, 0.08, 0.06, 0.052, 0.046], false);
+    yield* leg([[0.1, 0.66, 0.31], [0.1, 0.5, 0.36], [0.1, 0.33, 0.38], [0.1, 0.12, 0.38], [0.1, 0.075, 0.405], [0.1, 0.0, 0.43]], [0.1, 0.08, 0.06, 0.052, 0.046], true);
+    yield;
+    yield* leg([[-0.1, 0.66, 0.31], [-0.1, 0.52, 0.42], [-0.1, 0.42, 0.52], [-0.1, 0.22, 0.47], [-0.1, 0.175, 0.43], [-0.1, 0.12, 0.375]], [0.1, 0.08, 0.06, 0.052, 0.046], false);
     // Hind: the gaskin from the stifle, the hock (and its point), the cannon and fetlock; the far one steps forward.
     for (const [s, step] of [[-1, 0], [1, 0.07]] as const) {
+      yield;
       const X = s * 0.11;
-      leg([[X, 0.68, -0.33], [X, 0.5, -0.27 + step * 0.4], [X, 0.32, -0.44 + step], [X, 0.12, -0.42 + step], [X, 0.075, -0.395 + step], [X, 0.0, -0.37 + step]], [0.11, 0.085, 0.06, 0.052, 0.046], true);
+      yield* leg([[X, 0.68, -0.33], [X, 0.5, -0.27 + step * 0.4], [X, 0.32, -0.44 + step], [X, 0.12, -0.42 + step], [X, 0.075, -0.395 + step], [X, 0.0, -0.37 + step]], [0.11, 0.085, 0.06, 0.052, 0.046], true);
       horse.add(ellipsoid([X, 0.34, -0.48 + step], [0.036, 0.04, 0.036]), 0.02);
     }
+    yield;
     // The tail: carried off the dock in an arch, then falling full to below the hocks in three
     // locks that part a little towards their tips, grooved where they meet.
     const TAIL: V[] = [[0, 0.93, -0.58], [0, 0.91, -0.68], [0, 0.8, -0.75], [0.01, 0.62, -0.765], [0.02, 0.45, -0.745], [0.03, 0.31, -0.71]];
-    horse.add(strand(TAIL, [0.05, 0.055, 0.06, 0.062, 0.054, 0.036]), 0.05);
+    yield* horse.addSteps(strand(TAIL, [0.05, 0.055, 0.06, 0.062, 0.054, 0.036]), 0.05);
     for (const s of [-1, 1])
-      horse.add(strand(TAIL.slice(2).map((p, i): V => add(p, [s * (0.03 + 0.016 * i), 0.012 * i * (s + 2) - 0.01, -0.006 * i])), [0.05, 0.052, 0.044, 0.03]), 0.025);
+      yield* horse.addSteps(strand(TAIL.slice(2).map((p, i): V => add(p, [s * (0.03 + 0.016 * i), 0.012 * i * (s + 2) - 0.01, -0.006 * i])), [0.05, 0.052, 0.044, 0.03]), 0.025);
     // The Duke, chunky, with a big head: seat, coat and chest, square shoulders under a cloak that
     // hangs down his back and spreads over the croup, a high collar, and a round head
     // with a strong nose, a brow, ears and hair under the cone; his coat's skirts fall over the saddle.
+    yield;
     const duke = sculpt(lo, hi, G);
     duke
       .add(ellipsoid([0, 1.07, -0.07], [0.14, 0.08, 0.13]))
@@ -1268,10 +1298,11 @@ export function createProps(ctx: TownContext, kit: Kit) {
       duke
         .add(ellipsoid([s * 0.122, 1.35, -0.06], [0.066, 0.055, 0.066]), 0.04) // shoulder
         .add(roundBox([s * 0.15, 0.99, -0.1], [0.03, 0.09, 0.1], 0.025, [0.1, 0, s * 0.3]), 0.035); // coat skirt
+    yield;
     // The cloak: a layer over his back and shoulders, its hem spread on the croup behind the saddle.
-    duke
-      .layer(roundBox([0, 1.22, -0.2], [0.24, 0.25, 0.15], 0.06), 0.028, 0.04)
-      .add(ellipsoid([0, 1.0, -0.26], [0.19, 0.065, 0.13]), 0.07);
+    yield* duke.layerSteps(roundBox([0, 1.22, -0.2], [0.24, 0.25, 0.15], 0.06), 0.028, 0.04);
+    duke.add(ellipsoid([0, 1.0, -0.26], [0.19, 0.065, 0.13]), 0.07);
+    yield;
     duke
       .add(torus([0, 1.405, -0.06], 0.06, 0.03), 0.03) // high collar
       .add(roundCone([0, 1.4, -0.05], [0, 1.46, -0.04], 0.05, 0.05), 0.02) // neck
@@ -1281,6 +1312,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
       .add(roundCone([0, 1.552, 0.08], [0, 1.53, 0.102], 0.026, 0.026), 0.035) // a broad, soft nose
       .add(ellipsoid([0, 1.585, -0.065], [0.112, 0.1, 0.09]), 0.02); // hair
     for (const s of [-1, 1]) {
+      yield;
       duke
         .add(ellipsoid([s * 0.107, 1.545, -0.03], [0.018, 0.03, 0.022]), 0.01) // ear
         // Thigh down the flank to the knee, a riding boot with its wide top, and the foot in the stirrup.
@@ -1290,6 +1322,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
         .add(ellipsoid([s * 0.222, 0.875, 0.11], [0.074, 0.045, 0.074]), 0.015)
         .add(ellipsoid([s * 0.27, 0.64, 0.12], [0.05, 0.045, 0.1]), 0.03);
     }
+    yield;
     // Left hand (+x) on the reins over the withers, the right arm resting, its fist on his thigh;
     // both in gauntlets with a flared cuff.
     const arm = (pts: V[], fist: V) => {
@@ -1299,9 +1332,13 @@ export function createProps(ctx: TownContext, kit: Kit) {
         .add(ellipsoid(fist, [0.046, 0.044, 0.05]), 0.015);
     };
     arm([[0.14, 1.35, -0.06], [0.235, 1.21, 0.0], [0.13, 1.15, 0.14]], [0.1, 1.15, 0.18]);
+    yield;
     arm([[-0.14, 1.35, -0.06], [-0.24, 1.2, -0.07], [-0.215, 1.08, 0.05]], [-0.2, 1.045, 0.1]);
     horse.union(duke, 0.06);
-    const cast = horse.mesh();
+    yield;
+    const cast = yield* horse.meshSteps();
+    yield;
+    yield;
     // The top of his head, where the cone sits.
     let top = 1.85;
     while (top > 1.4 && horse.exact(0, top, -0.03) > 0) top -= 0.002;
@@ -1339,7 +1376,9 @@ export function createProps(ctx: TownContext, kit: Kit) {
         const a = (i / 10) * Math.PI * 2;
         return onto(H(t, 0.11 * Math.cos(a), 0.11 * Math.sin(a)), gap);
       });
+    yield;
     extras.push(tube(band(0.62, 0.008), 0.011, true, 20)); // noseband
+    yield;
     for (const s of [-1, 1]) {
       extras.push(tube([onto(H(0.62, -0.02, s * 0.1), 0.008), onto(H(0.36, -0.03, s * 0.1), 0.008), onto(H(0.08, -0.02, s * 0.1), 0.008)], 0.011)); // cheek strap
       // Each rein runs from the bit up the side of the neck to the left fist.
@@ -1355,11 +1394,14 @@ export function createProps(ctx: TownContext, kit: Kit) {
       [[0.1, 0.33, 0.39], 0.07], [[-0.1, 0.42, 0.54], 0.07], [H(0.92, 0), 0.07], // knees, the muzzle
       [[0.27, 0.64, 0.21], 0.06], [[-0.27, 0.64, 0.21], 0.06], [[0.1, 1.15, 0.21], 0.05], // boot toes, the rein fist
     ];
-    const geometry = mergeGeometries([cast, ...extras].map((p) => {
+    const painted: T.BufferGeometry[] = [];
+    for (const p of [cast, ...extras]) {
+      yield;
       for (const n of Object.keys(p.attributes)) if (n !== 'position' && n !== 'normal') p.deleteAttribute(n);
-      patina(p, horse.sample, rubbed); // on the shared vertices, before they are split
-      return p.index ? p.toNonIndexed() : p;
-    }))!;
+      yield* patina(p, horse.sample, rubbed); // on the shared vertices, before they are split
+      painted.push(p.index ? p.toNonIndexed() : p);
+    }
+    const geometry = mergeGeometries(painted)!;
     return { geometry, crown: [0, top, -0.03] as V };
   }
   /**
@@ -1368,7 +1410,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
    * the sides below in soft vertical streaks; the hollows darker still; and a worn bright bronze
    * on the rubbed spots, fading out over their radius.
    */
-  function patina(geometry: T.BufferGeometry, field: (x: number, y: number, z: number) => number, rubbed: [[number, number, number], number][]) {
+  function* patina(geometry: T.BufferGeometry, field: (x: number, y: number, z: number) => number, rubbed: [[number, number, number], number][]): Steps {
     const p = geometry.getAttribute('position'),
       n = geometry.getAttribute('normal'),
       out = new Float32Array(p.count * 3),
@@ -1379,6 +1421,7 @@ export function createProps(ctx: TownContext, kit: Kit) {
       steps = [0.03, 0.07, 0.13, 0.22],
       weights = [1, 0.75, 0.5, 0.35];
     for (let i = 0; i < p.count; i++) {
+      if (i % 512 === 511) yield;
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i),
         nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
       let occ = 0, wsum = 0;
@@ -1403,6 +1446,13 @@ export function createProps(ctx: TownContext, kit: Kit) {
     }
     geometry.setAttribute('color', new T.BufferAttribute(out, 3));
   }
-  return { bench, cycleHoop, lamp, trafficSignals, phoneBox, bin, pavilion, memoryBoard, crane, picnic, wellington };
+  return {
+    bench, cycleHoop, lamp, trafficSignals, phoneBox, bin, memoryBoard, picnic,
+    pavilionSteps, craneSteps, wellingtonSteps,
+    // Each all at once, for the checks.
+    pavilion: (g: T.Object3D, x: number, y: number, z: number) => finish(pavilionSteps(g, x, y, z)),
+    crane: (g: T.Object3D, x: number, z: number) => finish(craneSteps(g, x, z)),
+    wellington: (g: T.Object3D) => finish(wellingtonSteps(g)),
+  };
 }
 export type Props = ReturnType<typeof createProps>;

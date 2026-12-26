@@ -3,7 +3,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { SurfaceKind } from './city-materials';
 import * as plan from './town-plan';
-import { palette, hash, noise2, WATER, type TownContext } from './town-shared';
+import { palette, hash, noise2, WATER, copyGeometry, finish, type Steps, type TownContext } from './town-shared';
 import { shoreHeight } from './town-ground';
 import type { Kit, Piece } from './town-kit';
 import type { Nature } from './town-nature';
@@ -213,7 +213,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
    */
   function boulder(list: T.BufferGeometry[], x: number, y: number, z: number, r: number, seed: number) {
     const h = (k: number) => hash(seed * 7.31 + k * 1.913),
-      geometry = STONE.clone(),
+      geometry = copyGeometry(STONE),
       p = geometry.getAttribute('position'),
       normals = new Float32Array(p.count * 3),
       n = new T.Vector3(),
@@ -251,17 +251,18 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
    * slope round its course's line (`f` of the way down the bed, give or take `spread`), and sized
    * 0.72 to 1.28 times `r`. `place` turns a station, a share down the bed and a size into a stone.
    */
-  function course(path: Station[], step: number, skip: number, seed: number, place: (s: Station, f: number, size: number, seed: number) => void, f: number, spread: number, r: number) {
+  function* courseSteps(path: Station[], step: number, skip: number, seed: number, place: (s: Station, f: number, size: number, seed: number) => void, f: number, spread: number, r: number): Steps {
     let next = step * hash(seed),
       run = 0;
-    path.forEach((s, i) => {
+    for (const [i, s] of path.entries()) {
       if (i) run += Math.hypot(s.x - path[i - 1].x, s.z - path[i - 1].z);
-      if (run < next) return;
+      if (run < next) continue;
       seed++;
       next = run + step * (0.6 + 0.8 * hash(seed * 5 + 4));
-      if (hash(seed * 5 + 5) < skip) return;
+      if (hash(seed * 5 + 5) < skip) continue;
       place(s, f + spread * 2 * (hash(seed * 5 + 1) - 0.5), r * (0.72 + 0.56 * hash(seed * 5 + 3)), seed);
-    });
+      if (seed % 8 === 0) yield;
+    }
   }
   /** The beach or the sea bed under the causeway's line at z: the shore's profile out from the outline. */
   function bedAt(z: number) {
@@ -309,7 +310,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     solid(g, geometry, '#ffffff', 'grass', { shadow: false, ground: true, name: 'airport-deck' });
   }
   /** The coping, the armour's bed and its boulders (returned, to be merged with the causeway's). */
-  function deckEdge(g: T.Object3D) {
+  function* deckEdgeSteps(g: T.Object3D): Steps<T.BufferGeometry[]> {
     // The coping: a buff stone band 0.47 wide over the deck's edge, 0.075 proud of the grass, its
     // outer face down to the armour. A surface, not an overhang (band), so batch() leaves the
     // armour under it unshaded. It stops at the causeway's parapets.
@@ -318,6 +319,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     // The armour's bed: dark rubble from under the coping down into the sea, so no gap between the
     // boulders shows the sea bed. It meets the causeway's flanks where the causeway lands.
     solid(g, sweep(round(0, 0.4, R.top / 2 + 0.9), () => EDGE.bed), L.rubble, 'stone', { shadow: false, band: true, name: 'airport-armour-bed' });
+    yield;
     // The armour: two courses of quarried stones on that bed, the upper set back under the coping,
     // the lower at the waterline, overlapping, unevenly spaced and the odd one missing; and eight
     // big capstones, at the four corners, either side of where the causeway lands and two along
@@ -337,8 +339,9 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
         if (excess > 0) stone.translate(-p.nx * excess, 0, -p.nz * excess);
       };
     const { upper, lower } = ARMOUR.courses;
-    course(path, upper.step, upper.skip, 1, put, 0.2, 0.07, upper.r);
-    course(path, lower.step, lower.skip, 500, put, 0.52, 0.07, lower.r);
+    yield;
+    yield* courseSteps(path, upper.step, upper.skip, 1, put, 0.2, 0.07, upper.r);
+    yield* courseSteps(path, lower.step, lower.skip, 500, put, 0.52, 0.07, lower.r);
     const corner = (sx: number, sz: number): Station => {
       const a = Math.atan2(sz, sx);
       return { x: A.x + sx * (A.hw - A.radius) + Math.cos(a) * A.radius, z: A.z + sz * (A.hd - A.radius) + Math.sin(a) * A.radius, nx: Math.cos(a), nz: Math.sin(a), y: 0 };
@@ -551,7 +554,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
    * and rock flanks (plan.AIRPORT_ROAD.flank) down to the beach or the sea bed, faced with boulders.
    * Piers stand in the parapets at both ends and under the four lamps on the east side.
    */
-  function causeway(g: T.Object3D, rocks: T.BufferGeometry[]) {
+  function* causewaySteps(g: T.Object3D, rocks: T.BufferGeometry[]): Steps {
     const from = R.beach - 0.15,
       half = R.top / 2,
       walk = plan.ROAD_WIDTH / 2 + 0.24,
@@ -577,6 +580,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
           : [[walk, 0.05], [walk, 0.29], [walk + 0.03, 0.32], [half - 0.03, 0.32], [half, 0.29], [half, -0.12]];
       solid(g, sweep(path, prof), L.coping, 'stone', { band: true, name: 'airport-parapet' });
     }
+    yield;
     // Piers, square and a little proud of the parapet both ways, capped: at each end on both sides,
     // and under the four lamps on the east side.
     const stone: Piece[] = [],
@@ -591,6 +595,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     }
     cluster(g, stone, L.coping, 'stone', { band: false });
     cluster(g, caps, L.dressing, 'stone', { band: false });
+    yield;
     // The causeway's lamps: the town's cast-iron standard, a little shorter, on the east piers.
     // Their heads (the ladder bar, the lantern's tray, roof and cap) cast no shadow: four in a row
     // threw a row of chevrons along the road that read as painted arrows pointing at the airport.
@@ -598,13 +603,14 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     // east parapet even the posts' thin shadows fall on the flank and the sea in the opening view
     // and the airport's chapter.
     for (const z of lampsAt) quietHead(lamp(g, R.x + mid, z, 1.6, plan.airportRoadTop(z) + 0.5));
+    yield;
     // Stones on both flanks in two overlapping courses like the island's, smaller where the ramp is
     // low, up to the island's own armour.
     const flank: Station[] = [];
     for (let z = from - 0.3; z > A.z + A.hd + 0.25; z -= 0.1) flank.push({ x: R.x, z, nx: 1, nz: 0, y: plan.airportRoadTop(z) });
     for (const side of [-1, 1])
       for (const [f0, { r: r0, step, skip }, seed] of [[0.22, ARMOUR.courses.flankUpper, 1000 + side * 300], [0.56, ARMOUR.courses.flankLower, 2000 + side * 300]] as const)
-        course(flank, step, skip, seed, (s, f, size, k) => {
+        yield* courseSteps(flank, step, skip, seed, (s, f, size, k) => {
           const drop = s.y - 0.03 - toe(s);
           if (drop * (1 - f) < 0.06) return;
           const r = size * T.MathUtils.clamp(drop / 0.9, 0.45, 1),
@@ -632,7 +638,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
    * of it stands inside its plan (the overview frames the hangar by it) and on y 0, like the hall's
    * plinth. No glass, no lettering.
    */
-  function hangar(g: T.Group) {
+  function* hangarSteps(g: T.Group): Steps {
     const H = plan.HANGAR,
       h = new T.Group(),
       len = H.x1 - H.x0,
@@ -696,6 +702,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     for (const [open, x] of [[true, gable - 0.2], [false, -gable]] as const)
       cladding.push({ geometry: new T.ExtrudeGeometry(gableShape(open), { depth: 0.2, bevelEnabled: false, curveSegments: 24 }), matrix: placed(x, 0, 0, 0, Math.PI / 2, 0) });
     for (const s of [-1, 1]) cladding.push(block(-gable + 0.2, gable - 0.2, 0, under(wall) + 0.02, s > 0 ? wall - 0.2 : -wall, s > 0 ? wall : -wall + 0.2));
+    yield;
     // The plinth course, 0.08 proud, round the walls but for the doorway and the south door: the
     // side walls' runs end to end, the gables' between them.
     const p = 0.08,
@@ -722,6 +729,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
       for (const x of ribX) stone.push(block(x - 0.08, x + 0.08, foot - 0.01, cornice[0], z0, z1));
       stone.push(block(-gable - 0.06, gable + 0.06, cornice[0], cornice[1], sz > 0 ? wall - 0.02 : -wall - 0.07, sz > 0 ? wall + 0.07 : -wall + 0.02));
     }
+    yield;
     // The west gable, to the sea: the cornice carried across it between the corners, an archivolt
     // from eave to eave under the roof's edge, as the hall's gables have, and two piers like the
     // side walls' carried on past the cornice as pilasters to the archivolt (set back from both),
@@ -734,6 +742,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
       const head = yc + Math.sqrt((Ri - 0.14) ** 2 - (Math.abs(z) + 0.07) ** 2) - 0.01;
       stone.push(block(-gable - 0.06, -gable + 0.02, foot - 0.01, cornice[0], z - 0.08, z + 0.08), block(-gable - 0.045, -gable + 0.02, cornice[1], head, z - 0.07, z + 0.07));
     }
+    yield;
     // The roof: the barrel shell from verge to verge, a bull-nosed roll along each eave, its ribs
     // over the standing seams (one over each pier) and a broader one on each verge, all reaching
     // the crown's 2.4 and no further.
@@ -767,6 +776,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
       for (const x of ribX) rib(x, 0.1);
       for (const sx of [-1, 1]) rib(sx * (len / 2 - 0.065), 0.13);
     }
+    yield;
     // The doorway: blonde jambs on the gable's face either side, an impost on each, and the
     // archivolt from impost to impost round the arch, up to just under the roof's edge. In it four
     // green leaves under the arched head, set 0.08 back from the face, their stiles (to the arch)
@@ -1043,17 +1053,25 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
    * the forecourt's furniture and the apron's ground-service kit. The boulders of the armour and the
    * causeway's flanks are merged into one geometry before batching.
    */
-  function airportGround(g: T.Group) {
+  function* airportGroundSteps(g: T.Group): Steps {
     deckLawn(g);
-    const rocks = deckEdge(g);
+    yield;
+    const rocks = yield* deckEdgeSteps(g);
+    yield;
     surfaces(g);
+    yield;
     asphalt(g);
     laneDressing(g);
-    causeway(g, rocks);
-    hangar(g);
+    yield;
+    yield* causewaySteps(g, rocks);
+    yield;
+    yield* hangarSteps(g);
+    yield;
     windsock(g);
     forecourt(g);
+    yield;
     apronKit(g);
+    yield;
     const merged = mergeGeometries(rocks, false)!;
     rocks.forEach((r) => r.dispose());
     STONE.dispose();
@@ -1079,7 +1097,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     const tone = opts.tone ?? 0,
       mid = new T.Vector3();
     const geometries = list.map(({ geometry, matrix }) => {
-      const p = (geometry.index ? geometry.toNonIndexed() : geometry.clone()).applyMatrix4(matrix);
+      const p = (geometry.index ? geometry.toNonIndexed() : copyGeometry(geometry)).applyMatrix4(matrix);
       for (const name of Object.keys(p.attributes)) if (name !== 'position' && name !== 'normal') p.deleteAttribute(name);
       if (tone) {
         p.computeBoundingBox();
@@ -1158,7 +1176,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
    * No text, numbers or logos anywhere. Window roles: the glass is 'civic' (the batch's) but for
    * the cab ('cab') and the board's rows ('beacon').
    */
-  function buildAirport(shell: T.Group, site: plan.Site) {
+  function* buildAirportSteps(shell: T.Group, site: plan.Site): Steps {
     const { floor, eave, apex } = HALL_LEVELS,
       hx = R.x - site.x, // the hall's middle, on the causeway's axis
       hw = 2.1,
@@ -1213,6 +1231,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     /* -------------------------------------------------------------- */
     // The plinth, battered, from y 0 (the deck hides its foot, so Inspect sees it on the ground).
     box(shell, hx, floor / 2, (z0 + z1) / 2, 2 * hw + 0.24, floor, z1 - z0 + 0.24, palette.plinth, 'ashlar', { taper: floor * 0.105 });
+    yield;
     // The walls: the back gable, the body, and the front gable round the arch's porch, sharp-edged
     // so that their joints on the side walls show no seam.
     const gable = (open: boolean) => {
@@ -1277,6 +1296,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     /* -------------------------------------------------------------- */
     /* The hall's dressings                                            */
     /* -------------------------------------------------------------- */
+    yield;
     // The moulded plinth course round the hall, 0.12 proud, stopped at the arch's jambs.
     {
       const p = 0.12,
@@ -1312,10 +1332,12 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
       bayIn = 0.26; // a pilaster's base, either side of it
     banded(back, -cornerIn, -bayIn);
     banded(back, bayIn, cornerIn);
+    yield;
     // The west wall: the jet bridge's portal in its north bay, a window in the south bay.
     const portal = { u: JET_BRIDGE.z - site.z, w: JET_BRIDGE.width[0], y0: JET_BRIDGE.floor, y1: JET_BRIDGE.floor + JET_BRIDGE.height[0] };
     banded(west, z0 + 0.36 + 0.05, portal.u - portal.w / 2 - 0.14);
     banded(west, 0.1 + bayIn, z1 - 0.36 - 0.05);
+    yield;
     // The cornice under the eaves' rolls: a bed and a corona along both side walls, returned 0.5
     // round each corner onto the gables.
     for (const sx of [-1, 1]) {
@@ -1374,6 +1396,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     for (const u of [-0.95, 0.95]) archWindow(back, u);
 
     /* -------------------------------------------------------------- */
+    yield;
     /* The arch, its porch's screen and the board                      */
     /* -------------------------------------------------------------- */
     {
@@ -1478,6 +1501,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
       solid(hx - archW / 2 - 0.3 + i * 0.08, hx + archW / 2 + 0.3 - i * 0.08, 0, A.deck + 0.06 + 0.12 * (i + 1), z1 + 0.1, z1 + 0.1 + 0.3 * (2 - i), palette.plinth, 'stone');
 
     /* -------------------------------------------------------------- */
+    yield;
     /* The link block                                                  */
     /* -------------------------------------------------------------- */
     {
@@ -1518,6 +1542,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     }
 
     /* -------------------------------------------------------------- */
+    yield;
     /* The control tower                                               */
     /* -------------------------------------------------------------- */
     {
@@ -1617,6 +1642,7 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     }
 
     /* -------------------------------------------------------------- */
+    yield;
     /* The jet bridge                                                  */
     /* -------------------------------------------------------------- */
     {
@@ -1700,6 +1726,6 @@ export function createAirport(ctx: TownContext, kit: Kit, props: Props, nature: 
     merge(shell, bars, L.green, 'paint', { shadow: false });
     merge(shell, iron, L.iron, 'iron', { shadow: false });
   }
-  return { airportGround, buildAirport };
+  return { airportGroundSteps, buildAirportSteps, airportGround: (g: T.Group) => finish(airportGroundSteps(g)) }; // (at once, for the checks)
 }
 export type Airport = ReturnType<typeof createAirport>;

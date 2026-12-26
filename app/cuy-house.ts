@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { WASH_PEAK } from './city-materials';
-import { finish, hash, palette, type Steps, type TownContext } from './town-shared';
+import { hash, palette, type Steps, type TownContext } from './town-shared';
 import type { WindowRole } from './town-batch';
 import { Stock, blend, block, cloth, cuts, frame, frustum, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
@@ -574,5 +574,5 @@ export function createCuyHouse(ctx: TownContext) {
       eye.face([dab[0], dab[3], dab[4], dab[5]], [0, 0, 1], tone(W.charcoal, 0.5));
     }
   }
-  return { buildCuyHouseSteps, buildCuyHouse: (shell: T.Object3D) => finish(buildCuyHouseSteps(shell)) };
+  return { buildCuyHouseSteps };
 }
