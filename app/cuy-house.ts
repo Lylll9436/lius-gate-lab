@@ -89,8 +89,11 @@ export function bench(timber: Pen, masonry: Pen, long: number, h: number, seed: 
 /* ------------------------------------------------------------------ */
 /**
  * The house's measures, in its own frame (its plan's middle, x east, z south, y 0 the ground):
- * - `wall`: the adobe's faces; `base`: the fitted stones' plane and top; `floor`: the terrace's floor,
- *   `sill` its parapet's top and `deep` that parapet's thickness;
+ * - `wall`: the adobe's faces; `base`: the fitted stones' plane and top, how far they swell out of their
+ *   joints and how wide those are (steep: at 0.032 a stone's cheek stood edge-on to the file's camera, and
+ *   the ring round the house, which cannot tell what lies behind what along such a face, showed through
+ *   Matias as he walked past); `floor`: the terrace's floor, `sill` its parapet's top and `deep` that
+ *   parapet's thickness;
  * - `room`: the lookout over the penguins, on the south-west corner (its plan; `eaves` its plate's
  *   height, `out` how far its roof oversails it, `rise` the roof's), and its balcony's reach;
  * - `veranda`: along the plaza's side, its reach, its roof's head and drop;
@@ -99,7 +102,7 @@ export function bench(timber: Pen, masonry: Pen, long: number, h: number, seed: 
  */
 const CUY_HOUSE = {
   wall: { x: 2.06, z: 1.51 },
-  base: { x: 2.09, z: 1.54, top: 0.46, swell: 0.045 },
+  base: { x: 2.09, z: 1.54, top: 0.46, swell: 0.045, joint: 0.018 },
   floor: 2.12,
   sill: 2.54,
   deep: 0.18,
@@ -187,7 +190,7 @@ export function createCuyHouse(ctx: TownContext) {
         plate(p, s > 0 ? line : line.reverse(), 0.03, 0.062, tone(W.blue), { bevel: 0.018, open: [0, 1, 2, 3] });
       }
     for (const s of [-1, 1]) turned(p.at(s * 0.055, h * 0.44, 0.062, 0, PI / 2), [[0.032, 0], [0.036, 0.018], [0, 0.034]], 6, tone(palette.brass));
-    block(step.at(x, 0, 0), -w / 2 - 0.3, w / 2 + 0.3, -0.06, 0.055, 0.0, 0.46, tone(W.stoneLight), { hide: 'db', bevel: 0.03 });
+    block(step.at(x, 0, 0), -w / 2 - 0.3, w / 2 + 0.3, -0.06, 0.055, 0.0, 0.46, tone(W.stoneLight), { hide: 'db', bevel: 0.03, drop: 0.5 });
   }
   /** The fitted base along one wall (its frame, its plane at z 0), `half` its half length, left out in the `gaps` (a doorway's, the stair's). */
   function baseOn(f: Pen, half: number, seed: number, gaps: P2[] = []) {
@@ -205,7 +208,7 @@ export function createCuyHouse(ctx: TownContext) {
         for (let i = 0; i + 1 < at.length; i++) {
           const [a, b, y0, y1] = [at[i], at[i + 1], levels[r], levels[r + 1]],
             c = tone(W.stone[Math.floor(hash(seed * 5.1 + r * 11 + i * 3.7 + k) * 3) % 3], 0.98 + 0.1 * hash(seed + i * 7.1 + r));
-          stone(f, [[a, y0, 0], [b, y0, 0], [b, y1, 0], [a, y1, 0]], [0, 0, 1], 0.032, B.swell, c, [r ? 0.6 : 0.8, i + 2 === at.length ? 1 : 0.6, r ? 1 : 0.66, i ? 0.6 : 1]);
+          stone(f, [[a, y0, 0], [b, y0, 0], [b, y1, 0], [a, y1, 0]], [0, 0, 1], B.joint, B.swell, c, [r ? 0.5 : 0.8, i + 2 === at.length ? 1 : 0.46, r ? 1 : 0.54, i ? 0.46 : 1]);
         }
       }
       // The ledge the adobe stands back on.
@@ -367,15 +370,20 @@ export function createCuyHouse(ctx: TownContext) {
         line: P2[] = [[x1, -0.06], [x0, -0.06]];
       for (let k = 0; k <= great; k++) line.push([edge(k), top(k)], [edge(k + 1), top(k)]);
       plate(f, line, 0, S.flank, adobe, { bevel: 0.02, open: [0], back: true });
-      for (let k = 0; k <= great; k++) block(f, edge(k + 1) - 0.02, edge(k) + 0.045, top(k), top(k) + 0.075, -0.035, S.flank + 0.045, tone(W.stoneLight, 0.97 + 0.06 * hash(k * 3.3)), { hide: 'dl', bevel: 0.022 });
+      for (let k = 0; k <= great; k++) {
+        const [from, to] = [edge(k + 1) - 0.02, edge(k) + 0.045];
+        block(f, from, to, top(k), top(k) + 0.075, -0.035, S.flank + 0.045, tone(W.stoneLight, 0.97 + 0.06 * hash(k * 3.3)), { hide: 'dl', bevel: 0.022 });
+        // (A shadow is cast by what faces away from the sun: without its underside the light came through under each cope.)
+        underside(f, from, to, top(k), -0.035, S.flank + 0.045, tone(W.stoneLight, 0.6));
+      }
       // The landing's far end.
       block(n, -S.x2 - S.flank, -S.x2, -0.06, P - 0.02, 0, S.tread, adobe, { hide: 'dbfu', bevel: 0 });
       block(n, -S.x2 - S.flank - 0.045, -S.x2 + 0.035, P - 0.02, P + 0.055, 0, S.tread + S.flank + 0.045, tone(W.stoneLight), { hide: 'db', bevel: 0.022 });
       underside(n, -S.x2 - S.flank - 0.045, -S.x2 + 0.035, P - 0.02, 0, S.tread + S.flank + 0.045, tone(W.stoneLight, 0.6));
       yield;
       const base = cuts(x0 - x1, 0.5, 21).map((v) => v + x1);
-      for (let i = 0; i + 1 < base.length; i++) stone(f.at(0, 0, S.flank), [[base[i], -0.06, 0], [base[i + 1], -0.06, 0], [base[i + 1], 0.28, 0], [base[i], 0.28, 0]], [0, 0, 1], 0.03, 0.04, tone(W.stone[(i * 2) % 3]), [0.8, i + 2 === base.length ? 1 : 0.6, 1, i ? 0.6 : 1]);
-      stone(m.at(S.x2 + S.flank, 0, -A.z, PI / 2), [[0.02, -0.06, 0], [S.tread + S.flank, -0.06, 0], [S.tread + S.flank, 0.28, 0], [0.02, 0.28, 0]], [0, 0, 1], 0.03, 0.04, tone(W.stone[1]), [0.8, 1, 1, 0.6]);
+      for (let i = 0; i + 1 < base.length; i++) stone(f.at(0, 0, S.flank), [[base[i], -0.06, 0], [base[i + 1], -0.06, 0], [base[i + 1], 0.28, 0], [base[i], 0.28, 0]], [0, 0, 1], H.base.joint, 0.04, tone(W.stone[(i * 2) % 3]), [0.8, i + 2 === base.length ? 1 : 0.46, 1, i ? 0.46 : 1]);
+      stone(m.at(S.x2 + S.flank, 0, -A.z, PI / 2), [[0.02, -0.06, 0], [S.tread + S.flank, -0.06, 0], [S.tread + S.flank, 0.28, 0], [0.02, 0.28, 0]], [0, 0, 1], H.base.joint, 0.04, tone(W.stone[1]), [0.8, 1, 1, 0.46]);
       // Three niches, the highlands' blind windows, growing with the stair, a clay pot in each.
       for (const [x, y, nw, nh] of [[0.52, 0.42, 0.3, 0.42], [-0.12, 0.62, 0.34, 0.54], [-0.78, 0.86, 0.38, 0.66]]) {
         const q = f.at(x, y, S.flank),
@@ -401,7 +409,8 @@ export function createCuyHouse(ctx: TownContext) {
         dark = tone(W.timberDark);
       for (let i = 0; i < 4; i++) {
         const p = e.at((i / 3 - 0.5) * 2 * (half - 0.08), 0, v);
-        block(p, -0.12, 0.12, -0.06, 0.16, -0.12, 0.12, tone(W.stoneLight), { bevel: 0.03, lean: [0.18, 0.18] });
+        // (Its top weathered flat: a chamfer at half a right angle, seen from above and behind, is edge-on, as the base's joints were.)
+        block(p, -0.12, 0.12, -0.06, 0.16, -0.12, 0.12, tone(W.stoneLight), { bevel: 0.035, drop: 0.5, lean: [0.18, 0.18] });
         block(p, -0.062, 0.062, 0.16, beamY - 0.13, -0.062, 0.062, timber, { bevel: 0.018, hide: 'ud' });
         // A carved bolster between post and beam.
         plate(p.at(0, beamY - 0.13, -0.055), [[-0.1, 0], [0.1, 0], [0.22, 0.09], [0.22, 0.13], [-0.22, 0.13], [-0.22, 0.09]], 0, 0.11, dark, { bevel: 0.014, back: true });

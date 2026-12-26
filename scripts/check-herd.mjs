@@ -339,6 +339,14 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
     assert(nods >= 10 && nods < on.length - 4, `On ${of} ${nods ? `one nods to ${nods} of the ${on.length} beats of his tune` : 'none nods to his tune'}: now and then, a good ten times.`);
     if (day === times) said.push(`the five nearest him as he plays ${near.slice(0, 5).map((n) => deg(n.body)).join(', ')} degrees off him, one nodding to ${nods} beats of ${on.length}`);
   }
+  // Nor is their town a model of one while they are in it: never long without a step of one of the eight. (A hop or a turn on the spot is none.)
+  {
+    const tread = (t) => H.HERD.some((_, k) => hypot(...['x', 'z'].map((c) => D.day(k, from + t + 0.1)[c] - D.day(k, from + t)[c])) > 0.01),
+      steps = Array.from({ length: Math.floor((away - home) * 10) }, (_, i) => home + i / 10).filter(tread),
+      rest = max(...[...steps, away].map((t, i) => t - (i ? steps[i - 1] + 0.1 : home)));
+    assert(rest <= 4, `On ${of} none of the eight takes a step in their town for ${f3(rest)} s: four at the most.`);
+    if (day === times) said.push(`in their town one of the eight on its way for ${Math.round((10 * steps.length) / (away - home))} seconds of 100, none for ${rest.toFixed(1)} s at the longest`);
+  }
   // Over the bridge one after another, and the other way round as they come back: strung out as animals are, one stopping to look at the water, the pup late and at a run.
   const mid = [0, 1].map((i) => (C.CUY_BRIDGE.line[1][i] + C.CUY_BRIDGE.line[2][i]) / 2),
     past = [0, 1].map((n) =>

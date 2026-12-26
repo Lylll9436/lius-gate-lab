@@ -40,7 +40,7 @@ const MATIAS_LOOK = {
   boots: '#70503b',
   sole: '#45352b',
   // The props: greens; the bass (a muted oxblood body, a cream guard, a maple neck, a dark board); the camera.
-  leaf: ['#6d8b45', '#7f9c4e', '#5c7a42', '#8ea756'],
+  leaf: ['#526933', '#60773a', '#455c30', '#6c7f40'],
   stem: '#93a964',
   twine: '#cbb284',
   bass: '#9b554a',
@@ -391,10 +391,12 @@ function skinPiece() {
     rows = [0.588, 0.606, 0.632, 0.662, 0.695, 0.73, 0.768, 0.806, 0.842, 0.876].map((y) =>
       Array.from({ length: n }, (_, j) => {
         const a = wrap((TAU * (j + 0.5)) / n),
-          b = Math.abs(a);
-        if (y - cropAt(a) > 0.062 || (b > 2 && y - cropAt(a) > 0.045)) return null;
-        // (Under the crop and the curls it is dark, so no skin shows between two locks.)
-        return onSkin(a, y, 0, y > 0.87 || (b > 0.8 && y > 0.85) || (b > 1 && y > 0.8) || (b > 1.9 && y > 0.75) ? dark : base);
+          b = Math.abs(a),
+          under = y - cropAt(a);
+        // (It goes on a little way under the crop, sunk there so none of it comes through, and nothing is
+        // seen between the two. Under the crop and the curls it is dark, so no skin shows between two locks.)
+        if (under > 0.09) return null;
+        return onSkin(a, y, under > 0.035 ? -0.006 : 0, y > 0.87 || (b > 0.8 && y > 0.85) || (b > 1 && y > 0.8) || (b > 1.9 && y > 0.75) ? dark : base);
       }),
     );
   return patch(rows, true);
@@ -621,7 +623,7 @@ function* hairSteps(): Steps<{ pieces: T.BufferGeometry[]; covers: (x: number, y
       return mid.clone().lerp(light, 0.6 * smooth(n.y, 0, 0.95) * (1 - shut)).lerp(dark, smooth(shut, 0.12, 0.85));
     },
     // The dark of the mass, under and between the curls.
-    pieces = [paint(new T.SphereGeometry(1, 12, 4, 0, TAU, 0, 0.98).scale(DOME.r[0] - 0.004, DOME.r[1] - 0.004, DOME.r[2] - 0.004).translate(cx, cy, cz), shade(L.hair, 0.42))];
+    pieces = [paint(new T.SphereGeometry(1, 12, 4, 0, TAU, 0, 0.98).scale(DOME.r[0] - 0.0005, DOME.r[1] - 0.0005, DOME.r[2] - 0.0005).translate(cx, cy, cz), shade(L.hair, 0.42))];
   for (let i = 0; i < sweeps.length; i++) {
     if (i % 3 === 2) yield;
     pieces.push(shownOnly(skin(sweeps[i], colour), (x, y, z) => dome(x, y, z) < 0.0015 || field(x, y, z, i, 0.9) < -0.001));

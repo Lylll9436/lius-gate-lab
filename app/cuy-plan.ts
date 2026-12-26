@@ -419,8 +419,9 @@ export const FLOOR = {
   ring: 0.034,
   inlay: 0.04,
   dip: 0.05,
-  /** The Costa's crushed shell; the crest walk's two rows of flags, the inner a hair the lower (each lies a little over the other's edge). */
+  /** The Costa's walk: its crushed shell, and the flags laid in it; the crest walk's two rows of flags, the inner a hair the lower (each lies a little over the other's edge). */
   shell: 0.017,
+  flagged: 0.027,
   setts: [0.017, 0.021],
   /** The slabs in the lawn before the house's outside stair, a little proud of the walk's kerb. */
   slabs: 0.028,
@@ -492,9 +493,10 @@ export const PERGOLA = { at: [9.93, 2.0] as XZ, r: 1.3 };
 /** Where he kneels to feed the cuys, on their day meadow, and the bench on the crest, over their roofs, where he plays to them. (Where he films them from he works out for himself, by the gap between their roofs: cuy-figure.) */
 export const KEEPER = {
   feed: { at: [3.55, -1.05] as XZ, ry: 0.12 },
-  /** His barrow of greens, left along the meadow's wall (its wheel at the wall's end, its handles into the meadow): a corner of it within his reach from where he stands before he kneels. */
-  barrow: { at: [4.132, -1.688] as XZ, ry: 3.0 },
-  bass: { at: polar(0.29, 8.42) as XZ, ry: inward(0.29) },
+  /** His barrow of greens, left along the meadow's wall (its wheel at the wall's end, its handles into the meadow): a corner of it within his reach from where he stands before he kneels. On the side of its tub that is turned to him hangs a lantern, for the nights. */
+  barrow: { at: [4.132, -1.688] as XZ, ry: 3.0, lantern: [4.212, -1.4] as XZ },
+  /** Where he plays, and the lantern that stands on the free end of his bench. */
+  bass: { at: polar(0.29, 8.42) as XZ, ry: inward(0.29), lantern: [-1.627, -7.57] as XZ },
 };
 /** How long he and the animals take to settle when the town is held (Pause), and under reduced motion (seconds). One for all of them: each clock falls behind by its own at every Pause, and with two the cuys would drift from their keeper. */
 export const ZOO_HOLD = { settle: 0.8, reduced: 0.15 };
@@ -502,8 +504,8 @@ export const ZOO_HOLD = { settle: 0.8, reduced: 0.15 };
 export const ZOO_TEMPO = 100;
 
 /* ---- the lamps ---- */
-/** Low, six: a pair on the sea's side of the gate, either side of the jetty's head (the first and the last here), one at the forecourt, one at the Costa's turn, one by the bench on the crest, and one on the grass between the forest's boards and the cuys' day meadow. */
-export const LAMPS: XZ[] = [onAxis(6.9, -1.12), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), [5.85, 1.25], onAxis(6.9, 1.12)];
+/** Low, six: a pair on the sea's side of the gate, either side of the jetty's head (the first and the last here), one where the gate's path, the forecourt and the plaza meet, one at the Costa's turn, one by the bench on the crest, and one on the grass between the forest's boards and the cuys' day meadow. */
+export const LAMPS: XZ[] = [onAxis(6.9, -1.12), [0.5, 3.35], [-8.8, 2.4], polar(0.45, 8.62), [5.85, 1.25], onAxis(6.9, 1.12)];
 /** Whether a lamp is one of the pair at the gate; and how each is turned: those two square to the gate, the others no two alike. */
 export const byTheGate = (k: number) => k === 0 || k === 5;
 export const lampTurn = (k: number) => AXIS + (byTheGate(k) ? 0 : k * 0.9);

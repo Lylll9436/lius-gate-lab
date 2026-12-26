@@ -57,7 +57,7 @@ const STEP = 0.26;
 /**
  * The floor drawn at a point of the island where he goes: what his soles stand on. It is what is laid over the
  * ground there, by the plan's own table (cuy-plan's FLOOR and BRIDGES): the plaza's, the forecourt's and the
- * arrival's paving, the Costa's shell, the Sierra's setts, the Selva's boards, and the loop's two bridges, which he
+ * arrival's paving, the Costa's flags, the Sierra's setts, the Selva's boards, and the loop's two bridges, which he
  * goes on to and off as he steps on to a layer and off it. check-matias.mjs holds it to the floor that is drawn.
  */
 function matiasFloor(x: number, z: number) {
@@ -72,7 +72,7 @@ function matiasFloor(x: number, z: number) {
     mean = (a: number, b: number) => (a + b) / 2;
   let y = ground + laid(mean(F.flags, F.ring), paved);
   if (C.inSierra(x, z)) y = max(y, ground + laid(mean(F.setts[0], F.setts[1]), C.sierraWalk(x, z)));
-  else y = max(y, ground + laid(F.shell, C.costaWalk(x, z)), ground + laid(F.boards, C.boardwalk(x, z)));
+  else y = max(y, ground + laid(F.flagged, C.costaWalk(x, z)), ground + laid(F.boards, C.boardwalk(x, z)));
   if (abs(r - B.r) < B.half)
     for (const span of B.spans) {
       const { from, to } = span,

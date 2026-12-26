@@ -12,7 +12,8 @@ import type { XZ } from './cuy-plan';
 /*
  * What visitors walk on, through and past on the zoo island: the jetty and its reed boats, the gate and
  * the low walls either side of it, the loop's two bridges and its boardwalk, the cuys' own bridge, the
- * walls and rails one leans on, two benches, the macaws' pergola, the keeper's barrow and six low lamps.
+ * walls and rails one leans on, two benches, the macaws' pergola, the keeper's barrow, six low lamps and
+ * the keeper's own two lanterns.
  */
 const W = CUY_WALLS;
 const { PI, abs, atan2, cos, hypot, max, min, sin } = Math;
@@ -40,11 +41,23 @@ const POOL_EDGE = 0.85;
 /**
  * The lamps' pools, how far each reaches and how strong it is: the tropic island's (TROPIC_LAMPS.pool), a little wider on open
  * ground; the pair at the gate light the whole threshold between them, each little more than half as strongly, for at night the way
- * in comes third, after the house and the cuys' town; the cuys' own pair of lanterns a smaller one.
+ * in comes third, after the house and the cuys' town; the cuys' own pair of lanterns a smaller one. The keeper's two light his two scenes,
+ * wide and gently: the meadow as far as the last cuy that waits its turn, and all round his bench.
  */
-const ZOO_POOL: Record<'open' | 'gate' | 'small', P2> = { open: [1.15, 0.42], gate: [1.4, 0.24], small: [0.72, 0.42] };
-/** Every pool: where it lies, how far it reaches and how strong it is (cuy-plan's LAMPS, the house's front door, and the foot of the cuys' ramp, where cuy-town stands its two lanterns). */
-const lights = (): [...XZ, ...P2][] => [...C.LAMPS.map((at, k): [...XZ, ...P2] => [...at, ...(C.byTheGate(k) ? ZOO_POOL.gate : ZOO_POOL.open)]), [DOOR_LIGHT.x, DOOR_LIGHT.z, ...ZOO_POOL.open], [...C.polar(C.TOWN.ramp.phi, C.SIERRA.r1 - 0.92), ...ZOO_POOL.small]];
+const ZOO_POOL: Record<'open' | 'gate' | 'small' | 'meadow' | 'bench', P2> = { open: [1.15, 0.42], gate: [1.4, 0.24], small: [0.72, 0.42], meadow: [1.9, 0.3], bench: [1.35, 0.3] };
+/** The keeper's two lanterns, as small as the cuys' own (cuy-plan's KEEPER): one hangs on his barrow's tub, clear of the end he reaches over, the other he has set down on his bench, a little askew. How high over the ground its foot is, and how far round from what it is on it is turned. */
+const HIS_LANTERNS = [
+  { ...C.KEEPER.barrow, up: 0.23, turn: 0 },
+  { ...C.KEEPER.bass, up: 0.46, turn: 0.3 },
+];
+/** Every pool: where it lies, how far it reaches and how strong it is (cuy-plan's LAMPS, the house's front door, the foot of the cuys' ramp, where cuy-town stands its two lanterns, and the keeper's own two). */
+const lights = (): [...XZ, ...P2][] => [
+  ...C.LAMPS.map((at, k): [...XZ, ...P2] => [...at, ...(C.byTheGate(k) ? ZOO_POOL.gate : ZOO_POOL.open)]),
+  [DOOR_LIGHT.x, DOOR_LIGHT.z, ...ZOO_POOL.open],
+  [...C.polar(C.TOWN.ramp.phi, C.SIERRA.r1 - 0.92), ...ZOO_POOL.small],
+  [...C.KEEPER.barrow.lantern, ...ZOO_POOL.meadow],
+  [...C.KEEPER.bass.lantern, ...ZOO_POOL.bench],
+];
 /** The nearest light's on a place of the ground, as batch()'s aWash has it. */
 const lampLight = (all = lights()) => (x: number, _y: number, z: number) => {
   let [d, strength] = [Infinity, 0];
@@ -54,11 +67,16 @@ const lampLight = (all = lights()) => (x: number, _y: number, z: number) => {
   }
   return [strength, 0, WASH_PEAK + (POOL_EDGE - WASH_PEAK) * min(1, d), -1];
 };
-/** The same lamps' light on what stands by them (the gate's piers): by how near its flame is, and how far a face is turned to it. */
-const flameLight = (x: number, y: number, z: number, [a, b, c]: V3) => {
+/** The flames themselves: the lamps', and the keeper's. */
+const flames = (): V3[] => [
+  ...C.LAMPS.map(([x, z]): V3 => [x, groundAt(x, z) + FLAME.up, z]),
+  ...HIS_LANTERNS.map(({ at, lantern: [x, z], up }): V3 => [x, groundAt(...at) + up + 0.09, z]),
+];
+/** Their light on what stands by them (the gate's piers, his bench's boards and his barrow): by how near a flame is, and how far a face is turned to it. */
+const flameLight = (all = flames()) => (x: number, y: number, z: number, [a, b, c]: V3) => {
   let [s, u] = [0, POOL_EDGE];
-  for (const [lx, lz] of C.LAMPS) {
-    const [dx, dy, dz] = [lx - x, groundAt(lx, lz) + FLAME.up - y, lz - z],
+  for (const [lx, ly, lz] of all) {
+    const [dx, dy, dz] = [lx - x, ly - y, lz - z],
       d = hypot(dx, dy, dz);
     if (d > FLAME.far) continue;
     const on = min(1, 1.5 * max(0, (a * dx + b * dy + c * dz) / d));
@@ -247,7 +265,9 @@ export function createCuyBuilt(ctx: TownContext) {
    */
   function* gate(p0: Pen): Steps {
     const [x, z] = C.onAxis(C.ARRIVAL.gate),
-      f = p0.lit(flameLight).at(x, groundAt(x, z) - 0.02, z, C.AXIS),
+      // (Lit where it stands before its own middle: nothing behind that sees a lamp.)
+      light = flameLight(),
+      f = p0.lit((x, y, z, n) => (C.offAxis(x, z)[0] < C.ARRIVAL.gate ? [0, 0, POOL_EDGE, -1] : light(x, y, z, n))).at(x, groundAt(x, z) - 0.02, z, C.AXIS),
       H = 1.86,
       rows = 5,
       inner = (y: number) => 0.78 - 0.13 * (y / H),
@@ -557,9 +577,11 @@ export function createCuyBuilt(ctx: TownContext) {
       }
     }
     // The bench on the crest, facing over the cuys' roofs, where the keeper plays; one before the macaws' pergola.
-    const seat = (x: number, z: number, ry: number, long: number, seed: number, hex?: string) => {
+    const light = flameLight(),
+      seat = (x: number, z: number, ry: number, long: number, seed: number, hex?: string) => {
         const y = groundAt(x, z) + 0.02;
-        bench(timber.at(x, y, z, ry), p.at(x, y, z, ry), long, 0.44, seed, hex);
+        // (Its boards only: a stone's side, all in the light and all but edge-on, is a bright line beside it.)
+        bench(timber.lit(light).at(x, y, z, ry), p.at(x, y, z, ry), long, 0.44, seed, hex);
       },
       B = C.KEEPER.bass;
     seat(B.at[0] - 0.035 * sin(B.ry), B.at[1] - 0.035 * cos(B.ry), B.ry, 1.16, 1);
@@ -625,7 +647,10 @@ export function createCuyBuilt(ctx: TownContext) {
 
   /** The keeper's barrow of greens, left by the meadow's wall. */
   function barrow(masonry: Pen, x: number, z: number, ry: number) {
-    const p = masonry.at(x, groundAt(x, z) + 0.01, z, ry),
+    const at = [x, groundAt(x, z) + 0.01, z, ry] as const,
+      p = masonry.lit(flameLight()).at(...at),
+      // (In the tub, whose side keeps the lantern's light from them.)
+      heap = masonry.at(...at),
       blue = tone(W.blue),
       timber = tone(W.timber),
       // The tub: a rim round a deep bed, its long sides sloping.
@@ -657,7 +682,7 @@ export function createCuyBuilt(ctx: TownContext) {
         tall = 0.23 - 0.1 * f + 0.05 * hash(k * 3.7),
         out = 0.05 + 0.2 * f,
         on = (u: number, h: number): V3 => [x0 + dx * out * u, 0.3 + tall * h, z0 + dz * out * u];
-      blade(p, [[on(0, 0), 0.026], [on(0.4, 0.75), 0.05], [on(1, 1), 0.044]], on(1.7, 0.72), tone(['#7fa650', '#6b9643', '#92b25a'][k % 3], 0.95 + 0.12 * hash(k)));
+      blade(heap, [[on(0, 0), 0.026], [on(0.4, 0.75), 0.05], [on(1, 1), 0.044]], on(1.7, 0.72), tone(['#7fa650', '#6b9643', '#92b25a'][k % 3], 0.95 + 0.12 * hash(k)));
     }
   }
 
@@ -670,6 +695,12 @@ export function createCuyBuilt(ctx: TownContext) {
       block(q, -0.058, 0.058, 0.13, 0.5, -0.058, 0.058, tone(W.timberDark), { bevel: 0.016, hide: 'ud' });
       lantern(g, material, q.at(0, 0.5, 0), 1.25);
     });
+    for (const { at, ry, lantern: [x, z], up, turn } of HIS_LANTERNS) {
+      const q = p.at(x, groundAt(...at) + up, z, ry + turn);
+      lantern(g, material, q, 0.62);
+      // (What hangs wants an underside: the shadow is drawn from it.)
+      if (!turn) underside(q, -0.066, 0.066, 0, -0.066, 0.066, tone(W.timberDark, 0.6));
+    }
   }
   /**
    * The lamps' pools on the ground at night: round each lamp a fan, from its stone foot out, on into the foot of a wall that stands in it and as far as the edge of a terrace, that lights what is on it. By day it is not drawn at all.
@@ -733,8 +764,9 @@ export function createCuyBuilt(ctx: TownContext) {
         face(b, f, e);
       });
       if (atGate) {
-        // (Its last edge is the boards' own, as high as they are: it lights none of them.)
-        const rows = [gate - 0.45, front, deck0 + 0.004].map((t, i) => [0.01 - kerb, kerb - 0.01].map((s): V3 => {
+        // (Its last edge is the boards' own, as high as they are: it lights none of them. Its sides end short of the kerb's
+        // nose: over that they lit the sand below a second time, a broken line of bright points along the kerb.)
+        const rows = [gate - 0.45, front, deck0 + 0.004].map((t, i) => [0.03 - kerb, kerb - 0.03].map((s): V3 => {
           const [x, z] = C.onAxis(t, s);
           return [x, i < 2 ? groundAt(...C.onAxis(t)) : JETTY_HEAD, z];
         }));
@@ -774,7 +806,7 @@ export function createCuyBuilt(ctx: TownContext) {
       [t, l, w] = [tall.pen(), low.pen(), timber.pen()];
     yield* gate(t);
     yield;
-    wings(l.lit(flameLight));
+    wings(l.lit(flameLight()));
     yield;
     jetty(w, t);
     yield;

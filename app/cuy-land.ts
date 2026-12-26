@@ -31,7 +31,7 @@ export const CUY_LOOK = {
   loma: '#87a34f',
   plaza: '#cfc6b5',
   kerb: '#a9a090',
-  shell: '#f3eadb',
+  shell: '#e8dcc5',
   shellKerb: '#c9b592',
   sett: '#c2baa9',
   settDark: '#aaa294',
@@ -1153,7 +1153,7 @@ export function createCuyLand(ctx: TownContext) {
     );
     yield;
 
-    /* the Costa's: crushed shell between light stone kerbs, wide where it looks over the pool */
+    /* the Costa's: broad flags in crushed shell between light stone kerbs, wide where it looks over the pool */
     const shell = rgb(L.shell),
       kerbTone = rgb(L.shellKerb),
       floorY: Field = (x, z) => C.low(x, z) + F.shell,
@@ -1186,6 +1186,8 @@ export function createCuyLand(ctx: TownContext) {
       ),
     );
     yield;
+    costaFlags(stone, way, sides);
+    yield;
 
     /* the forest's boardwalk stands on a dark strip (its planks are the zoo's) */
     const under = rgb(L.boardUnder),
@@ -1202,6 +1204,55 @@ export function createCuyLand(ctx: TownContext) {
         });
       }),
     );
+  }
+  /**
+   * The flags of the Costa's walk, between its two edges: two rows that go round with it and fan out to the lookout's
+   * rim, their joints broken, each stone a shade of its own. A hand of the shell stays open round them, a finger of it
+   * between them.
+   */
+  function costaFlags(stone: Sheet, way: Stop[], sides: Stop[][]) {
+    const [open, joint, stride] = [0.17, 0.045, 0.62],
+      last = way.length - 1,
+      /** How far a place lies out over the shell that stays open, along the walk's own kerbs (0.1 wide) and the forecourt's. */
+      over: Field = (x, z) => max(shellEdge(x, z) + open, open - 0.1 - C.paving(x, z)),
+      long = way.reduce<number[]>((l, p, i) => [...l, i ? l[i - 1] + hypot(p.x - way[i - 1].x, p.z - way[i - 1].z) : 0], []),
+      // How far its two edges stand off its line, and off that line the joint between the rows: midway between them, eased where the round begins.
+      [near, far] = sides.map((s) => s.map((q, i) => abs((q.x - way[i].x) * way[i].nx + (q.z - way[i].z) * way[i].nz)));
+    let middle = near.map((d, i) => (far[i] - d) / 2);
+    for (let k = 0; k < 8; k++) middle = middle.map((m, i) => (middle[max(0, i - 1)] + 2 * m + middle[min(last, i + 1)]) / 4);
+    /** A corner of a flag: `d` along the walk, on the outer (`e` 0) or the inner edge of row `row`. */
+    const corner = (d: number, row: number, e: number, c: RGB, k: number) => {
+        const i = max(0, min(last - 1, long.findIndex((l) => l > d) - 1)),
+          t = clamp01((d - long[i]) / (long[i + 1] - long[i])),
+          along = (l: number[]) => l[i] + (l[i + 1] - l[i]) * t,
+          [[ax, az], [bx, bz]] = sides.map((s): XZ => [s[i].x + (s[i + 1].x - s[i].x) * t, s[i].z + (s[i + 1].z - s[i].z) * t]),
+          wide = along(near) + along(far),
+          split = along(near) + along(middle),
+          f = (row ? (e ? split + joint / 2 : wide - open) : e ? split - joint / 2 : open) / wide;
+        let [x, z] = [ax + (bx - ax) * f, az + (bz - az) * f];
+        // (Where they begin, on the round, that alone would bring them out on the forecourt's kerb.)
+        for (let n = 0; n < 4 && over(x, z) > 0; n++) {
+          const out = over(x, z),
+            [u, v] = [over(x + 0.01, z) - over(x - 0.01, z), over(x, z + 0.01) - over(x, z - 0.01)];
+          x -= (u / hypot(u, v)) * out;
+          z -= (v / hypot(u, v)) * out;
+        }
+        return stone.at(x, C.low(x, z) + C.FLOOR.flagged, z, 0, 1, 0, c, k);
+      },
+      // (From where the round is wide enough for them to the bank's wall.)
+      from = long[way.findIndex((_, i) => near[i] + far[i] > 0.75)],
+      run = long[last] - 0.03 - from,
+      n = round(run / stride),
+      cuts = Array.from({ length: n + 1 }, (_, k) => from + (run * (k + (k && k < n ? 0.3 * (hash(k * 5.3) - 0.5) : 0))) / n),
+      // (The other row's joints lie about the middles of these.)
+      between = [cuts[0], ...cuts.slice(1).map((d, k) => cuts[k] + (d - cuts[k]) * (0.5 + 0.16 * (hash(k * 9.1) - 0.5))), cuts[n]];
+    for (const [row, at] of [cuts, between].entries())
+      for (let k = 0; k + 1 < at.length; k++) {
+        const c = mix(rgb(L.sett), rgb(L.plaza), 0.6 * hash(k * 3.1 + row)),
+          light = 0.965 + 0.07 * hash(k * 7.7 + row * 4.3),
+          [a, b] = [at[k] + joint / 2, at[k + 1] - joint / 2];
+        stone.skin([a, (a + b) / 2, b].map((d) => [corner(d, row, 0, c, light), corner(d, row, 1, c, light)]));
+      }
   }
   /** The slabs from the Costa's walk to the foot of the house's outside stair: each a flat stone in the grass with its edges worn round. */
   function stairSlabs(stone: Sheet) {
@@ -1251,43 +1302,42 @@ export function createCuyLand(ctx: TownContext) {
         }
     }
   }
-  /** Wind ripples on the desert: low crescents in a drift or two, their crests catching the light and their lee sides in the shade, dying out at their ends. (Little paler than the sand themselves, or they shine out of a cactus's shadow; and none west of the pool, where there was room for three or four short strokes only, which read as scratches.) */
+  /** Wind ripples on the desert: low crescents in one long drift, their crests catching the light and their lee sides in the shade, dying out at their ends. (Little paler than the sand themselves, or they shine out of a cactus's shadow; and none west of the pool or behind the gate's wing, where there was room for three or four short strokes only, which read as scratches.) */
   function* ripples(sand: Sheet): Steps {
     const base = CUY_GROUND.desert,
       [crest, lee] = [rgb(L.ripple[0]), rgb(L.ripple[1])],
       clear = (x: number, z: number) => C.coast(x, z).inland > 0.2 && C.pool(x, z) > 1.0 && C.costaWalk(x, z) > 0.12 && C.paving(x, z) > 0.12 && C.channels(x, z) > 0.4 && C.hub(x, z) > 0.05 && axisSide(x, z) < -0.85;
-    // Each drift: its middle, how long its ripples run, how many, and their turn.
-    for (const [cx, cz, long, count, turn] of [[-2.7, 6.0, 2.5, 6, 0.3], [0.75, 6.75, 1.5, 4, 0.5]] as const) {
-      for (let k = 0; k < count; k++) {
-        const v0 = (k - (count - 1) / 2) * 0.33,
-          half = (long / 2) * (1 - 0.32 * abs((k - (count - 1) / 2) / count) - 0.2 * hash(k * 3.1 + cx)),
-          off = (hash(k * 7.7 + cz) - 0.5) * 0.5,
-          n = 7;
-        let run: number[][] = [];
-        for (let i = 0; i <= n; i++) {
-          const u = -half + (2 * half * i) / n,
-            v = v0 + 0.11 * cos(u * 1.7 + cx + k * 0.35) + 0.04 * sin(u * 3.9 + cz + k * 0.6),
-            swell = sin((PI * i) / n) ** 0.7,
-            at = (d: number): XZ => [cx + (u + off) * cos(turn) - (v + d) * sin(turn), cz + (u + off) * sin(turn) + (v + d) * cos(turn)],
-            [mx, mz] = at(0);
-          if (!clear(mx, mz)) {
-            sand.skin(run);
-            run = [];
-            continue;
-          }
-          run.push(
-            ([[-0.13, 0.004, -0.3, 0], [0, 0.036, 0, 1], [0.06, 0.022, 1.1, 2], [0.14, 0.004, 0.35, 3]] as const).map(([d, h, lean, part]) => {
-              const [x, z] = at(d * swell),
-                ground = base(x, z),
-                c = part === 1 ? mix(ground, crest, 0.45 * swell) : part === 2 ? mix(ground, lee, 0.75 * swell) : ground;
-              return sand.at(x, C.dome(x, z) + 0.004 + (h - 0.004) * swell, z, -sin(turn) * lean, 1, cos(turn) * lean, c);
-            }),
-          );
+    // The drift: its middle, how long its ripples run, how many, and their turn.
+    const [cx, cz, long, count, turn] = [-2.7, 6.0, 2.5, 6, 0.3];
+    for (let k = 0; k < count; k++) {
+      const v0 = (k - (count - 1) / 2) * 0.33,
+        half = (long / 2) * (1 - 0.32 * abs((k - (count - 1) / 2) / count) - 0.2 * hash(k * 3.1 + cx)),
+        off = (hash(k * 7.7 + cz) - 0.5) * 0.5,
+        n = 7;
+      let run: number[][] = [];
+      for (let i = 0; i <= n; i++) {
+        const u = -half + (2 * half * i) / n,
+          v = v0 + 0.11 * cos(u * 1.7 + cx + k * 0.35) + 0.04 * sin(u * 3.9 + cz + k * 0.6),
+          swell = sin((PI * i) / n) ** 0.7,
+          at = (d: number): XZ => [cx + (u + off) * cos(turn) - (v + d) * sin(turn), cz + (u + off) * sin(turn) + (v + d) * cos(turn)],
+          [mx, mz] = at(0);
+        if (!clear(mx, mz)) {
+          sand.skin(run);
+          run = [];
+          continue;
         }
-        sand.skin(run);
+        run.push(
+          ([[-0.13, 0.004, -0.3, 0], [0, 0.036, 0, 1], [0.06, 0.022, 1.1, 2], [0.14, 0.004, 0.35, 3]] as const).map(([d, h, lean, part]) => {
+            const [x, z] = at(d * swell),
+              ground = base(x, z),
+              c = part === 1 ? mix(ground, crest, 0.45 * swell) : part === 2 ? mix(ground, lee, 0.75 * swell) : ground;
+            return sand.at(x, C.dome(x, z) + 0.004 + (h - 0.004) * swell, z, -sin(turn) * lean, 1, cos(turn) * lean, c);
+          }),
+        );
       }
-      yield;
+      sand.skin(run);
     }
+    yield;
   }
   /** The green of the lomas under their flowers: the desert greened along the drift, fading to its own tone all round. */
   function lomas(sand: Sheet) {
@@ -1403,10 +1453,9 @@ export function createCuyLand(ctx: TownContext) {
       // (And the one the lookout's wall ends on.)
       [-2.35, -1.45, 0.3, 0.17, 0.25, 0.4, 76],
     ] as const) lay(C.poolPoint(a, o), rx, ry, rz, turn, seed, { dip: WARM, tones: L.bar, y });
-    // A few on the desert and in the meadow.
+    // Two on the desert, and one in the meadow, clear of the trees (a stone at a tree's foot looked as if it carried that).
     lay([-4.1, 7.85], 0.34, 0.2, 0.28, 0.9, 85, { dip: WARM, tones: L.bar });
     lay([-11.2, 2.6], 0.3, 0.13, 0.24, 2.2, 89, { dip: WARM, tones: L.bar });
-    lay(C.polar(-0.34, 10.45), 0.36, 0.26, 0.3, 0.3, 93);
     lay(C.polar(0.7, 10.6), 0.42, 0.17, 0.32, 1.4, 95);
     return list;
   }
