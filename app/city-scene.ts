@@ -3599,6 +3599,8 @@ export async function createCity(
       if (!m) return;
       exitInspection();
       inspect = m.root.clone(true);
+      // (A building on an island that came with this very frame is still hidden: followIslands.)
+      inspect.visible = true;
       inspectParts = pairMovingParts(m.root, inspect, movingParts);
       m.root.getWorldPosition(inspect.position);
       inspect.rotation.copy(m.root.rotation);

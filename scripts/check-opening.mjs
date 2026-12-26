@@ -487,4 +487,23 @@ for (const [id, other] of [['sky-island', 'tropic-island'], ['tropic-island', 's
       return at;
     });
 
+// A visitor faster than the islands: City mode asked for while they still go up, and in it a building to
+// inspect that stands on one of them. The calls are made as the islands come in, before they are shown.
+await check('Inspect in the wait', async () => {
+  const it = visit();
+  await it.opens(5000);
+  it.api.setCityMode(true);
+  it.api.select('tropic-island');
+  it.api.enter('tropic-island');
+  assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
+  await it.stands(5000);
+  await pass(500);
+  const copy = globalThis.__city.scene.children.find((o) => o.userData.exteriorBounds);
+  let drawn = 0;
+  copy?.traverseVisible((o) => (drawn += o.isMesh ? 1 : 0));
+  assert(drawn && !globalThis.__city.model.city.visible, `Inspect opens on ${drawn} of the building's meshes.`);
+  await it.leaves();
+  return `${drawn} of the building's meshes`;
+});
+
 log(`Opening checks passed. ${found.join('; ')}.`);
