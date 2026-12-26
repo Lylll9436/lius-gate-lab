@@ -100,8 +100,8 @@ export class Pen {
     private readonly m: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
     private readonly axis = 0,
     private readonly cut = 0,
-    /** The night's light on what is drawn, by the place it is drawn at (the Stock's frame): aWash's four values. */
-    private readonly light?: (x: number, y: number, z: number) => readonly number[],
+    /** The night's light on what is drawn, by the place it is drawn at and the way it looks there (the Stock's frame): aWash's four values. */
+    private readonly light?: (x: number, y: number, z: number, look: V3) => readonly number[],
   ) {}
   /** A frame at (x, y, z) in this one, turned ry about its upright, then rx about its x, then rz about its z. */
   at(x: number, y: number, z: number, ry = 0, rx = 0, rz = 0): Pen {
@@ -118,7 +118,7 @@ export class Pen {
   grain(axis: 0 | 1 | 2, cut = 0) {
     return new Pen(this.to, this.m, axis, cut, this.light);
   }
-  lit(light: (x: number, y: number, z: number) => readonly number[]) {
+  lit(light: (x: number, y: number, z: number, look: V3) => readonly number[]) {
     return new Pen(this.to, this.m, this.axis, this.cut, light);
   }
   /** A point of this frame in the Stock's. */
@@ -142,7 +142,8 @@ export class Pen {
     s.uv.push(p[g] + this.cut, 1000 + p[(g + 1) % 3] + p[(g + 2) % 3]);
     if (this.light) {
       while (s.wash.length < k * 4) s.wash.push(0);
-      s.wash.push(...this.light(s.pos[k * 3], s.pos[k * 3 + 1], s.pos[k * 3 + 2]));
+      const [x, y, z, a, b, d] = [...s.pos.slice(k * 3), ...s.nor.slice(k * 3)];
+      s.wash.push(...this.light(x, y, z, [a, b, d]));
     }
     return k;
   }

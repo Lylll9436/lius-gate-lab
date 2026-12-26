@@ -119,6 +119,16 @@ const DOOR_LAMP = { x: -0.37, y: 1.49, out: 0.2, strength: 0.9 };
 const doorLight = (x: number, y: number) => [DOOR_LAMP.strength, 0.62 * (x - DOOR_LAMP.x), 0.75 * (DOOR_LAMP.y + 0.16 - y), -0.8];
 /** Where that light lies on the paving before the door (the island's frame). */
 export const DOOR_LIGHT = { x: C.HOUSE.x + DOOR_LAMP.x, z: C.HOUSE.z + CUY_HOUSE.wall.z + 0.42 };
+/** The lantern of the lookout room, under the middle of the balcony's beam (the house's frame): its flame's place, its size, and how strong its light is and how far it goes. */
+const ROOM_LAMP = { x: -1.17, y: 3.12, z: 1.91, s: 0.75, strength: 0.6, far: 2.2 };
+/** That light on what stands about it: on the floors a fan from under the lantern back into the room (linear in the place, so it holds across a whole floor's one face); on what is upright by how near it is and how far it is turned to the lantern. */
+const roomLight = (x: number, y: number, z: number, [a, b, c]: V3) => {
+  const L = ROOM_LAMP,
+    [dx, dy, dz] = [L.x - x, L.y - y, L.z - z],
+    l = hypot(dx, dy, dz);
+  if (b > 0.9) return [dy > 0 ? L.strength : 0, 0.12 * dx, WASH_PEAK + 0.42 * Math.max(0, dz - 0.12), -1];
+  return [L.strength * Math.max(0, Math.min(1, (1.4 * (a * dx + b * dy + c * dz)) / l)), 0, WASH_PEAK + (0.85 - WASH_PEAK) * Math.min(1, l / L.far), -1];
+};
 /** The terrace's two pots, in the house's frame. */
 const POTS: P2[] = [[1.65, 1.09], [0.02, 1.09]];
 
@@ -474,8 +484,8 @@ export function createCuyHouse(ctx: TownContext) {
       cz = (R.z0 + R.z1) / 2,
       hw = (R.x1 - R.x0) / 2,
       hd = (R.z1 - R.z0) / 2,
-      m = masonry.pen().at(cx, F, cz),
       top = R.eaves - F,
+      m = masonry.pen().lit(roomLight).at(cx, F, cz),
       adobe = tone(W.adobe[0]),
       pale = tone(W.adobe[2]),
       blue = tone(W.blue),
@@ -540,6 +550,20 @@ export function createCuyHouse(ctx: TownContext) {
         plate(p.at(s * (half - 0.015), top - 0.42, out - 0.045), s > 0 ? [[-0.045, 0], [-0.045, 0.3], [-0.3, 0.3], [-0.13, 0.2]] : [[0.045, 0], [0.13, 0.2], [0.3, 0.3], [0.045, 0.3]], -0.01, 0.06, blue, { bevel: 0, back: true });
       }
       block(p, -half - 0.03, half + 0.03, top - 0.12, top - 0.02, out - 0.06, out + 0.02, blue, { bevel: 0.016, hide: '' });
+      lantern(g, material, masonry.pen().lit(roomLight).at(ROOM_LAMP.x, ROOM_LAMP.y - 0.145 * ROOM_LAMP.s, ROOM_LAMP.z), ROOM_LAMP.s);
+    }
+    yield;
+    // What the room is for: at the balcony's rail a small brass telescope on three legs, turned to the pool, and a stool to sit at it.
+    {
+      const [x, z] = [-0.475, hd + 0.16],
+        p = m.at(x, 0.06, z, atan2(C.POOL.x - (C.HOUSE.x + cx + x), C.POOL.z - (C.HOUSE.z + cz + z))),
+        [brass, rim, lens] = [tone(palette.brass), tone(palette.bronze), tone(W.blueDark)];
+      for (const a of [PI / 3, PI, -PI / 3]) tube(p, [[0.02 * sin(a), 0.52, 0.02 * cos(a)], [0.17 * sin(a), -0.02, 0.17 * cos(a)]], 0.035, 5, dark);
+      turned(p, [[0.03, 0.44], [0.052, 0.47], [0.052, 0.53], [0.03, 0.57]], 6, dark);
+      turned(p.at(0, 0.6, 0, 0, PI / 2 + 0.12), [[0, -0.16], [0.038, -0.16, true], [0.038, -0.08, true], [0.056, -0.075, true], [0.06, 0.19], [0.082, 0.28, true], [0.068, 0.28, true], [0, 0.262]], 8, [rim, rim, rim, brass, brass, brass, lens, lens]);
+      const s = m.at(0.1, 0.08, 0.69);
+      turned(s, [[0.1, 0.235], [0.13, 0.25], [0.135, 0.285], [0.115, 0.3], [0, 0.304]], 10, timber);
+      for (let k = 0; k < 3; k++) tube(s, [[0.06 * sin(k * 2.1), 0.25, 0.06 * cos(k * 2.1)], [0.1 * sin(k * 2.1), -0.02, 0.1 * cos(k * 2.1)]], 0.035, 5, dark);
     }
     yield;
     // The roof.

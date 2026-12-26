@@ -13490,6 +13490,38 @@ let cuyReport = '';
           if (!shaded[0] || shaded.at(-1) || shaded.filter((on, k) => k && on !== shaded[k - 1]).length !== 1) hairs.push(eave);
         }
       assert(!hairs.length, `Inside the shadow of the zoo's house's roofs a hairline of sun runs along the eaves: ${[...new Set(hairs)].join(', ')}.`);
+      // The lookout room has its reason: at the balcony's rail a small telescope, turned to the penguins' pool, and a
+      // stool, both plain to see from the file's camera under the eaves; and at night a lantern's light on its floor.
+      {
+        const up = (o) => mid(o).y > 2.3 && mid(o).z > 0.9 && mid(o).z < 1.95 && mid(o).x > -2 && mid(o).x < -0.35,
+          long = (o) => Math.max(...size(o).toArray()),
+          tube = boxed('walls').filter((o) => up(o) && mid(o).y > 2.65 && mid(o).z > 1.55 && long(o) > 0.36 && long(o) < 0.6 && size(o).y < 0.25),
+          seat = boxed('walls').filter((o) => up(o) && size(o).y < 0.09 && Math.abs(size(o).x - size(o).z) < 0.03 && long(o) > 0.2 && long(o) < 0.32);
+        assert(tube.length === 1 && seat.length === 1, `In the zoo's lookout room stand ${tube.length} telescopes and ${seat.length} stools.`);
+        // Its ends' middles: the pool's end is the wide one.
+        const ends = (pick) => {
+            const far = tube[0].piece.slice().sort((a, b) => pick * (b.z - a.z)).slice(0, 14);
+            return far.reduce((n, q) => n.add(q), new T.Vector3()).divideScalar(far.length);
+          },
+          [near, wide] = [ends(-1), ends(1)],
+          at = part('walls').localToWorld(near.clone()),
+          aim = wide.clone().sub(near).setY(0).normalize(),
+          pool = new T.Vector3(C.POOL.x - at.x, 0, C.POOL.z - at.z).normalize(),
+          eye = new T.Raycaster(),
+          back = backOf(file),
+          seen = (q, r) => {
+            const w = part('walls').localToWorld(q.clone());
+            eye.set(w.clone().addScaledVector(back, 6), back.clone().negate());
+            const hit = eye.intersectObject(alone.house, true)[0];
+            return hit !== undefined && Math.abs(hit.distance - 6) < r;
+          },
+          along = Array.from({ length: 12 }, (_, k) => near.clone().lerp(wide, (k + 0.5) / 12)),
+          { aWash: wash, position: floor, normal: looks } = part('walls').geometry.attributes,
+          lit = Math.max(...Array.from({ length: floor.count }, (_, k) => (looks.getY(k) > 0.9 && floor.getX(k) < -0.2 && floor.getZ(k) > 0 && floor.getZ(k) < 1.8 && Math.abs(floor.getY(k) - 2.19) < 0.02 && wash.getW(k) < 0 ? wash.getX(k) : 0)));
+        assert(aim.dot(pool) > 0.98 && along.filter((q) => seen(q, 0.13)).length >= 9 && seen(mid(seat[0]), 0.13), `The telescope in the zoo's lookout room looks ${((Math.acos(aim.dot(pool)) * 180) / Math.PI).toFixed(0)} degrees past the pool, and the file's camera sees ${along.filter((q) => seen(q, 0.13)).length} twelfths of it${seen(mid(seat[0]), 0.13) ? '' : ' and not the stool'}.`);
+        assert(lit > 0.3, `No lantern lights the zoo's lookout room at night (${lit.toFixed(2)}).`);
+        cuyReport += '; a telescope over the pool and a stool in its lookout room';
+      }
       // From none of the four views does an agave of the desert stand on the tip of the tower's roof, as if it grew there.
       const crown = new T.Box3().setFromObject(part('roof')),
         tips = [crown.min.x, crown.max.x].flatMap((x) => [crown.min.z, crown.max.z].map((z) => new T.Vector3(x, alone.house.getObjectByName('cuy-house-roof').localToWorld(new T.Vector3(0, 3.5, 0)).y, z)));
