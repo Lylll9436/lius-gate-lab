@@ -32,9 +32,9 @@ const SLICE = 7;
 export const WAITING = 'waiting';
 
 /**
- * Once the page has drawn its own first frames (in a tab that draws none, at once; and after a quarter
- * of a second at the latest): until then the GPU has its hands full with them, and whoever asks it for
- * something waits its turn.
+ * Once the page has drawn its own first frames, its glass panels with them (in a tab that draws none, at
+ * once; and after 0.4 s at the latest): until then the GPU has its hands full, and whoever asks it for
+ * something waits its turn, for up to a tenth of a second.
  */
 export function pageDrawn(then: () => void) {
   if (document.hidden) return then();
@@ -44,8 +44,8 @@ export function pageDrawn(then: () => void) {
     told = true;
     then();
   };
-  requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(tell)));
-  window.setTimeout(tell, 250);
+  requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(tell, 120))));
+  window.setTimeout(tell, 400);
 }
 /** Some milliseconds from now, for waiting on the browser or the GPU (in a hidden tab, whose timers sleep, a fresh task). */
 export const moment = (ms: number) => (document.hidden ? nextTask() : new Promise<void>((resolve) => window.setTimeout(resolve, ms)));
@@ -125,41 +125,50 @@ export function gpuDone(renderer: T.WebGLRenderer, limit = 3000) {
   };
 }
 
+/**
+ * The same as steps, which only wait. What needs an answer from the GPU, or room to hand it more, would
+ * otherwise hold the page up until it is through with all it has: on a first visit, when it makes its
+ * pipelines at each first draw, for as long as a second.
+ */
+export function* gpuThrough(renderer: T.WebGLRenderer, limit?: number): Steps {
+  const through = gpuDone(renderer, limit);
+  while (!through()) yield WAITING;
+}
+
 /** three's program, as far as this needs it: whether the browser has linked it, and its uniforms and attributes, asked for at its first use (which waits for the link). */
 type Program = { isReady: () => boolean; getUniforms: () => unknown; getAttributes: () => unknown };
 /** The programs looked up already (programsReady). */
 const known = new WeakSet<Program>();
+/** The programs the renderer has been asked for so far. */
+const programsOf = (renderer: T.WebGLRenderer) => [...((renderer.info.programs ?? []) as unknown as Program[])];
 /**
- * Every program the renderer has been asked for made ready to draw with: once the browser has linked
- * them all (in the background where it can), the uniforms and attributes of each are looked up, one a
- * step. Drawn with straight away instead, each would hold the main thread until its link is done; and
- * looked up while others are still being linked, it would wait for those before it in the queue. While
- * the town is on screen (`drawing`) the queue holds its frames as well, so each look waits until the
- * GPU is through with the last one (or for a frame or two, where it never quite is).
+ * Programs made ready to draw with (`among`, or every one the renderer has been asked for): as soon as
+ * the browser has linked one (in the background where it can), its uniforms and attributes are looked
+ * up, one program a step. Drawn with straight away instead, each would hold the main thread until its
+ * link is done. While the town is on screen (`drawing`) the queue holds its frames as well, so each look
+ * waits until the GPU is through with the last one (or for a frame or two, where it never quite is).
  */
-export function* programsReady(renderer: T.WebGLRenderer, drawing = false): Steps {
-  const gl = renderer.getContext() as WebGL2RenderingContext;
+export function* programsReady(renderer: T.WebGLRenderer, drawing = false, among?: readonly Program[]): Steps {
   // (A lost context links nothing; three asks for every program again once it is back.)
-  while (!gl.isContextLost()) {
-    const asked = ((renderer.info.programs ?? []) as unknown as Program[]).filter((p) => !known.has(p));
-    if (!asked.length) return;
-    if (!asked.every((p) => p.isReady())) {
+  while (!renderer.getContext().isContextLost()) {
+    const left = (among ?? programsOf(renderer)).filter((p) => !known.has(p)),
+      program = left.find((p) => p.isReady());
+    if (!left.length) return;
+    if (!program) {
       yield WAITING;
       continue;
     }
-    for (const program of asked) {
-      for (let look = 0; drawing && look < 2; look++) {
-        const { frame } = renderer.info.render,
-          through = gpuDone(renderer, 100);
-        do yield WAITING;
-        while (!through());
-        if (renderer.info.render.frame === frame) break;
-      }
-      program.getUniforms();
-      program.getAttributes();
-      known.add(program);
-      yield;
+    for (let look = 0; drawing && look < 2; look++) {
+      const { frame } = renderer.info.render,
+        through = gpuDone(renderer, 100);
+      do yield WAITING;
+      while (!through());
+      if (renderer.info.render.frame === frame) break;
     }
+    program.getUniforms();
+    program.getAttributes();
+    known.add(program);
+    yield;
   }
 }
 
@@ -224,8 +233,8 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
      * Each material's program asked for (three finds the rehearsal's, or has the browser compile it
      * in the background), one a step. `lit` asks for those in other lights than the scene's, which it
      * sets for each call only: of the materials that take light, as three keeps the rest to whichever
-     * program they were last asked for. A program the browser has to compile ends the slice: it takes
-     * the GPU's own time as well.
+     * program they were last asked for. After a program the browser has to compile, the GPU's own time
+     * for it (and for all it had to do before).
      */
     *materials(roots: readonly T.Object3D[], all = false, lit?: (compile: () => void) => void): Steps {
       const seen = new Set<T.Material>(),
@@ -240,14 +249,16 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
         const before = count();
         if (lit) lit(compile);
         else compile();
-        yield count() > before ? WAITING : undefined;
+        yield;
+        if (count() > before) yield* gpuThrough(renderer, 250);
       }
     },
     /** The meshes' vertex data and textures handed to the GPU, a few megabytes a step, by drawing them into a few pixels (so the GPU makes its pipelines for them too). */
     *buffers(roots: readonly T.Object3D[], all = false): Steps {
       const given = new Set<T.BufferGeometry>();
       let bytes = 0,
-        share: T.Mesh[] = [];
+        share: T.Mesh[] = [],
+        before = () => true;
       for (const mesh of meshesOf(roots, all)) {
         const { geometry } = mesh;
         if (!given.has(geometry)) {
@@ -266,6 +277,9 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
         bytes = 0;
         share = [];
         yield;
+        // (Never more than two shares under way.)
+        while (!before()) yield WAITING;
+        before = gpuDone(renderer, 250);
       }
       if (share.length && !lost()) draw(share);
     },
@@ -289,23 +303,39 @@ const lanternsLit = () => plan.lampPlan().filter((l) => Math.hypot(l.x, plan.ter
  * the town's sea, in the lights the town will open in (`night`, 0 to 1; `shadows`: how many of its
  * lanterns cast one). Its shaders are the town's to the letter, so the renderer shares them when the
  * town asks for its own; and the browser compiles them in the background while the town is built,
- * where the town's first frame would have waited for each in turn. Then the village is drawn once,
- * into a few pixels, shadow and all, so the GPU's pipelines are made too. What it misses is only
- * compiled later (createWarmUp's materials); nothing depends on its list being whole.
+ * where the town's first frame would have waited for each in turn. As each is there its box is drawn,
+ * into a few pixels, shadow and all, so the GPU's pipelines are made too, one at a time, with the page's
+ * own frames between two. And before the first of them, while the GPU has nothing to do yet, `bake` is
+ * called, which bakes the town's studio light: its shaders are asked for first, and are there first.
+ * What the village misses is only compiled later (createWarmUp's materials); nothing depends on its
+ * list being whole.
  *
  * Stepwise work that soon only waits (inSlices' `aside`). It gives what clears the village away, for
  * when the town's own materials have their programs.
  */
-export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: number; shadows: number }): Steps<() => void> {
+export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: number; shadows: number }, bake: () => void): Steps<() => void> {
   const village = new T.Scene(),
     library = createCityMaterials(),
     lens = new T.OrthographicCamera(-20, 20, 20, -20, -50, 50),
+    // (A view with nothing in it: only the shadow map is drawn for it.)
+    past = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1),
     // The studio light as the shaders know it (its layout, a 256 px cube's), before there is one.
     studio = new T.Texture({ width: 768, height: 1024 } as unknown as HTMLImageElement),
     // (Nothing to ask a lost context for: three asks for every program again once it is back.)
+    lost = () => renderer.getContext().isContextLost(),
     ask = (...what: Parameters<T.WebGLRenderer['compile']>) => {
-      if (!renderer.getContext().isContextLost()) ink.apart(() => renderer.compile(...what));
+      if (!lost()) ink.apart(() => renderer.compile(...what));
+    },
+    draw = (camera: T.Camera, shadows: boolean) => {
+      const { needsUpdate } = renderer.shadowMap;
+      renderer.shadowMap.needsUpdate = shadows;
+      if (!lost()) ink.apart(() => renderer.render(village, camera));
+      renderer.shadowMap.needsUpdate = needsUpdate;
     };
+  past.position.y = 5000;
+  // (The one thing three asks the GPU in the middle of a first draw: asked before there is one.)
+  renderer.capabilities.getMaxAnisotropy();
+  yield;
   studio.mapping = T.CubeUVReflectionMapping;
   village.environment = studio;
   village.fog = new T.Fog('#ffffff', 72, 150);
@@ -338,20 +368,23 @@ export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: n
   const houses = new T.Group(),
     lamps: T.Mesh[] = [],
     ctx = { library, material: library.material, season: 'summer', land: houses, lamps, clocks: [], animated: [] } as TownContext;
-  for (const kind of REHEARSED) {
-    const house = new T.Mesh(new T.BoxGeometry(1, 1, 1), library.material('#ffffff', kind));
+  // (And the pool's water, a see-through copy of the library's.)
+  const pool = library.material('#ffffff', 'water').clone();
+  Object.assign(pool, { transparent: true, depthWrite: false });
+  for (const surface of [...REHEARSED.map((kind) => library.material('#ffffff', kind)), pool]) {
+    const house = new T.Mesh(new T.BoxGeometry(1, 1, 1), surface);
     house.castShadow = true;
     houses.add(house);
     yield;
   }
   yield* createBatchSteps(ctx).batchSteps(houses, { contact: 'none' });
-  // What the town leaves out of its batches: a lamp's glass, a clock's iron hands, the surf (alpha on
-  // its vertices).
-  for (const kind of ['glass', 'iron'] as const) houses.add(new T.Mesh(new T.BoxGeometry(), library.material('#ffffff', kind)));
-  const surf = new T.Mesh(new T.BoxGeometry(), library.material('#ffffff', 'paint').clone());
-  Object.assign(surf.material, { vertexColors: true, transparent: true, depthWrite: false });
-  surf.geometry.setAttribute('color', new T.BufferAttribute(new Float32Array(24 * 4), 4));
-  houses.add(surf);
+  // What the town leaves out of its batches: a clock's glass and iron hands; and in copies of the
+  // library's, which leave its patches behind, a lamp's glass and the surf (alpha on its vertices).
+  const lampGlass = library.material('#ffffff', 'glass').clone(),
+    foam = library.material('#ffffff', 'paint').clone();
+  Object.assign(foam, { vertexColors: true, transparent: true, depthWrite: false });
+  for (const surface of [library.material('#ffffff', 'glass'), library.material('#ffffff', 'iron'), lampGlass, foam])
+    houses.add(new T.Mesh(new T.BoxGeometry().setAttribute('color', new T.BufferAttribute(new Float32Array(24 * 4), 4)), surface));
   const sea = createIslandWater(WATER, -0.5),
     gulls = createGulls(1);
   village.add(houses, sea.bottom, sea.mesh);
@@ -360,37 +393,59 @@ export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: n
   lanterns.update(light.night, false);
   yield;
 
-  // Each program asked for, one a step: the browser compiles and links them side by side.
-  const asked = new Set<T.Material>(),
-    meshes: T.Mesh[] = [];
-  village.traverse((o) => {
-    if (o instanceof T.Mesh) meshes.push(o);
-  });
-  for (const mesh of meshes) {
-    if (asked.has(mesh.material as T.Material)) continue;
-    asked.add(mesh.material as T.Material);
-    ask(mesh, lens, village);
-    yield;
-  }
-  // The shadow pass's own (three's depth material, drawn in no fog, its far side out).
+  // Each program asked for, one a step: the browser compiles and links them side by side. The shadow
+  // pass's own first (three's depth material, drawn in no fog, its far side out).
   const depth = new T.Mesh(new T.BoxGeometry(), new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.BackSide })),
     { fog } = village;
   village.fog = null;
   ask(depth, lens, village);
   village.fog = fog;
   yield;
+  const first = programsOf(renderer),
+    asked = new Set<T.Material>(),
+    meshes: T.Mesh[] = [];
+  village.traverse((o) => {
+    if (o instanceof T.Mesh) meshes.push(o);
+  });
+  for (const mesh of meshes) {
+    mesh.visible = false;
+    if (asked.has(mesh.material as T.Material)) continue;
+    asked.add(mesh.material as T.Material);
+    ask(mesh, lens, village);
+    yield;
+  }
   yield* ink.prepare();
   yield;
 
-  yield* programsReady(renderer);
-  // The village drawn, its shadow map with it.
-  if (!renderer.getContext().isContextLost()) {
-    const wanted = renderer.shadowMap.needsUpdate;
-    renderer.shadowMap.needsUpdate = true;
-    ink.apart(() => renderer.render(village, lens));
-    renderer.shadowMap.needsUpdate = wanted;
-  }
+  yield* programsReady(renderer, false, first);
+  if (!lost()) bake();
+  yield* gpuThrough(renderer);
+  // A shadow drawn, a plain stone box's: three stays with the program of the first it draws, and one with
+  // a picture on it would take another.
+  const plain = new T.Mesh(depth.geometry, library.material('#ffffff', 'stone'));
+  plain.castShadow = true;
+  village.add(plain);
+  draw(past, true);
+  village.remove(plain);
   yield;
+  yield* gpuThrough(renderer);
+  // The village drawn, each mesh as soon as its program is there.
+  const undrawn = new Set(meshes),
+    programOf = (mesh: T.Mesh) => (renderer.properties.get(mesh.material) as { currentProgram?: Program }).currentProgram;
+  while (undrawn.size && !lost()) {
+    const mesh = [...undrawn].find((m) => programOf(m)?.isReady() ?? true);
+    if (!mesh) {
+      yield WAITING;
+      continue;
+    }
+    undrawn.delete(mesh);
+    mesh.visible = true;
+    draw(lens, false);
+    mesh.visible = false;
+    yield;
+    yield* gpuThrough(renderer);
+  }
+  yield* programsReady(renderer);
   return () => {
     village.traverse((o) => {
       if (o instanceof T.Mesh) o.geometry.dispose();
@@ -399,7 +454,7 @@ export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: n
       mesh.geometry.dispose();
       mesh.material.dispose();
     }
-    (surf.material as T.Material).dispose();
+    for (const copy of [pool, lampGlass, foam]) copy.dispose();
     lanterns.dispose();
     sun.dispose();
     sea.dispose();

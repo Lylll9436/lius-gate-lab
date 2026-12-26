@@ -290,6 +290,11 @@ const ROOF_CORNERS = (() => {
     P = plan.TROPIC;
   return [-1, 1].flatMap((sx) => [-1, 1].map((sz) => new T.Vector3(P.x + B.x + sx * B.hw, B.top, P.z + B.z + sz * B.hd)));
 })();
+/** How far from its middle the waterline reaches along each of a ring's sides' normals (hullRing), found once for all the rings. */
+const SIDES = Array.from({ length: TROPIC_REACH.points }, (_, k) => {
+  const step = (Math.PI * 2) / TROPIC_REACH.points;
+  return plan.tropicSupport(Math.cos(k * step), Math.sin(k * step));
+});
 /**
  * A polygon round the tropic island's waterline `out` past it, world x, z: TROPIC_REACH.points sides,
  * each on a line `out` beyond one that touches the waterline from outside (plan.tropicSupport), their
@@ -303,7 +308,7 @@ function hullRing(out: number) {
   const n = TROPIC_REACH.points,
     P = plan.TROPIC,
     step = (Math.PI * 2) / n,
-    h = Array.from({ length: n }, (_, k) => plan.tropicSupport(Math.cos(k * step), Math.sin(k * step)) + out);
+    h = SIDES.map((reach) => reach + out);
   return Array.from({ length: n }, (_, k) => {
     const a = k * step,
       b = (k + 1) * step,

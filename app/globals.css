@@ -48,7 +48,9 @@
   --shadow: 0 30px 60px -32px rgba(10, 20, 18, 0.35);
   --font-display: 'Fraunces Variable', 'Fraunces', 'Noto Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
   --font-sans: 'Inter Variable', 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  /* PingFang SC, last, is the face a Mac finds for Chinese in it anyway: named, it takes 10 ms at the
+     page's first layout, where the search for it through every font on the machine takes 40. */
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace, 'PingFang SC';
   --radius: 22px;
   /* Backdrop blur re-filters the live canvas every frame: keep it small, and only on chips. */
   --blur: 10px;

@@ -402,8 +402,15 @@ export function tropicSupport(dx: number, dz: number) {
   const along = (b: number) => tropicReach(b) * (Math.sin(b) * dx + Math.cos(b) * dz),
     n = 720,
     step = TAU / n;
-  let best = 0;
-  for (let k = 1; k < n; k++) if (along(k * step) > along(best * step)) best = k;
+  let best = 0,
+    most = along(0);
+  for (let k = 1; k < n; k++) {
+    const at = along(k * step);
+    if (at > most) {
+      best = k;
+      most = at;
+    }
+  }
   let lo = (best - 1) * step,
     hi = (best + 1) * step;
   const g = (Math.sqrt(5) - 1) / 2;
@@ -413,7 +420,7 @@ export function tropicSupport(dx: number, dz: number) {
     if (along(a) > along(b)) hi = b;
     else lo = a;
   }
-  return Math.max(along(best * step), along((lo + hi) / 2));
+  return Math.max(most, along((lo + hi) / 2));
 }
 /** The tropic island's waterline's box in the world (tropicSupport along the four axes). */
 export const TROPIC_SPAN = {

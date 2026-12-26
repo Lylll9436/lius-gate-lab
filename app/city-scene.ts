@@ -14,7 +14,7 @@ import * as plan from './town-plan';
 import { TROPIC_EXTENT, TROPIC_SEEN } from './town-tropic';
 import { createCityInk } from './city-ink';
 import { nextTask } from './next-task';
-import { breathe, createWarmUp, gpuDone, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
+import { breathe, createWarmUp, gpuDone, gpuThrough, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
 import { createIslandWater, createSeaShadow, MOON_POSITION } from './city-water';
 import { createStreetLighting } from './city-lighting';
 import {
@@ -572,7 +572,13 @@ export const TROPIC_MIDDLE = new T.Vector3(plan.TROPIC.x, 0, plan.TROPIC.z);
 /** The smallest circle round points on the ground plan (incremental, as Welzl's): its middle and radius. */
 export function enclosingCircle(points: readonly { x: number; z: number }[]) {
   type Circle = { x: number; z: number; r: number };
-  const holds = (c: Circle, p: { x: number; z: number }) => Math.hypot(p.x - c.x, p.z - c.z) <= c.r + 1e-7,
+  // (The distance itself only where its square leaves it open: it is asked tens of thousands of times as the page loads.)
+  const holds = (c: Circle, p: { x: number; z: number }) => {
+      const dx = p.x - c.x,
+        dz = p.z - c.z,
+        past = dx * dx + dz * dz - c.r * c.r;
+      return past < 0 || (past < 1e-3 && Math.hypot(dx, dz) <= c.r + 1e-7);
+    },
     two = (a: { x: number; z: number }, b: { x: number; z: number }): Circle => ({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, r: Math.hypot(a.x - b.x, a.z - b.z) / 2 }),
     three = (a: { x: number; z: number }, b: { x: number; z: number }, c: { x: number; z: number }): Circle => {
       const bx = b.x - a.x,
@@ -1030,25 +1036,28 @@ export async function createCity(
   let drawn = false;
   pageDrawn(() => (drawn = true));
   await inSlices(rising, { stop: () => drawn });
-  // The ink pass does its own multisampling; a multisampled default framebuffer would
-  // only add a second full-resolution resolve every frame. (The context is asked for by itself, as
-  // three would, in a task of its own: the GPU may take a while to answer. Refused, it is left to
-  // three, which says so.)
-  const canvas = document.createElement('canvas'),
-    drawing: T.WebGLRendererParameters = { antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' };
-  canvas.style.display = 'block';
-  const context = canvas.getContext('webgl2', { ...drawing, depth: true, stencil: false }) ?? undefined;
-  await nextTask();
-  const renderer = new T.WebGLRenderer({ ...drawing, canvas, context });
-  // (Each shader's first use then asks the GPU for one thing instead of five, and waits for it as often.)
-  renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
   // A soft render needs clean edges: full Retina resolution on capable machines;
   // the frame-time governor still steps down if a device cannot hold it.
   const baseRatio = Math.min(
     window.devicePixelRatio || 1,
     tier === 'low' ? 1.5 : 2,
   );
-  renderer.setPixelRatio(baseRatio);
+  // The ink pass does its own multisampling; a multisampled default framebuffer would
+  // only add a second full-resolution resolve every frame. (The context is asked for by itself, as
+  // three would, in a task of its own: the GPU may take a while to answer. Refused, it is left to
+  // three, which says so. And the canvas has the stage's size from the start: a context given another
+  // one waits for the GPU again, with all it has to do by then.)
+  const canvas = document.createElement('canvas'),
+    drawing: T.WebGLRendererParameters = { antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' },
+    stage = [Math.max(1, container.clientWidth), Math.max(1, container.clientHeight)] as const;
+  canvas.style.display = 'block';
+  [canvas.width, canvas.height] = stage.map((side) => Math.floor(side * baseRatio));
+  const context = canvas.getContext('webgl2', { ...drawing, depth: true, stencil: false }) ?? undefined;
+  await nextTask();
+  const renderer = new T.WebGLRenderer({ ...drawing, canvas, context });
+  // (Each shader's first use then asks the GPU for one thing instead of five, and waits for it as often.)
+  renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
+  renderer.setDrawingBufferSize(...stage, baseRatio);
   renderer.shadowMap.enabled = true;
   // Smoothly filtered soft shadows. (A wide PCF radius ghosts thin posts into several copies.)
   renderer.shadowMap.type = T.PCFSoftShadowMap;
@@ -1080,9 +1089,12 @@ export async function createCity(
   // the sky has now; `strike` clears the rehearsal away.
   const opensAt = T.MathUtils.clamp(options.night?.() ?? 0, 0, 1);
   let strike = () => {},
-    rehearsed = false;
+    rehearsed = false,
+    // (The studio light: bakeStudio. It goes with a lost context.)
+    studio: ReturnType<typeof bakeStudio> | null = null;
+  canvas.addEventListener('webglcontextlost', () => (studio = null));
   const rehearsal = (function* (): Steps {
-    strike = yield* rehearse(renderer, ink, { night: opensAt, shadows: tier === 'low' ? 0 : 1 });
+    strike = yield* rehearse(renderer, ink, { night: opensAt, shadows: tier === 'low' ? 0 : 1 }, () => (studio = bakeStudio()));
     rehearsed = true;
   })();
   const model = (await inSlices(rising, { aside: rehearsal })) as Town;
@@ -1118,7 +1130,9 @@ export async function createCity(
   const water = createIslandWater(model.waterLevel, -0.5, model.groundMasks);
   city.add(water.bottom, water.mesh);
   // The sky island's shadow on the sea (which takes none): the town's, never the island's own.
+  // (Not laid yet: it comes with the island, and is made ready with it.)
   const seaShadow = createSeaShadow(model.waterLevel, model.groundMasks);
+  seaShadow.mesh.visible = false;
   city.add(seaShadow.mesh);
   // Only the lanterns around the plaza carry real spotlights (after dusk); the rest glow.
   const litLanterns = lamps
@@ -3392,9 +3406,11 @@ export async function createCity(
         yield;
       }
       while (!ready) yield WAITING;
-      yield* warmUp.materials(built.groups, true);
+      const { pool } = neighbours[id],
+        own = pool ? [...built.groups, pool.on] : built.groups;
+      yield* warmUp.materials(own, true);
       yield* programsReady(renderer, skyKnown);
-      yield* warmUp.buffers(built.groups, true);
+      yield* warmUp.buffers(own, true);
       landed.add(id);
       // (No frame comes to let it in while nobody looks.)
       if (!skyKnown || document.hidden || !inViewport) admitIslands();
@@ -3497,7 +3513,7 @@ export async function createCity(
   // The rehearsal's shaders first: while the browser still compiles them (a first visit's takes it a
   // second or more), the islands go up.
   await inSlices(islands, { aside: rehearsal, stop: () => rehearsed });
-  let studio = bakeStudio();
+  studio ??= bakeStudio();
   renderer.domElement.addEventListener('webglcontextlost', contextLost);
   renderer.domElement.addEventListener('webglcontextrestored', contextRestored);
   await nextTask();
@@ -3507,6 +3523,7 @@ export async function createCity(
   for (const entry of animated) entry.update(0, opensAt, 0, animationFrame(paused, reduced, 0));
   await inSlices(
     (function* (): Steps {
+      yield* gpuThrough(renderer);
       yield* warmUp.materials([scene]);
       yield* programsReady(renderer);
       strike();
@@ -3779,7 +3796,7 @@ export async function createCity(
       weather.dispose();
       gulls.dispose();
       ink.dispose();
-      studio.dispose();
+      studio?.dispose();
       studyGround.geometry.dispose();
       studyGround.material.dispose();
       model.disposeMaterials();
