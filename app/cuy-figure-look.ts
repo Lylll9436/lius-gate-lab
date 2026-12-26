@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { blob, DEPTH, lathe, paint, part, shade, torsoAt } from './city-people';
+import { blob, DEPTH, lathe, paint, part as meshOf, shade, torsoAt } from './city-people';
 import { atEase, FORE, HIP, SHOULDER, smooth, TAU, THIGH_R, UPPER, type FigureJoints, type Material, type V3 } from './figure-rig';
 import { weldedApart } from './town-batch';
 import type { Steps } from './town-shared';
@@ -13,13 +13,15 @@ import type { Steps } from './town-shared';
  * T-shirt; with it khaki trousers, brown boots and a keeper's waistcoat in sage canvas. His only Andean
  * accent is the woven band of his bass's strap (the step: stairs, as in terraces and textiles).
  *
- * Every part is one mesh a surface kind with its colours on its vertices, as the others' are: fourteen in
- * all, his props with him. Each is built of the triangles a visitor can see: whatever lies inside another
+ * Every part is one mesh a surface kind with its colours on its vertices, as the others' are: fifteen in
+ * all, his props with him; and his head, which theirs have in their bodies, turns on a neck of its own. Each is built of the triangles a visitor can see: whatever lies inside another
  * part of him (the shirt under the waistcoat, the curls' undersides, the skin under the beard and the
  * crop) is left out, and rounds have as many sides as their size on screen asks at the closest zoom.
  * Everything is in the rig's own units (his root's frame) unless it says otherwise.
  */
 
+/** A mesh of him, of painted pieces: only what shows. */
+const part = (g: T.Object3D, pieces: T.BufferGeometry[], material: Material, kind: 'fabric' | 'paint', name?: string) => meshOf(g, pieces.map((p) => shownOnly(p)), material, kind, name);
 /** How much taller than Alison he is: his root is scaled this much all over. */
 export const MATIAS_SCALE = 1.06;
 /** His colours (sRGB), each at or under the figures' HSV saturation 0.55. */
@@ -101,11 +103,15 @@ function mesher() {
   };
   return m;
 }
-/** A painted geometry without the triangles whose three corners are all `hidden`. */
-function shownOnly(geometry: T.BufferGeometry, hidden: (x: number, y: number, z: number) => boolean) {
+/** A painted geometry without the triangles whose three corners are all `hidden`, and without those of no size (a lathe's, at its poles). */
+function shownOnly(geometry: T.BufferGeometry, hidden: (x: number, y: number, z: number) => boolean = () => false) {
   const p = geometry.getAttribute('position'),
-    keep: number[] = [];
-  for (let i = 0; i < p.count; i += 3) if (![0, 1, 2].every((k) => hidden(p.getX(i + k), p.getY(i + k), p.getZ(i + k)))) keep.push(i, i + 1, i + 2);
+    keep: number[] = [],
+    [a, b, c] = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
+  for (let i = 0; i < p.count; i += 3) {
+    [a, b, c].forEach((v, k) => v.fromBufferAttribute(p, i + k));
+    if (![a, b, c].every((v) => hidden(v.x, v.y, v.z)) && b.sub(a).cross(c.sub(a)).lengthSq() > 1e-18) keep.push(i, i + 1, i + 2);
+  }
   const g = new T.BufferGeometry();
   for (const name of ['position', 'normal', 'color']) {
     const from = geometry.getAttribute(name),
@@ -700,7 +706,7 @@ function* shirtSteps(): Steps<T.BufferGeometry[]> {
   return [
     // The trousers' seat, under the hem (closed below, or the sun would shine through him onto the ground).
     paint(lathe([[0, 0.263], [0.128, 0.266], [0.147, 0.29], [0.149, 0.312]], 14).scale(1, 1, DEPTH), L.trousers, [0.26, 0.33, 0.9, 1]),
-    shownOnly(paint(lathe([[0.142, 0.297], [0.1545, 0.301], [0.1575, 0.309], [0.1555, 0.326], ...[0.375, 0.43, 0.48, 0.53, 0.575, 0.606, 0.63].map((y) => [girth(y) + 0.003 * (y < 0.6 ? 1 : 0), y])], 20).scale(1, 1, DEPTH), L.shirt, [0.29, 0.6, 0.88, 1.03]), hidden),
+    shownOnly(paint(lathe([[0.142, 0.297], [0.1545, 0.301], [0.1575, 0.309], [0.1555, 0.326], ...[0.375, 0.43, 0.48, 0.53, 0.575, 0.606].map((y) => [girth(y) + 0.003 * (y < 0.6 ? 1 : 0), y]), [0, 0.642]], 20).scale(1, 1, DEPTH), L.shirt, [0.29, 0.6, 0.88, 1.03]), hidden),
     patch(ring),
   ];
 }
@@ -833,7 +839,7 @@ type MatiasProps = { greens: T.Group; bass: T.Group; strap: T.Group; camera: T.G
  * order, through batching.
  */
 function moving(g: T.Group, pieces: T.BufferGeometry[], material: Material, kind: 'fabric' | 'paint') {
-  const m = part(g, pieces, material, kind, g.name),
+  const m = meshOf(g, pieces, material, kind, g.name),
     of = pieces.flatMap((p, i) => Array.from({ length: p.getAttribute('position').count }, (_, k) => i * 256 + ((p.userData.along as Uint8Array | undefined)?.[k] ?? 0))),
     { geometry, first } = weldedApart(m.geometry, of);
   m.geometry = geometry;
@@ -1108,33 +1114,43 @@ export const PIECES = { greens: { fist: 0, leaves: 1 }, camera: { fist: 0, grip:
 /* ------------------------------------------------------------------ */
 /* His figure                                                           */
 /* ------------------------------------------------------------------ */
-type MatiasJoints = FigureJoints;
-/** His figure: his root (scaled MATIAS_SCALE), the shared rig's joints in it, and his props. */
+/** The shared rig's joints, and his neck's: his head turns on it (in his body, its pivot NECK). */
+type MatiasJoints = FigureJoints & { head: T.Object3D };
+/** Where his head turns: in his collar, over the middle of his shoulders. */
+const NECK: V3 = [0, 0.625, 0.005];
+/** His figure: his root (scaled MATIAS_SCALE), the joints in it, and his props. */
 export type MatiasFigure = { root: T.Group; joints: MatiasJoints; props: MatiasProps };
 /**
  * His figure in steps, his root scaled MATIAS_SCALE: the shared rig's joints at its pivots, in his own
  * look. Returns `{ root, joints, props }` as createAlison and createFilip do, standing at ease, his props
- * hidden. Batched part by part he is fourteen meshes, his props' four with him.
+ * hidden. Batched part by part he is fifteen meshes, his props' four and his head's two with him.
  */
 export function* createMatiasSteps(material: Material): Steps<MatiasFigure> {
   const L = MATIAS_LOOK,
     root = new T.Group(),
-    body = new T.Group();
+    body = new T.Group(),
+    neck = new T.Group(),
+    /** A mesh of his head: made where it is on him, and turned about his neck. */
+    onNeck = (pieces: T.BufferGeometry[], kind: 'fabric' | 'paint', name: string) => part(neck, pieces, material, kind, name).position.set(-NECK[0], -NECK[1], -NECK[2]);
   root.name = 'matias';
   root.scale.setScalar(MATIAS_SCALE);
   body.name = 'body';
   root.add(body);
-  // His clothes and his hair, one mesh.
+  neck.name = 'head';
+  neck.position.set(...NECK);
+  body.add(neck);
   const cloth = yield* shirtSteps();
   yield;
   cloth.push(...(yield* waistcoatSteps()));
   yield;
-  const hair = yield* hairSteps();
-  part(body, [...cloth, ...hair.pieces], material, 'fabric', 'matias-cloth');
+  part(body, cloth, material, 'fabric', 'matias-cloth');
   yield;
-  // His face: the skin less what the hair and the shoulders cover, the beard, the moustache and the crop
-  // on it, his eyes, brows and smile drawn on it, and his nose and ears set in it.
-  const shows = (g: T.BufferGeometry) => shownOnly(g, (x, y, z) => hair.covers(x, y, z) || (y < 0.64 && torsoAway(x, y, z) < -0.012)),
+  const hair = yield* hairSteps();
+  onNeck(hair.pieces, 'fabric', 'matias-hair');
+  yield;
+  // His face: the skin less what the hair covers, the beard, the moustache and the crop on it, his eyes,
+  // brows and smile drawn on it, and his nose and ears set in it. (What is in his collar shows as he nods.)
+  const shows = (g: T.BufferGeometry) => shownOnly(g, hair.covers),
     face = [shows(skinPiece())];
   yield;
   face.push(shows(beardPiece()), tachePiece());
@@ -1145,7 +1161,7 @@ export function* createMatiasSteps(material: Material): Steps<MatiasFigure> {
     sunk = (x: number, y: number, z: number) => matiasHeadReach(x, y, z) < 0.97;
   face.push(shownOnly(paint(blob([0.0235, 0.0205, 0.0215], [0, 0.7295, nose.p.z - 0.005], 9), shade(L.skin, 0.96)), sunk));
   for (const s of [-1, 1]) face.push(shownOnly(paint(blob([0.03, 0.042, 0.032], [s * 0.129, 0.744, 0.0], 9, [0, 0, s * -0.1]), (p) => (Math.abs(p.x) > 0.1515 ? shade(L.skin, 0.99) : shade(L.skin, 0.92))), sunk));
-  part(body, face, material, 'paint', 'matias-face');
+  onNeck(face, 'paint', 'matias-face');
   yield;
   const legs: T.Object3D[] = [],
     knees: T.Object3D[] = [],
@@ -1204,7 +1220,7 @@ export function* createMatiasSteps(material: Material): Steps<MatiasFigure> {
     if (g !== props.strap) root.add(g);
   }
   props.bass.add(props.strap);
-  moving(props.greens, [fingers(MATIAS_HOLDS.greens), joined(greensPieces())], material, 'fabric');
+  moving(props.greens, [fingers(MATIAS_HOLDS.greens), shownOnly(joined(greensPieces()))], material, 'fabric');
   yield;
   part(props.bass, bassPieces(), material, 'paint', 'bass');
   yield;
@@ -1215,13 +1231,14 @@ export function* createMatiasSteps(material: Material): Steps<MatiasFigure> {
   props.strap.userData.middles = strap.middles;
   yield;
   const { grip, stick, head } = cameraPieces();
-  moving(props.camera, [fingers(MATIAS_HOLDS.camera), grip, stick, head], material, 'paint');
+  moving(props.camera, [fingers(MATIAS_HOLDS.camera), ...[grip, stick, head].map((p) => shownOnly(p))], material, 'paint');
   root.userData.gait = { phase: 0, amount: 0 };
   root.userData.sole = 0;
   root.userData.lift = 0;
   const joints: MatiasJoints = {
     root,
     body,
+    head: neck,
     legs: legs as [T.Object3D, T.Object3D],
     knees: knees as [T.Object3D, T.Object3D],
     arms: arms as [T.Object3D, T.Object3D],

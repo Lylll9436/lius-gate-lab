@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { bend, createCuyAnimals, type CuyCoat, type CuyHead, type CuyLeg, type CuyPoncho } from './cuy-animals';
 import { companySteps } from './cuy-company';
-import { FEED, FIRST, HAND, leanAt, PULL, REACH, STIRS, type Round } from './cuy-feeding';
+import { FEED, FIRST, HAND, leanAt, PULL, REACH, STIRS, tugging, type Round } from './cuy-feeding';
 import { groundAt } from './cuy-land';
 import * as C from './cuy-plan';
 import type { XZ } from './cuy-plan';
@@ -669,7 +669,7 @@ function pulling(s: Stand, was: Hold, since: number, size: number): CuyMoment {
   const u = since / PULL,
     out = smooth(u, 0, 0.22) * (1 - smooth(u, 0.66, 0.78)),
     has = smooth(u, 0.66, 0.78) * (1 - smooth(u, 0.8, 1)),
-    tugs = sin(TAU * 3.1 * (since - 0.3)) * smooth(u, 0.2, 0.3) * (1 - smooth(u, 0.62, 0.72)),
+    tugs = tugging(since),
     m = holding(s, { tip: was.tip + 0.05 * out - 0.2 * has, nod: was.nod * (1 - out - has) + 0.05 * out - 0.3 * has - 0.08 * tugs, look: was.look + 0.16 * tugs }, size),
     ahead = (0.045 * out - 0.035 * tugs - 0.03 * has) * size;
   m.x += ahead * sin(s.h);

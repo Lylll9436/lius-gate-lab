@@ -3,8 +3,8 @@ import { mix, smooth } from './figure-rig';
 /*
  * What goes on round the keeper's hand while he feeds the cuys, laid down once, one thing after another, and
  * read by both sides of it: by the eight, who do it (cuy-herd.ts), and by him (cuy-figure.ts), who leans the
- * greens to whoever pulls at them and looks at whoever stirs. So a leaf goes where he holds one out, and what
- * he holds grows less by what they pull off it.
+ * greens to whoever pulls at them, feels each tug and looks at whoever stirs. So a leaf goes where he holds one
+ * out, and what he holds grows less by what they pull off it.
  *
  * There is room for four at the leaves, side by side; the others wait a step behind them, each looking in
  * between two, and come in as one gives way: in the end all eight have had their turn. Something happens every
@@ -58,8 +58,30 @@ export const STIRS: readonly Stir[] = [
   { t: 29.8, k: 3, to: [51, 0.74], by: [[61, 0.98]] },
   { t: 31.4, k: 3, pull: true },
 ];
-/** How long a pull at a leaf takes. */
+/** How long a pull at a leaf takes; and how it tugs at it `since` seconds into one: three times, and the leaf comes off. */
 export const PULL = 1.4;
+export const tugging = (since: number) => Math.sin(Math.PI * 6.2 * (since - 0.3)) * smooth(since / PULL, 0.2, 0.3) * (1 - smooth(since / PULL, 0.62, 0.72));
+/** Where he looks meanwhile: from when, how far round and how far off: to whoever stirs, and to those who come over the bridge. (While only noses move he looks on at the pup.) */
+const LOOKS: readonly (readonly [t: number, ...at: Round])[] = [
+  [-1, 0, 0.95],
+  [0.3, 24, 0.79],
+  [2.4, -42, 0.95],
+  [4.9, -6, 0.78],
+  [6.7, 50, 0.78],
+  [9.8, -28, 1.15],
+  [10.7, -46, 0.9],
+  [11.7, -34, 0.76],
+  [14.4, -9, 1.2],
+  [18.1, -18, 1.1],
+  [19.6, -22, 0.7],
+  [22.4, -6, 1.0],
+  [23.3, 1, 0.8],
+  [26.1, 20, 1.0],
+  [26.9, 27, 0.8],
+  [29.3, 44, 1.0],
+  [30.2, 54, 0.8],
+  [33.0, 0, 0.95],
+];
 
 const RAD = Math.PI / 180;
 /** Where one of them is, or is going, at `t`. */
@@ -73,10 +95,22 @@ const PULLS = STIRS.filter((s) => 'pull' in s).map(({ k, t }) => ({ t, lean: Mat
 /** How far round he holds the greens at `t` (radians, to his left): to each that pulls at them, in time for it; straight ahead as he kneels down and as he gets up. */
 export function leanAt(t: number) {
   let lean = 0;
-  for (const p of PULLS) lean = mix(lean, p.lean, smooth(t, p.t - 1.5, p.t - 0.1));
+  for (const p of PULLS) lean = mix(lean, p.lean, smooth(t, Math.max(0, p.t - 1.5), p.t - 0.1));
   return lean * (1 - smooth(t, FEED - 0.9, FEED));
 }
-/** How many leaves have been pulled off at `t`, each going in the course of its pull. */
-export const pulledAt = (t: number) => PULLS.reduce((n, p) => n + smooth(t, p.t + 0.35 * PULL, p.t + 0.75 * PULL), 0);
+/** How he is tugged at (as `tugging`), and which way he looks (radians, to his left) and how far off: from one to the next in under half a second. */
+export const tugAt = (t: number) => PULLS.reduce((n, p) => n + (t > p.t && t < p.t + PULL ? tugging(t - p.t) : 0), 0);
+export function lookAt(t: number) {
+  let way = 0,
+    off = 0;
+  for (const [at, to, far] of LOOKS) {
+    const e = smooth(t, at, at + 0.45);
+    way = mix(way, to * RAD, e);
+    off = mix(off, far, e);
+  }
+  return { way, off };
+}
+/** How many leaves have been pulled off at `t`, each coming off as its pull ends. */
+export const pulledAt = (t: number) => PULLS.reduce((n, p) => n + smooth(t, p.t + 0.62 * PULL, p.t + 0.78 * PULL), 0);
 /** How many there are to pull. */
 export const PULLED = PULLS.length;

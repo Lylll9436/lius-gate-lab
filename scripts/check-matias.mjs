@@ -8,7 +8,7 @@ import { timeSteps } from './pace.mjs';
 
 // Matias Quintana on the zoo island (app/cuy-figure.ts: his day; app/cuy-figure-look.ts: his look), on the
 // rig he shares with Alison and Filip and held to the island as it is built, wherever that stands:
-// - his figure: fourteen meshes and 8,000 triangles at most with all his props, opaque and one-sided,
+// - his figure: fifteen meshes (his head turns on its neck) and 8,000 triangles at most with all his props, opaque and one-sided,
 //   every colour on him at or under the town's figures' 0.55; built in steps, none longer than 8 ms;
 // - his day: pure and periodic, the still pose of his feeding at time 0, his three activities in order (the
 //   greens, the camera, the bass) with the walks between; MATIAS_DAY (the herd lives by it) is its times;
@@ -27,6 +27,9 @@ import { timeSteps } from './pace.mjs';
 // - held (Pause) he is at rest within a second and then never moves, raising the frame's `moved` while he
 //   does; within a quarter of a second under reduced motion; from time 0 he never moves; and under reduced
 //   motion with Play he goes about his day;
+// - his looks: at each cuy that pulls at his greens as it does (leaning them to it, up to half a radian to either
+//   side), past his camera down at their square, up from his strings at least three times; and at every turn
+//   on the spot his head is ahead of his feet;
 // - from the island's own file view he is in sight at his three activities, and never long out of it on his ways;
 // - the cuys keep off him (once the herd is on the island);
 // - batched by the town he moves as he does here, his greens, his camera and his strap with him.
@@ -177,7 +180,7 @@ assert(animated.length === 1 && entry.object === him && him.name === 'matias' &&
 {
   const triangles = meshes.reduce((n, m) => n + (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3, 0),
     colour = new T.Color();
-  assert(meshes.length <= 14 && triangles <= 8000, `Matias is ${meshes.length} meshes and ${triangles} triangles with his props: 14 and 8,000 at the most.`);
+  assert(meshes.length <= 15 && triangles <= 8000, `Matias is ${meshes.length} meshes and ${triangles} triangles with his props: 15 and 8,000 at the most.`);
   for (const m of meshes) {
     const c = m.geometry.getAttribute('color'),
       name = `Matias's ${m.parent.name}/${m.name}`;
@@ -706,6 +709,68 @@ const soles = joints.knees.map((knee) => {
   said.push(`from the file view the least of him in sight ${seenAt}; on his ways out of it ${Math.round((100 * out) / all)}% of the time, ${worst.run} s at the longest`);
 }
 
+/* ---- where he looks ---- */
+{
+  const e = new T.Vector3(),
+    /** Which way his face is in the island, off the way he faces (to his left), and how far down from level. */
+    looks = (t) => {
+      entry.update(t, 0, 0);
+      parent.updateMatrixWorld(true);
+      e.set(0, 0, 1).transformDirection(joints.head.matrixWorld);
+      return { way: plan.angleDiff(Math.atan2(e.x, e.z), him.rotation.y), down: -Math.asin(e.y) };
+    },
+    /** Which way his greens point, off the way he faces. */
+    points = () => {
+      e.set(0, 0, 1).transformDirection(props.greens.matrixWorld);
+      return plan.angleDiff(Math.atan2(e.x, e.z), him.rotation.y);
+    },
+    range = (a) => [Math.min(...a), Math.max(...a)];
+  if (names.includes('cuy-herd')) {
+    const { herdDay } = await load('cuy-herd'),
+      { STIRS, PULL } = await load('cuy-feeding'),
+      herd = herdDay(F.MATIAS_DAY),
+      off = [],
+      lean = [];
+    looks(F.MATIAS_DAY.feed[0]);
+    const ahead = points();
+    for (const { k, t } of STIRS.filter((s) => 'pull' in s)) {
+      const at = F.MATIAS_DAY.feed[0] + t + PULL / 2,
+        { way } = looks(at),
+        c = herd.day(k, at),
+        to = plan.angleDiff(Math.atan2(c.x - him.position.x, c.z - him.position.z), him.rotation.y);
+      off.push(Math.abs(way - to));
+      lean.push(points() - ahead);
+      assert(off.at(-1) < 0.2, `At ${f3(at)} s cuy ${k} pulls at his greens ${f3(to)} round to Matias's left, and he looks ${f3(way)} round.`);
+      assert(Math.abs(lean.at(-1) - Math.max(-0.5, Math.min(0.5, to))) < 0.2, `At ${f3(at)} s cuy ${k} pulls at his greens ${f3(to)} round to Matias's left, and he holds them ${f3(lean.at(-1))} round.`);
+    }
+    const [a, b] = range(lean);
+    assert(a < -0.4 && b > 0.4, `Matias leans his greens only ${f3(-a)} to his right and ${f3(b)} to his left.`);
+    said.push(`he looks at each cuy that pulls at his greens (${f3(Math.max(...off))} off it at the most) and leans them to it, ${f3(-a)} to his right and ${f3(b)} to his left`);
+  }
+  // (His turns on the spot: his head goes first, and is not behind his feet at any time.)
+  let least = Infinity;
+  for (const a of D.acts.filter((act) => act.kind === 'turn')) {
+    const way = Math.sign(plan.angleDiff(a.to, a.from)),
+      ahead = [];
+    for (let t = a.t0; t <= a.t1; t += 0.05) ahead.push(looks(t).way * way);
+    const [behind, most] = range(ahead);
+    assert(most > 0.12 && behind > -0.3, `From ${f3(a.t0)} s Matias turns on the spot with his head ${f3(most)} ahead of his feet at the most.`);
+    least = Math.min(least, most);
+  }
+  // (Up from his strings: his face a tenth of a radian higher than it is as a rule, for a second and more.)
+  const [from, to] = D.times.play,
+    down = [];
+  for (let t = from + 1; t < to - 1; t += 0.1) down.push(looks(t).down);
+  const usual = [...down].sort((a, b) => a - b)[Math.floor(0.7 * down.length)];
+  let ups = 0;
+  for (let i = 0, run = 0; i < down.length; i++) {
+    run = down[i] < usual - 0.1 ? run + 1 : 0;
+    if (run === 10) ups++;
+  }
+  assert(ups >= 3, `Matias looks up from his strings ${ups} times in ${(to - from).toFixed(0)} s.`);
+  said.push(`at his turns his head is ${f3(least)} ahead of his feet, and he looks up from his strings ${ups} times`);
+}
+
 /* ---- the cuys, and how the town has him ---- */
 if (names.includes('cuy-herd')) {
   const { HERD, herdDay } = await load('cuy-herd'),
@@ -741,12 +806,14 @@ if (names.includes('cuy-herd')) {
     const [p, q] = [new T.Vector3(), new T.Vector3()],
       count = (m) => m.geometry.index?.count ?? m.geometry.attributes.position.count,
       corner = (m, i, into) => into.fromBufferAttribute(m.geometry.attributes.position, m.geometry.index ? m.geometry.index.getX(i) : i).applyMatrix4(m.matrixWorld),
-      moving = meshes.filter((m) => m.parent.userData.rest).map((m) => [m, own.getObjectByName(m.parent.name)?.children.find((c) => c.isMesh)]);
+      moving = meshes.filter((m) => m.parent.userData.rest).map((m) => [m, own.getObjectByName(m.parent.name)?.children.find((c) => c.isMesh)]),
+      head = own.getObjectByName('head');
+    assert(head?.children.some((c) => c.isMesh), "The town's Matias has nothing on his neck.");
     assert.equal(moving.length, 3, `${moving.map(([m]) => m.parent.name).join(', ')} move on their own meshes, and not the greens, the strap and the camera.`);
     for (let t = 0; t < P; t += 0.83) {
       mine.update(t, 0, 0);
       entry.update(t, 0, 0);
-      assert(own.position.distanceTo(him.position) < 1e-9 && Math.abs(own.rotation.y - him.rotation.y) < 1e-9, `The town's Matias is elsewhere at ${f3(t)} s.`);
+      assert(own.position.distanceTo(him.position) < 1e-9 && Math.abs(own.rotation.y - him.rotation.y) < 1e-9 && head.quaternion.angleTo(joints.head.quaternion) < 1e-6, `The town's Matias is elsewhere at ${f3(t)} s, or looks elsewhere.`);
       own.updateMatrixWorld(true);
       parent.updateMatrixWorld(true);
       for (const [m, theirs] of moving) {

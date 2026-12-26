@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { FEED, leanAt, lookAt, tugAt } from './cuy-feeding';
 import { groundAt } from './cuy-land';
 import * as C from './cuy-plan';
 import {
@@ -464,16 +465,32 @@ const GREENS = {
   carry: { ...inHand([-0.108, 0.45, 0.122], aim([0, 0, 1], [0.12, 0.62, 0.8], [0, 1, 0], [0, 0.8, -0.6]), MATIAS_HOLDS.greens), bend: [-0.9, -0.55, -0.25] as V3 },
   pocket: { ...inHand([-0.158, 0.424, -0.092], aim([0, 0, 1], [0.1, 0.9, -0.5], [0, 1, 0], [0.2, 0.5, 0.85]), MATIAS_HOLDS.greens), bend: [-0.75, 0.1, -0.7] as V3 },
 };
-/** How far (a radian's part) he turns to a cuy at his side, all the way (MatiasMoment's `turn`). */
-const TURN = 0.27;
+/** How far they draw the greens after them with a tug (MatiasMoment's `tug`), out and down, and how far he leans after (so his arm keeps its bend). */
+const TUG = { out: 0.018, down: 0.006, lean: 0.06 };
 /** His camera held up before his right shoulder, and in his waistcoat, its stick slid in: wholly inside his chest, behind the pocket on his right. */
 const FILM = {
   held: { ...place([-0.176, 0.66, 0.19], aim([0, 1, 0], [-0.07, 1, 0.09], [0, 0, 1], [0.1, 0, 1])), bend: [-0.9, -0.9, -0.1] as V3 },
   out: { ...place([-0.15, 0.46, 0.205], new T.Quaternion().setFromAxisAngle(Y, 1.7)), bend: [-0.95, -0.4, -0.1] as V3 },
   chest: { ...place([-0.032, 0.357, 0.012], new T.Quaternion().setFromAxisAngle(Y, 2.16)), bend: [-0.95, -0.3, -0.2] as V3 },
 };
-/** His left hand on his left knee as he kneels. */
-const ON_KNEE = { hand: [0.094, 0.397, 0.149] as V3, bend: [0.9, -0.1, -0.3] as V3 };
+/** His left hand on his left knee as he kneels; and `back` up the thigh as he turns to his left, that shoulder drawing away. */
+const ON_KNEE = { hand: [0.094, 0.397, 0.149] as V3, back: [0.103, 0.4, 0.082] as V3, bend: [0.9, -0.1, -0.3] as V3 };
+/**
+ * His head: it looks where he looks (MatiasMoment's `look` and `nod`), whatever his trunk does, as far as a neck
+ * goes: `turn` to either side, `up` and `down`. `level` his eyes' way as he walks (on the ground some way
+ * ahead); `lead` how many seconds his head is ahead of his feet as he turns, and `most` how far; `eyes` how high
+ * they are over the cuys' heads, kneeling, and `bends` how much of the way down to them is his neck's.
+ */
+const GAZE = { turn: 0.65, up: 0.3, down: 0.42, level: 0.05, lead: 0.2, most: 0.5, eyes: 0.53, bends: 0.42 };
+/** How far he bends his head to what is `off` away on the grass. */
+const downTo = (off: number) => GAZE.bends * atan2(GAZE.eyes, off);
+/** Filming, when he looks past the camera down at the cuys' square (seconds from when he starts); and playing, when he looks up from his strings (from when he starts), and to where: a bearing and a distance from the plaza (the square, the head of the ramp, the houses to either side); `up` and `strings` how far down he looks then and between. */
+const GLANCES = {
+  film: [[1.6, 5.4], [8.2, 12], [15, 18.6], [21.6, 24.8]],
+  play: [[6.2, 10.4, 0.165, 5.5], [14.6, 18.4, 0.212, 6.55], [22.6, 26.8, 0.5, 6.6], [31.4, 35.4, -0.06, 6.6]],
+  up: 0.05,
+  strings: 0.27,
+};
 /** The bass as he plays it (in his body's frame), and where his hands go on it: his left between `from` and `to` up the neck. */
 const PLAYS: Place = place(MATIAS_PLAYS.at, new T.Quaternion(...MATIAS_PLAYS.turn).normalize()),
   STRINGS = { bend: [-0.8, 0.5, -0.3] as V3 },
@@ -541,8 +558,9 @@ const closing = (p: T.Vector3, palm: T.Vector3, closed: number) => (closed < 1 ?
  * - `legs` and the `ground` under each boot; `swing` and `tip` how far his arms swing with his steps and how he
  *   tips from foot to foot, `pace` how much of a full stride he goes at, `slope` how steeply his way goes up;
  * - `kneel`, `sit`: how far down on his knee, and up on the bench;
+ * - `look` and `nod`: which way he looks, off the way he faces (to his left) and down from level;
  * - `greens` (from his pocket, 0, to carried before him, 1), `offer` (to held out, kneeling), `leaves` how much
- *   of the bundle there is, `turn` which way he leans it, `nudge` how he shakes it;
+ *   of the bundle there is, `turn` how far round he leans it, `nudge` how he shakes it and `tug` how it is pulled at;
  * - `film` (from in his waistcoat, 0, to held up, 1), `pan` how he turns with it;
  * - `bass` (from lying on the bench, 0, to in his hands, 1), `strap` how far it is over his shoulder and round
  *   him, `beat` where he is in his tune and `play` how much he plays.
@@ -560,11 +578,14 @@ type MatiasMoment = {
   slope: number;
   kneel: number;
   sit: number;
+  look: number;
+  nod: number;
   greens: number;
   offer: number;
   leaves: number;
   turn: number;
   nudge: number;
+  tug: number;
   film: number;
   pan: number;
   bass: number;
@@ -574,10 +595,10 @@ type MatiasMoment = {
 };
 /** Where he is in his day: at one of his three activities, or walking between. */
 type MatiasStation = 'feed' | 'film' | 'play' | 'walk';
-const MOVING = ['x', 'z', 'swing', 'tip', 'pace', 'slope', 'kneel', 'sit', 'greens', 'offer', 'leaves', 'turn', 'nudge', 'film', 'pan', 'bass', 'strap', 'beat', 'play'] as const;
+const MOVING = ['x', 'z', 'swing', 'tip', 'pace', 'slope', 'kneel', 'sit', 'look', 'nod', 'greens', 'offer', 'leaves', 'turn', 'nudge', 'tug', 'film', 'pan', 'bass', 'strap', 'beat', 'play'] as const;
 
 /** His tune: its `tempo` (beats a minute), the places his left hand goes up the neck (one a bar of four beats: how far from NECK.from to NECK.to), how far the strings go under his fingers, his foot's tap (his left; the right half as far, off the beat), and his shoulders' nod and sway. */
-const MATIAS_TUNE = { tempo: 100, bars: [0.75, 0.75, 0.2, 0.45, 0.75, 1, 0.2, 0.5], pluck: 0.013, foot: 0.3, nod: 0.04, sway: 0.05 };
+const MATIAS_TUNE = { tempo: C.ZOO_TEMPO, bars: [0.75, 0.75, 0.2, 0.45, 0.75, 1, 0.2, 0.5], pluck: 0.013, foot: 0.3, nod: 0.04, sway: 0.05 };
 /** A tap at each beat: down on it, and up between. */
 const tapping = (beat: number) => {
   const u = beat - whole(beat);
@@ -608,6 +629,7 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
     pitch = 0,
     yaw = 0,
     roll = 0,
+    beat = 0,
     out: V3 = [0, 0, 0];
   // His legs: down on his knee, up on the bench, or walking and turning.
   const W = MATIAS_WALK,
@@ -637,8 +659,8 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
   const onKnee = smooth(m.kneel, 0.3, 1),
     lifted = TAKE.lift(m.bass);
   if (m.kneel > 0) {
-    pitch = mix(0, mix(0.14, 0.2, m.offer) + 0.012 * m.nudge, onKnee) + 0.22 * sin(PI * smooth(m.kneel, 0, 1)) * (1 - onKnee);
-    yaw = m.turn * TURN * m.offer;
+    pitch = mix(0, mix(0.14, 0.2, m.offer) + 0.012 * m.nudge + TUG.lean * m.tug, onKnee) + 0.22 * sin(PI * smooth(m.kneel, 0, 1)) * (1 - onKnee);
+    yaw = m.turn * m.offer;
     out = mixV(out, [0.012, -0.004, 0.044], onKnee);
   }
   if (m.film > 0) {
@@ -649,22 +671,26 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
   if (m.bass > 0) {
     const over = smooth(m.bass, 0, 0.24) * (1 - smooth(m.bass, 0.26, 0.7)),
       hop = sin(PI * smooth(m.sit, 0.02, 0.8));
-    pitch += TAKE.over[0] * over + 0.06 * lifted + 0.2 * hop + U.nod * m.play * (tapping(m.beat) - 0.4);
+    beat = U.nod * m.play * (tapping(m.beat) - 0.4);
+    pitch += TAKE.over[0] * over + 0.06 * lifted + 0.2 * hop + beat;
     roll += TAKE.over[1] * over + U.sway * m.play * sin((PI * m.beat) / 2);
     yaw += 0.05 * m.play * sin((PI * m.beat) / 4);
     out = mixV(mixV(out, [0, 0, 0.03], over), [0.02, 0.002, 0.052], lifted);
   }
   trunk(j, pitch, yaw, roll, out);
-  if (m.kneel > 0) toward(j, 1, a1.set(...ON_KNEE.hand), ON_KNEE.bend, smooth(m.kneel, 0.45, 0.95));
+  // His head: to where he looks (the beat goes on into it).
+  const N = GAZE;
+  j.head.quaternion.setFromEuler(euler.set(T.MathUtils.clamp(m.nod - pitch + beat, -N.up, N.down) + 1.3 * beat, T.MathUtils.clamp(m.look - yaw, -N.turn, N.turn), -0.5 * roll, 'YXZ'));
+  if (m.kneel > 0) toward(j, 1, a1.set(...mixV(ON_KNEE.hand, ON_KNEE.back, smooth(yaw, 0.05, 0.5))), ON_KNEE.bend, smooth(m.kneel, 0.45, 0.95));
   // The greens: out of his back pocket (they open in his hand as it comes round), carried, held out.
   if (m.greens > 0) {
     const G = GREENS,
       round = smooth(m.greens, 0.36, 1),
       carried = between(onTrunk(j, G.pocket), onTrunk(j, G.carry), round),
-      offered = turned(G.offer, m.turn * TURN);
+      offered = turned(G.offer, m.turn);
     // (Round his hip, wide of it, not through him.)
     carried.p.x -= 0.05 * sin(PI * round);
-    offered.p.y += 0.01 * m.nudge;
+    offered.p.add(a1.set(0, 0, TUG.out * m.tug).applyQuaternion(offered.q)).y += 0.01 * m.nudge - TUG.down * m.tug;
     const at = between(carried, offered, m.offer);
     toward(j, 0, pointOf(at, palmOf(MATIAS_HOLDS.greens)), mixV(mixV(G.pocket.bend, G.carry.bend, round), G.offer.bend, m.offer), smooth(m.greens, 0, 0.32));
     if (m.greens > 0.33) {
@@ -751,7 +777,7 @@ const MATIAS_PACE: DayGait = { ...MATIAS_GAIT, speed: 0.22, stride: 2 * 0.155 * 
  * the bench (turning to sit) or back onto it; `sit` up onto the bench or down; `play` his tune, `ease` how
  * long he takes into it and out.
  */
-const MATIAS_TIMES = { feed: 34, kneel: 1.7, out: 2.6, away: 1.9, stop: 7, take: 2.4, sit: 1.4, play: 41, ease: 1.2 };
+const MATIAS_TIMES = { feed: FEED, kneel: 1.7, out: 2.6, away: 1.9, stop: 7, take: 2.4, sit: 1.4, play: 41, ease: 1.2 };
 /** Where he puts a boot down: its middle, the way it points (its heading, and its sine and cosine), and the floor there: its height and its slope along the boot. */
 type Print = { x: number; z: number; to: number; s: number; c: number; h: number; g: number };
 /** One stretch of his day, from `t0` to `t1` seconds into it, at a station. */
@@ -921,13 +947,36 @@ function matiasDayOf(site: MatiasSite) {
     m.tip = m.pace * cos(PI * (x - 0.15));
     m.slope = -mix(t.leans(k), t.leans(k + 1), smoothstep(x - k));
   };
-  /** The greens' leaning from one cuy to another as he feeds them, and how he shakes them: still at both ends. */
+  /** As he feeds them: he leans the greens to each that pulls at them, feels it tug, shakes them a little between, and looks from one to the next (cuy-feeding's table): still at both ends. */
   const feeding = (t: number) => {
-    const by = [0, 0.55, -0.4, 0.25, -0.75, 0],
-      each = M.feed / by.length,
-      i = min(by.length - 1, whole(t / each)),
-      u = t / each - i;
-    return { turn: mix(by[i], by[(i + 1) % by.length], smoothstep((u - 0.72) / 0.28)), nudge: span(t, 0.6, M.feed - 0.4, 0.8) * sin(t * 4.4) * max(0, sin(t * 0.83)) ** 2 };
+    const { way, off } = lookAt(t);
+    return { turn: leanAt(t), tug: tugAt(t), nudge: span(t, 0.6, M.feed - 0.4, 0.8) * sin(t * 4.4) * max(0, sin(t * 0.83)) ** 2, look: way, nod: downTo(off) };
+  };
+  /** Which way he faces at a time of his day. */
+  const faces = (time: number) => {
+    const tt = ((time % period) + period) % period,
+      act = acts.find((a) => tt < a.t1) ?? acts[acts.length - 1],
+      into = tt - act.t0,
+      share = into / (act.t1 - act.t0);
+    if (act.kind === 'turn') return mix(act.from, act.to, smoothstep(share));
+    if (act.kind === 'walk') return along(act.way, walkProgress(act.length, into, act.gait ?? G).along).heading;
+    if (act.kind === 'take') return mix(east, seat.heading, TAKE.lift(act.up ? share : 1 - share));
+    return act.kind === 'stop' ? act.heading : act.kind === 'sit' || act.kind === 'play' ? seat.heading : feed.heading;
+  };
+  /** Which way it is from him to a place, off the way he faces. */
+  const wayTo = (x: number, z: number, heading: number, [px, pz]: XZ) => angleDiff(atan2(px - x, pz - z), heading);
+  const square = C.polar(C.TOWN.square.phi, C.TOWN.square.r),
+    ups = GLANCES.play.map(([a, b, phi, r]) => ({ a, b, to: wayTo(seat.x, seat.z, seat.heading, C.polar(phi, r)) }));
+  /** Where he looks as he plays, `t` seconds into it: at his left hand on the neck, and up over the town now and then. */
+  const overStrings = (t: number, play = 0) => {
+    let look = 0.21 + 0.2 * play * (fretting(beats(t)) - 0.75),
+      nod = GLANCES.strings;
+    for (const { a, b, to } of ups) {
+      const e = span(t, a, b, 0.6);
+      look = mix(look, to, e);
+      nod = mix(nod, GLANCES.up, e);
+    }
+    return { look, nod };
   };
   /**
    * Matias at time `time` of his day (pure: the same time always gives the same answer; time 0 has him on his
@@ -938,7 +987,7 @@ function matiasDayOf(site: MatiasSite) {
       act = acts.find((a) => tt < a.t1) ?? acts[acts.length - 1],
       into = tt - act.t0,
       share = into / (act.t1 - act.t0),
-      m: MatiasMoment = { station: act.station, x: up[0], z: up[1], heading: feed.heading, legs: [[0, 0, 0], [0, 0, 0]], ground: [[0, 0, 0], [0, 0, 0]], swing: 0, tip: 0, pace: 0, slope: 0, kneel: 0, sit: 0, greens: 0, offer: 0, leaves: 1, turn: 0, nudge: 0, film: 0, pan: 0, bass: 0, strap: 0, beat: 0, play: 0 },
+      m: MatiasMoment = { station: act.station, x: up[0], z: up[1], heading: feed.heading, legs: [[0, 0, 0], [0, 0, 0]], ground: [[0, 0, 0], [0, 0, 0]], swing: 0, tip: 0, pace: 0, slope: 0, kneel: 0, sit: 0, look: 0, nod: GAZE.level, greens: 0, offer: 0, leaves: 1, turn: 0, nudge: 0, tug: 0, film: 0, pan: 0, bass: 0, strap: 0, beat: 0, play: 0 },
       /** Turning on the spot from one heading to another, `p` of the way, stepping round. */
       turning = (from: number, to: number, p: number) => {
         const n = max(2, Math.ceil(abs(to - from) / 0.6)),
@@ -958,7 +1007,7 @@ function matiasDayOf(site: MatiasSite) {
       case 'kneel': {
         const p = act.up ? 1 - share : share;
         [m.x, m.z] = kneelAt(p);
-        Object.assign(m, { kneel: p, offer: smoothstep((p - 0.45) / 0.55) });
+        Object.assign(m, { kneel: p, offer: smoothstep((p - 0.45) / 0.55), nod: mix(GAZE.level, downTo(lookAt(0).off), smoothstep((p - 0.2) / 0.8)) });
         break;
       }
       case 'turn':
@@ -977,18 +1026,22 @@ function matiasDayOf(site: MatiasSite) {
         const p = act.up ? share : 1 - share;
         [m.x, m.z] = before;
         turning(east, seat.heading, TAKE.lift(p));
-        m.bass = p;
+        // (His eyes on it from when he bends to it: at his left, then round before him.)
+        const { look, nod } = overStrings(0);
+        Object.assign(m, { bass: p, look: mix(0.6 * smooth(p, 0, 0.18), look, smooth(p, 0.28, 0.85)), nod: mix(GAZE.level, nod, smooth(p, 0, 0.18)) });
         break;
       }
       case 'sit': {
         const p = act.up ? share : 1 - share,
           back = HOP.back(p);
-        Object.assign(m, { x: mix(before[0], seat.x, back), z: mix(before[1], seat.z, back), heading: seat.heading, sit: p, bass: 1, strap: smoothstep(p) });
+        Object.assign(m, { x: mix(before[0], seat.x, back), z: mix(before[1], seat.z, back), heading: seat.heading, sit: p, bass: 1, strap: smoothstep(p), ...overStrings(0) });
         break;
       }
-      case 'play':
-        Object.assign(m, { x: seat.x, z: seat.z, heading: seat.heading, sit: 1, bass: 1, strap: 1, beat: beats(into), play: span(into, 0.15, M.play - 0.1, M.ease) });
+      case 'play': {
+        const play = span(into, 0.15, M.play - 0.1, M.ease);
+        Object.assign(m, { x: seat.x, z: seat.z, heading: seat.heading, sit: 1, bass: 1, strap: 1, beat: beats(into), play, ...overStrings(into, play) });
         break;
+      }
     }
     if (act.kind === 'stop') m.ground = stand(m.x, m.z, m.heading);
     // The greens and the camera, whatever his legs are doing.
@@ -999,7 +1052,13 @@ function matiasDayOf(site: MatiasSite) {
       m.film = min(1, (tt - film.from) / (film.to - film.from), 1 - (tt - film.away) / M.away);
       const t = tt - filming;
       m.pan = (-0.12 * smoothstep(t / 2) + 0.16 * sin(t * 0.5) * smoothstep((t - 1) / 3)) * smoothstep((film.away - tt) / 1.5);
+      // (He looks where it does; and now and then past it, down at their square.)
+      const e = GLANCES.film.reduce((s, [a, b]) => s + span(t, a, b, 0.6), 0);
+      m.look = mix(m.pan, wayTo(m.x, m.z, m.heading, square), e);
+      m.nod = mix(m.nod, 0.24, e);
     }
+    // At every turn his head goes first.
+    m.look += T.MathUtils.clamp(angleDiff(faces(tt + GAZE.lead), faces(tt)), -GAZE.most, GAZE.most);
     m.heading = atan2(sin(m.heading), cos(m.heading));
     return m;
   };
