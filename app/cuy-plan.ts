@@ -12,7 +12,7 @@ import { seaIsland, type SeaCoast } from './town-plan';
  * Everything is in the island's own frame (origin its middle, +x east, +z south). One round plaza is the
  * hub. From it the three regions of Peru open as three sectors: COSTA (west: desert sand and a sea pool),
  * SIERRA (north: three stepped terraces round the plaza like a theatre, the cuys' town on the lower two and
- * the alpacas' meadow on the third) and SELVA (east: a dense pocket of forest and an open aviary). Sea water
+ * the alpacas' meadow on the third) and SELVA (east: a dense pocket of forest, and a pergola the macaws come to). Sea water
  * runs in at two bays and meets in a basin under the plaza's north rim, so the Sierra stands across a moat;
  * the arrival's axis parts the desert from the forest on the south. The loop walk leaves the plaza west and
  * comes back to it from the east, and changes its ground in every region.
@@ -233,13 +233,13 @@ export const ARRIVAL = { gate: 6.0, deck0: 7.0, deck1: 11.0, half: 0.62 };
 export const arrival = stroke([onAxis(1.8), onAxis(ARRIVAL.deck0 + 0.2)], WALK.main);
 export const LOOKOUTS = {
   /** Over the penguins' pool. */ pool: { at: [-7.0, 3.95] as XZ, r: 1.0 },
-  /** Before the aviary, where the boards widen, and the bench there. */ aviary: { at: [7.62, 0.92] as XZ, bench: [7.2, 1.95] as XZ },
+  /** Before the macaws' pergola, where the boards widen, and the bench there. */ pergola: { at: [7.62, 0.92] as XZ, bench: [7.2, 1.95] as XZ },
 };
 const half = WALK.half;
 export const costaWalk = union(0.5, stroke(LOOP.costa, half), disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r));
 export const sierraWalk = stroke(LOOP.sierra, half);
-/** The boardwalk swells before the aviary: its half-width at a point of its line. */
-export const boardHalf = (x: number, z: number) => half + 0.42 * Math.exp(-((hypot(x - LOOKOUTS.aviary.at[0], z - LOOKOUTS.aviary.at[1]) / 0.95) ** 2));
+/** The boardwalk swells before the macaws' pergola: its half-width at a point of its line. */
+export const boardHalf = (x: number, z: number) => half + 0.42 * Math.exp(-((hypot(x - LOOKOUTS.pergola.at[0], z - LOOKOUTS.pergola.at[1]) / 0.95) ** 2));
 export const selvaWalk = stroke(LOOP.selva, LOOP.selva.map((p) => boardHalf(...p)));
 export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
 
@@ -460,8 +460,8 @@ export const boardwalk: Field = (x, z) => max(selvaWalk(x, z), -0.16 - plaza(x, 
 /** Where the low wall round the cuys' day meadow stands, as a point on its ring sees it (positive there): it is open to the water, to the plaza, to the boardwalk and at the foot of their bridge. */
 export const meadowWall: Field = (x, z) => min(channels(x, z) - 0.34, plaza(x, z) - 0.12, selvaWalk(x, z) - 0.1, hypot(x - cuyBridge[0][0], z - cuyBridge[0][1]) - 0.85);
 
-/* ---- the aviary ---- */
-export const AVIARY = { at: [9.55, 2.0] as XZ, r: 1.3, h: 3.0 };
+/* ---- the macaws' pergola: open posts and a ring beam they come to by themselves, nothing over it or round it ---- */
+export const PERGOLA = { at: [9.55, 2.0] as XZ, r: 1.3 };
 
 /* ---- the keeper's places ---- */
 /** Where he kneels to feed the cuys, on their day meadow, and the bench on the crest, over their roofs, where he plays to them. (Where he films them from he works out for himself, by the gap between their roofs: cuy-figure.) */

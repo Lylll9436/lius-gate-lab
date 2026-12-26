@@ -33,7 +33,7 @@ import { finish, type Steps, type TownContext } from './town-shared';
  *   walk behind the cuys' town, where he FILMS it: walking slowly along the crest with his 360 camera up on
  *   its stick, and standing where a gap between the roofs opens on their square;
  * - on to his bench, where his bass lies; he takes it, sits down and PLAYS to them;
- * - and home by the east (the east bridge, the forest's boards, the aviary) to the meadow.
+ * - and home by the east (the east bridge, the forest's boards, the macaws' pergola) to the meadow.
  *
  * Everything is in the island's own frame (its origin the island's middle, +x east, +z south, y up), read
  * from the plan (cuy-plan.ts: KEEPER, LOOP, PLAZA, SIERRA, TOWN) and never pinned by hand. His props have a
@@ -90,7 +90,7 @@ const MATIAS_SEAT = { height: 0.46, back: -0.205, front: 0.135, long: 1.1 };
 /**
  * What stands on or by the loop's own line, over what the plan holds of it: the house's veranda (how far its
  * posts' feet come out from its east wall) and its doorstep (out from its south wall); the bench before the
- * aviary (its length along z and its depth; cuy-plan's LOOKOUTS has its place); how far a lamp's hood comes out
+ * pergola (its length along z and its depth; cuy-plan's LOOKOUTS has its place); how far a lamp's hood comes out
  * from its post at the corners (cuy-plan's LAMPS: it is at his head's height); and the posts at the bridges' ends,
  * `rail` either side of the walk's middle, so that he goes on to a bridge and off it between them. He goes round
  * them all, `clear` off, and nearer the doorstep, which is low (`step`: the walk is narrow there).
@@ -190,7 +190,7 @@ function* siteSteps(): Steps<MatiasSite> {
     P = C.PLAZA,
     R = MATIAS_ROUND,
     H = C.HOUSE,
-    [ax, az] = C.LOOKOUTS.aviary.bench,
+    [ax, az] = C.LOOKOUTS.pergola.bench,
     feed = { x: K.feed.at[0], z: K.feed.at[1], heading: K.feed.ry },
     [bx, bz] = K.bass.at,
     bench = C.toPolar(bx, bz),
@@ -220,7 +220,7 @@ function* siteSteps(): Steps<MatiasSite> {
     },
     first = C.polar(W.from, lane(W.from)),
     last = C.polar(gap, lane(gap)),
-    // The house with its veranda and with its doorstep, the bench before the aviary with what lies past it (so
+    // The house with its veranda and with its doorstep, the bench before the pergola with what lies past it (so
     // that he goes round its near end), the lamps and the bridges' end posts: each a field and how far off it he
     // keeps, and points kept that far off them all.
     solids: [C.Field, number][] = [

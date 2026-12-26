@@ -703,7 +703,7 @@ const PENGUINS: readonly { at: readonly [along: number, out: number, turn: numbe
   { at: [2.1, -1.43, -0.35], pose: 'stand', moves: true },
   { at: [2.2, -1.04, 0.7], pose: 'turn' },
 ];
-/** Four macaws in the aviary (which perch, the way it faces); one bobs. */
+/** Four macaws on their pergola's beam (which perch, the way it faces); one bobs. */
 const MACAWS: readonly { perch: number; turn: number; kind: MacawKind; moves?: boolean }[] = [
   { perch: 1, turn: 0.1, kind: 'scarlet', moves: true },
   { perch: 2, turn: 0.9, kind: 'blue' },
@@ -713,7 +713,7 @@ const MACAWS: readonly { perch: number; turn: number; kind: MacawKind; moves?: b
 /**
  * The zoo's animals into its group, one at a time: the ten cuys, three alpacas, six penguins and four
  * macaws that stay (batched with the island, but for a head and three birds that move a little by
- * themselves), then the eight. `perch` gives the aviary's perches; `times` is the keeper's day.
+ * themselves), then the eight. `perch` gives the pergola's perches; `times` is the keeper's day.
  */
 export function* animalsSteps(ctx: TownContext, g: T.Object3D, perch: readonly ((t: number) => { x: number; y: number; z: number })[], times: HerdTimes): Steps<HerdDay> {
   const zoo = createCuyAnimals(ctx),

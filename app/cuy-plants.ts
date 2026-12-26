@@ -257,6 +257,56 @@ export function paddles(S: Sheet, s: Spot, y: number) {
     blade(S, { from: [top[0], top[1] - 0.09 * i * k, top[2]], heading: a + side * 1.2, rise: 0.3, droop: 0.5, long: 0.24 * k, rows: [[0, 0.04 * k], [0.45, 0.05 * k], [1, 0]], paint: (u) => blend(P('bract'), P('bractTip'), sstep(u, 0.5, 1)), soften: (m) => unit([m[0], Math.abs(m[1]) + 0.3, m[2]]), twoSided: true });
   }
 }
+/**
+ * A climber of the forest on something built: a stem out of the ground at a post's `foot` and up it, `high`,
+ * broad pointed leaves turned out all round it, each over the next one's foot; from the post's head on along
+ * the top of a `beam`, over it and down either side, fewer and smaller to its end; and a few shoots that hang
+ * from it. `middle` is what the beam goes round. (Those that hang are seen from both sides, and closed below.)
+ */
+export function climber(S: Sheet, foot: V3, high: number, beam: readonly V3[], middle: V3) {
+  const h = (n: number) => hash(n * 3.7 + 11.3),
+    leaf = (from: V3, heading: number, rise: number, droop: number, long: number, f: number, hangs = false) => {
+      const o = { heading, rise, droop, long },
+        deep = blend(P('leafFoot'), P('leaf'), 0.5, 0.95 * f),
+        mid = blend(P('leaf'), P('leafLit'), 0.3, f),
+        tip = blend(P('leaf'), P('leafLit'), 0.85, 1.04 * f);
+      blade(S, { ...o, from, rows: ([[0, 0], [0.26, 0.34], [0.62, 0.26], [1, 0]] as const).map(([u, w]): Row => [u, w * long]), paint: (u) => (u < 0.2 ? deep : u < 0.5 ? mid : tip), soften: (n) => unit([n[0] * 0.75, n[1] * 0.75 + 0.3, n[2] * 0.75]) });
+      if (hangs) blade(S, { ...o, from: [from[0], from[1] - 0.012, from[2]], rows: [[0, 0], [0.4, 0.32 * long], [1, 0]], paint: () => blend(P('leaf'), P('leafLit'), 0.2, 0.9 * f), soften: (n) => unit([-n[0], -0.4 * n[1], -n[2]]) });
+    };
+  // Its stem, winding once round the post from the soil beside it.
+  limb(S, [[-0.19, -0.08, 0.13], [-0.14, 0.18, 0.1], [0.0, 0.5, 0.1], [0.1, 0.86, 0], [0, 1.24, -0.1], [-0.1, 1.62, 0], [0, high, 0.09]].map(([x, y, z]): V3 => [foot[0] + x, foot[1] + y, foot[2] + z]), [0.04, 0.034, 0.028], 3, 7, () => P('shadeBark'));
+  for (let i = 0; i < 18; i++) {
+    const a = i * 2.39996 + 0.5,
+      u = (i + 0.5) / 18,
+      y = foot[1] + mix(0.42, high - 0.06, u) + 0.05 * (h(i) - 0.5);
+    leaf([foot[0] + Math.cos(a) * 0.07, y, foot[2] + Math.sin(a) * 0.07], a + 0.5 * (h(i + 20) - 0.5), -0.1, 1.05, 0.25 + 0.06 * h(i + 40), 0.94 + 0.12 * h(i + 60));
+  }
+  // Along the beam: places on its top by how far along it they are.
+  const runs = beam.slice(1).map((q, i) => Math.hypot(q[0] - beam[i][0], q[2] - beam[i][2])),
+    all = runs.reduce((x, y) => x + y, 0),
+    on = (d: number) => {
+      let i = 0;
+      while (i + 1 < runs.length && d > runs[i]) d -= runs[i++];
+      const [p, q] = [beam[i], beam[i + 1]],
+        f = d / runs[i];
+      return { p: [mix(p[0], q[0], f), mix(p[1], q[1], f), mix(p[2], q[2], f)] as V3, way: Math.atan2(q[2] - p[2], q[0] - p[0]) };
+    },
+    /** The bearing out from the middle at a place. */
+    out = (p: V3) => Math.atan2(p[2] - middle[2], p[0] - middle[0]);
+  for (let i = 0; i < 29; i++) {
+    const u = (i + 0.4 * h(i + 80)) / 29,
+      { p, way } = on(all * u),
+      side = i % 3,
+      a = side === 0 ? way + 1.6 * (h(i + 100) - 0.5) : out(p) + (side === 1 ? 0 : Math.PI) + 1.3 * (h(i + 100) - 0.5),
+      off = side === 0 ? 0 : 0.05;
+    leaf([p[0] + Math.cos(a) * off, p[1] + (side === 0 ? 0.02 : 0.005), p[2] + Math.sin(a) * off], a, (side === 0 ? 0.45 : 0.15) + 0.35 * (h(i + 160) - 0.5), side === 0 ? 0.9 : 1.35, (0.29 + 0.07 * h(i + 120)) * mix(1.08, 0.75, u), 0.94 + 0.12 * h(i + 140));
+  }
+  for (const [u, side, n] of [[0.17, 1, 3], [0.43, 0, 4], [0.7, 1, 4], [0.97, 1, 3]] as const) {
+    const { p } = on(all * u),
+      a = out(p) + side * Math.PI;
+    for (let j = 0; j < n; j++) leaf([p[0] + Math.cos(a) * 0.08, p[1] - 0.05 - 0.115 * j, p[2] + Math.sin(a) * 0.08], a + (j % 2 ? 1 : -1) * (0.45 + 0.3 * h(j + n * 9)), -0.45, 0.85, (0.27 - 0.025 * j) * (0.95 + 0.1 * h(j)), 0.96 + 0.1 * h(j + 170), true);
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Sierra                                                               */

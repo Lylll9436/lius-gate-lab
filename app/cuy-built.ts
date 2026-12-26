@@ -3,6 +3,8 @@ import { WASH_PEAK, washLight } from './city-materials';
 import { hash, palette, type Steps, type TownContext } from './town-shared';
 import { groundAt } from './cuy-land';
 import { CUY_WALLS, DOOR_LIGHT, bench, lantern } from './cuy-house';
+import { climber } from './cuy-plants';
+import { createSheet, type Sheet } from './cuy-shapes';
 import { Stock, blade, blend, block, cloth, cuts, frustum, plate, shade, stone, tone, tube, turned, under, underside, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 import type { XZ } from './cuy-plan';
@@ -10,7 +12,7 @@ import type { XZ } from './cuy-plan';
 /*
  * What visitors walk on, through and past on the zoo island: the jetty and its reed boats, the gate and
  * the low walls either side of it, the loop's two bridges and its boardwalk, the cuys' own bridge, the
- * walls and rails one leans on, two benches, the aviary, the keeper's barrow and five low lamps.
+ * walls and rails one leans on, two benches, the macaws' pergola, the keeper's barrow and five low lamps.
  */
 const W = CUY_WALLS;
 const { PI, abs, atan2, cos, hypot, max, min, sin } = Math;
@@ -427,7 +429,7 @@ export function createCuyBuilt(ctx: TownContext) {
       }
     }
   }
-  /** The forest's boardwalk, from the last board of the bridge to the plaza's kerb, its boards fanning round the bend, swelling before the aviary; the lamps light it. */
+  /** The forest's boardwalk, from the last board of the bridge to the plaza's kerb, its boards fanning round the bend, swelling before the pergola; the lamps light it. */
   function boardwalk(p: Pen) {
     const line = C.LOOP.selva,
       on = (t: number) => ((q) => C.boardwalk(q.x, q.z) < 0)(onLine(line, t));
@@ -487,7 +489,7 @@ export function createCuyBuilt(ctx: TownContext) {
         post(timber.at(x, y, z, -1.5 + k * 0.75).grain(1, k * 2.1), 0.12, 0.64, tone(W.timberDark));
       }
     }
-    // The bench on the crest, facing over the cuys' roofs, where the keeper plays; one before the aviary.
+    // The bench on the crest, facing over the cuys' roofs, where the keeper plays; one before the macaws' pergola.
     const seat = (x: number, z: number, ry: number, long: number, seed: number, hex?: string) => {
         const y = groundAt(x, z) + 0.02;
         bench(timber.at(x, y, z, ry), p.at(x, y, z, ry), long, 0.44, seed, hex);
@@ -495,47 +497,59 @@ export function createCuyBuilt(ctx: TownContext) {
       B = C.KEEPER.bass;
     seat(B.at[0] - 0.035 * sin(B.ry), B.at[1] - 0.035 * cos(B.ry), B.ry, 1.16, 1);
     // (Painted, on the boardwalk's bare boards.)
-    const [ax, az] = C.LOOKOUTS.aviary.bench;
-    seat(ax, az, atan2(C.AVIARY.at[0] - ax, C.AVIARY.at[1] - az), 1.1, 2, W.blue);
+    const [ax, az] = C.LOOKOUTS.pergola.bench;
+    seat(ax, az, atan2(C.PERGOLA.at[0] - ax, C.PERGOLA.at[1] - az), 1.1, 2, W.blue);
   }
 
-  /* ---- the aviary ---- */
+  /* ---- the macaws' pergola ---- */
   /**
-   * An open pavilion: eight posts, a ring beam, eight ribs up to a small open eye; no mesh. In it a pale
-   * perching tree and a stone bath. Returns where birds sit (the island's frame): a bough, and four
-   * places on the ring beam.
+   * An open pergola the macaws come to by themselves: eight posts and a ring beam, nothing over them and
+   * nothing between; in it a pale perching tree and a stone bath. A climber of the forest goes up one of
+   * the posts and on along a third of the beam, in under the canopy (into `leaves`). Returns where birds
+   * sit (the island's frame): a bough, and four places on the beam.
    */
-  function aviary(timber: Pen, masonry: Pen) {
-    const [x, z] = C.AVIARY.at,
-      R = C.AVIARY.r,
+  function pergola(timber: Pen, masonry: Pen, leaves: Sheet) {
+    const [x, z] = C.PERGOLA.at,
+      R = C.PERGOLA.r,
       at = [x, groundAt(x, z), z, 0.2] as const,
       [f, m] = [timber.at(...at), masonry.at(...at)],
       n = 8,
       H = 2.05,
       P = (k: number, r: number, h: number): V3 => [r * cos((k / n) * PI * 2), h, r * sin((k / n) * PI * 2)],
-      wood = tone(W.timber);
+      /** The ground at a place in it, which falls to the beach, against its middle's. */
+      low = (px: number, pz: number) => ((q) => groundAt(q[0], q[2]) - at[1])(f.place([px, 0, pz])),
+      wood = tone(W.timber),
+      // The beam's section, half as deep and half as high as it is, its edges taken off; a bay's ends are mitred to the next one's.
+      [deep, high, e] = [0.075, 0.065, 0.02],
+      round: P2[] = [[deep, e - high], [deep, high - e], [deep - e, high], [e - deep, high], [-deep, high - e], [-deep, e - high], [e - deep, -high], [deep - e, -high]],
+      ways: V3[] = [[0, 0, 1], [0, 1, 0], [0, 0, -1], [0, -1, 0]];
     for (let k = 0; k < n; k++) {
       const a = (k / n) * PI * 2,
-        [px, , pz] = P(k, R, 0);
-      block(f.at(px, 0, pz, -a).grain(1, k * 1.3), -0.062, 0.062, 0.12, H, -0.062, 0.062, tone(W.timber, 0.94 + 0.12 * hash(k * 3.1)), { bevel: 0.018, hide: 'ud' });
-      frustum(m.at(px, 0, pz, -a), -0.08, 0.3, 0.3, 0.15, 0.22, 0.22, tone(W.stoneLight), { top: true, foot: 0.82 });
-      const [p, q] = [P(k, R, H + 0.06), P(k + 1, R, H + 0.06)],
-        long = hypot(q[0] - p[0], q[2] - p[2]) / 2 + 0.03;
-      block(f.at((p[0] + q[0]) / 2, H + 0.06, (p[2] + q[2]) / 2, -a - PI / n + PI / 2).grain(0, k * 2.3), -long, long, -0.065, 0.065, -0.075, 0.075, wood, { bevel: 0.02, hide: 'lr' });
-      tube(f.grain(0, k * 1.9), [P(k, R + 0.14, H + 0.05), P(k, R * 0.92, H + 0.34), P(k, R * 0.68, H + 0.59), P(k, 0.36, H + 0.78)], 0.05, 5, tone('#c09a6e', 0.95 + 0.1 * hash(k)), { caps: true });
+        [px, , pz] = P(k, R, 0),
+        foot = low(px, pz);
+      block(f.at(px, 0, pz, -a).grain(1, k * 1.3), -0.062, 0.062, foot + 0.12, H, -0.062, 0.062, tone(W.timber, 0.94 + 0.12 * hash(k * 3.1)), { bevel: 0.018, hide: 'ud' });
+      frustum(m.at(px, foot, pz, -a), -0.08, 0.3, 0.3, 0.15, 0.22, 0.22, tone(W.stoneLight), { top: true, foot: 0.82 });
+      const [mx, , mz] = P(k + 0.5, R * cos(PI / n), 0),
+        bay = f.at(mx, H + 0.06, mz, PI / 2 - a - PI / n).grain(0, k * 2.3),
+        end = ([out, y]: P2, s: number): V3 => [s * (R * cos(PI / n) + out) * Math.tan(PI / n), y, out];
+      round.forEach((p, j) => {
+        const q = round[(j + 1) % 8],
+          [u, v] = [ways[j >> 1], ways[((j + 1) >> 1) % 4]];
+        bay.face([end(p, -1), end(p, 1), end(q, 1), end(q, -1)], [u, u, v, v], j % 2 ? shade(wood, j < 4 ? 1.1 : 0.82) : wood);
+      });
     }
-    // The eye: a ring the ribs come up to.
-    tube(f.grain(0), Array.from({ length: 21 }, (_, k): V3 => [0.4 * cos((k / 10) * PI), H + 0.79, 0.4 * sin((k / 10) * PI)]), 0.058, 5, tone(W.timber, 1.06), { up: [0, 1, 0] });
     // The perching tree: a bleached trunk with five smooth boughs.
     const pale = (k: number) => (i: number) => tone('#d8ccb0', 0.86 + 0.05 * i + 0.06 * hash(k * 3.3 + i));
     tube(f.grain(0, 4), [[0, -0.1, 0], [0.05, 0.5, -0.03], [-0.03, 1.0, 0.03], [0.04, 1.55, 0]], [0.165, 0.115, 0.1, 0.075], 8, pale(0));
     const boughs: V3[] = [[0.86, 1.62, 0.3], [-0.42, 2.2, 0.62], [-0.8, 1.45, -0.42], [0.28, 1.98, -0.78], [0.12, 2.5, 0.05]];
     boughs.forEach(([bx, by, bz], k) => tube(f.grain(0, k * 2.7), [[0, 0.72 + 0.16 * k, 0], [bx * 0.5, by - 0.34, bz * 0.5], [bx * 0.86, by - 0.09, bz * 0.86], [bx, by, bz]], [0.076, 0.062, 0.048, 0.04], 6, pale(k + 1), { caps: true }));
-    const bath = m.at(0.62, 0, 0.58),
+    const bath = m.at(0.62, low(0.62, 0.58), 0.58),
       water = tone(palette.poolEdge);
     turned(bath, [[0.2, -0.04], [0.17, 0.06], [0.34, 0.17], [0.35, 0.215, true], [0.28, 0.215, true], [0.27, 0.16]], 16, tone(W.stoneLight));
     turned(bath, [[0.285, 0.188], [0, 0.19]], 16, water);
     const spots: V3[] = [[0.8, 1.68, 0.28], P(2.62, R * 0.93, H + 0.125), P(3.7, R * 0.93, H + 0.125), P(0.4, R * 0.93, H + 0.125), P(1.5, R * 0.93, H + 0.125)];
+    // The climber: up the post on the canopy's side of the birds, and from its head on along the beam, away from them.
+    climber(leaves, f.place(P(0, R, low(R, 0))), H - low(R, 0), [8, 7, 6, 5.35].map((k) => f.place(P(k, k % 1 ? R * 0.93 : R, H + 0.125))), f.place([0, 0, 0]));
     return spots.map((s) => {
       const [sx, sy, sz] = f.place(s);
       return () => ({ x: sx, y: sy, z: sz });
@@ -646,7 +660,7 @@ export function createCuyBuilt(ctx: TownContext) {
     });
   }
 
-  /** Everything here into g: masonry, the small masonry that carries its own shade, and timber, a mesh each; returns the aviary's perches. */
+  /** Everything here into g: masonry, the small masonry that carries its own shade, and timber, a mesh each, and the pergola's climber; returns the macaws' perches. */
   function* cuyBuiltSteps(g: T.Object3D): Steps<(() => { x: number; y: number; z: number })[]> {
     const tall = new Stock('paint'),
       low = new Stock('paint'),
@@ -668,7 +682,8 @@ export function createCuyBuilt(ctx: TownContext) {
     yield;
     yield* edges(l, w);
     yield;
-    const perch = aviary(w, t);
+    const climbing = createSheet(),
+      perch = pergola(w, t, climbing);
     yield;
     barrow(l, 4.35, -1.45, 0.5);
     yield;
@@ -680,6 +695,10 @@ export function createCuyBuilt(ctx: TownContext) {
       if (m) g.add(m);
       yield;
     }
+    const green = new T.Mesh(climbing.geometry(), material('#ffffff', 'foliage'));
+    green.name = 'cuy-climber';
+    green.castShadow = green.receiveShadow = true;
+    g.add(green);
     return perch;
   }
   return { cuyBuiltSteps };

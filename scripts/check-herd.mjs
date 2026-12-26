@@ -165,7 +165,7 @@ const ROUND = [
     });
     return { at, off };
   };
-/** Those that stay, as they are built, on the ground (`standing`; the macaws are on the aviary's perches), and which of them are batched with the island (`staying`: the ten cuys the last). */
+/** Those that stay, as they are built, on the ground (`standing`; the macaws are on their pergola's perches), and which of them are batched with the island (`staying`: the ten cuys the last). */
 const standing = own.group.children.filter((o) => o.position.x < 30 && !o.name.startsWith('cuy-herd') && !own.animated.some((e) => o.children.includes(e.object))),
   staying = standing.filter((o) => !own.animated.some((e) => e.object === o)),
   cuys = staying.slice(-H.STAYING.length).map((o, i) => {
@@ -345,7 +345,7 @@ for (let t = 0; t < count; t++) {
     [z0, z1] = [min(tris[o + 2], tris[o + 5], tris[o + 8]), max(tris[o + 2], tris[o + 5], tris[o + 8])];
   for (let i = cellOf(x0); i <= cellOf(x1); i++) for (let j = cellOf(z0); j <= cellOf(z1); j++) grid[i * N + j].push(t);
 }
-// Which of it are the animals that stay (batched with the island): the triangles they are built of. (Not the macaws, whose perches are the aviary's.)
+// Which of it are the animals that stay (batched with the island): the triangles they are built of. (Not the macaws, whose perches are their pergola's.)
 const theirs = new Uint8Array(count);
 {
   const key = (x, y, z) => `${Math.round(x * 100)} ${Math.round(y * 100)} ${Math.round(z * 100)}`,
@@ -659,6 +659,32 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
   });
   assert(most.step[0] <= 0.02, `An idle animal jumps by ${told(most, 'step')}.`);
   said.push(`${idle.length} others moving a little by themselves`);
+  // No leaf in a macaw's way (the climber on their pergola least of all): none within 0.06 of the room it takes on its perch, however it bobs.
+  const works = (await load('cuy-built')).createCuyBuilt({ library, material: library.material, animated: [], lamps: [], clocks: [], season: 'summer' }).cuyBuiltSteps(new T.Group());
+  let perches,
+    leaves = 0;
+  while (!perches) perches = works.next().value;
+  for (const o of own.group.children.filter((q) => q.name === 'macaw')) {
+    const e = own.animated.find((q) => q.object === o || o.children.includes(q.object)),
+      room = new T.Box3(),
+      at = new T.Vector3().copy(perches[o.position.x - 40](0));
+    for (let t = 0; t < (e ? 60 : 0.1); t += 0.1) {
+      e?.update(t, 0, 0);
+      o.updateMatrixWorld(true);
+      room.union(new T.Box3().setFromObject(o, true));
+    }
+    e?.update(0, 0, 0);
+    room.translate(at.clone().sub(o.position)).expandByScalar(0.06);
+    for (let t = 0; t < count; t++) {
+      if (!meshes[meshOf[t]].leaf) continue;
+      tri.a.fromArray(tris, t * 9);
+      tri.b.fromArray(tris, t * 9 + 3);
+      tri.c.fromArray(tris, t * 9 + 6);
+      if (tri.a.distanceTo(at) < 1.5) leaves++;
+      assert(!room.intersectsTriangle(tri), `A leaf is in a macaw's way at (${tri.a.x.toFixed(2)}, ${tri.a.y.toFixed(2)}, ${tri.a.z.toFixed(2)}).`);
+    }
+  }
+  assert(leaves > 300, `Only ${leaves} leaves are drawn about the macaws: the climber on their pergola is not among them.`);
 }
 
 console.log(`Herd checks passed: ${said.join('; ')}.`);

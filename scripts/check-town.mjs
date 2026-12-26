@@ -13004,7 +13004,7 @@ let cuyReport = '';
     // The zoo's budget: 90,000 triangles and 48 meshes in all, its ground included (the prototype the owner
     // chose had 228,000), and each part its own share of them, so one that grows takes nothing from the
     // rest. What is built is the house, the cuys' town, and the gate, the bridges, the boats, the seats,
-    // the aviary and the lamps. Each part is built on its own here, in its steps, none over 6 ms at the
+    // the macaws' pergola and the lamps. Each part is built on its own here, in its steps, none over 6 ms at the
     // limits' pace (each at its fastest of three runs), and together they are the town's to a triangle;
     // the keeper and the animals, whose steps check-matias and check-herd hold, are counted in the town.
     const { createCuyHouse, terracePots } = await load('cuy-house'),
@@ -13129,6 +13129,39 @@ let cuyReport = '';
       });
     assert.equal(new Set(clumps.map(String)).size, clumps.length, 'Two of the cacti are alike.');
     cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
+    // The macaws come to an open pergola by themselves: eight posts and a beam round them, and over the beam
+    // nothing but the boughs of the tree in its middle and a climber (no ribs, no ring, no mesh: that was a
+    // cage, and the zoo has none, in its words neither). The climber comes out of the ground at one post,
+    // goes on along about a third of the beam and hangs from it a little.
+    {
+      const [x, z] = C.PERGOLA.at,
+        out = (q) => Math.hypot(q.x - x, q.z - z),
+        beam = groundAt(x, z) + 2.175,
+        climber = alone.works.getObjectByName('cuy-climber'),
+        built = alone.works.children
+          .filter((o) => o.isMesh && o !== climber)
+          .flatMap(piecesOf)
+          .filter((piece) => piece.every((q) => out(q) < C.PERGOLA.r + 0.5)),
+        posts = built.filter((piece) => piece.every((q) => out(q) > 1) && Math.max(...piece.map((q) => q.y)) > beam - 0.2 && Math.min(...piece.map((q) => q.y)) < beam - 1.8);
+      for (const piece of built) assert(piece.every((q) => q.y < beam + 0.01) || piece.some((q) => out(q) < 0.2), `Over the macaws' pergola stands more than its tree (up to ${(Math.max(...piece.map((q) => q.y)) - beam).toFixed(2)} over its beam): it is a cage again.`);
+      assert.equal(posts.length, 8, `The macaws' pergola has ${posts.length} posts.`);
+      // Every post's stone foot, and the bowl, stand in the ground (it falls to the beach there).
+      for (const piece of built.filter((q) => Math.max(...q.map((p) => p.y)) < beam - 1.6)) {
+        const low = Math.min(...piece.map((q) => q.y)),
+          over = Math.max(...piece.filter((q) => q.y < low + 0.01).map((q) => q.y - drawnAt(q.x, q.z)));
+        assert(over < 0 || low > drawnAt(piece[0].x, piece[0].z) + 0.15, `A stone foot on the macaws' pergola hangs ${over.toFixed(2)} over the ground.`);
+      }
+      const at = piecesOf(climber).flat(),
+        [foot] = [...at].sort((a, b) => a.y - b.y),
+        [post] = posts.map((piece) => piece[0]).sort((a, b) => a.distanceTo(foot) - b.distanceTo(foot)),
+        round = at.filter((q) => q.y > beam).map((q) => Math.atan2(Math.sin(Math.atan2(q.z - z, q.x - x) - Math.atan2(post.z - z, post.x - x)), Math.cos(Math.atan2(q.z - z, q.x - x) - Math.atan2(post.z - z, post.x - x)))),
+        along = (Math.max(...round) - Math.min(...round)) / (2 * Math.PI),
+        hang = beam - 0.13 - Math.min(...at.filter((q) => Math.hypot(q.x - post.x, q.z - post.z) > 0.6).map((q) => q.y));
+      assert(trianglesOf(climber) <= 320 && foot.y < drawnAt(foot.x, foot.z) && Math.hypot(foot.x - post.x, foot.z - post.z) < 0.4, `The climber on the macaws' pergola is ${trianglesOf(climber)} triangles, its foot ${(foot.y - drawnAt(foot.x, foot.z)).toFixed(2)} over the ground.`);
+      assert(along > 0.28 && along < 0.42 && hang > 0.2 && hang < 0.6, `The climber covers ${along.toFixed(2)} of the pergola's beam, not about a third, and hangs ${hang.toFixed(2)} from it.`);
+      for (const file of ['MAINTENANCE.md', ...(await fs.readdir(path.join(root, 'app'))).filter((f) => f.startsWith('cuy-')).map((f) => `app/${f}`)]) assert.doesNotMatch(await fs.readFile(path.join(root, file), 'utf8'), /aviar|\bcages?\b|鸟舍|鸟笼/i, `${file} calls the macaws' pergola a cage.`);
+      cuyReport += `; the macaws' pergola open over its beam, a climber on ${along.toFixed(2)} of it`;
+    }
   }
 
   /* ---------------- its shallows and its tide line ---------------- */
