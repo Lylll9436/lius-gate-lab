@@ -8,7 +8,6 @@ import {
   type LaterId,
   type Model,
   type SkyIsland,
-  type Town,
 } from './town-build';
 import * as plan from './town-plan';
 import { TROPIC_EXTENT, TROPIC_SEEN } from './town-tropic';
@@ -1060,12 +1059,12 @@ export async function createCity(
     coarse || cores <= 4 || memory <= 4 ? 'low' : 'high';
   // The town goes up from the first moment (the trees wear Glasgow's season; `?season=` previews
   // another), and the renderer comes as soon as the page has drawn its own first frames: a browser
-  // without WebGL fails there, with little of the town built for nothing.
-  const season = glasgowSeason(new Date(), window.location.search),
-    rising = buildTownInSteps({ season, later: true });
+  // without WebGL fails there, with little of the town built for nothing. (Or all of it, where the page is
+  // long in drawing: a tab put away meanwhile. So this gives either the town or the rest of the work.)
+  const season = glasgowSeason(new Date(), window.location.search);
   let drawn = false;
   pageDrawn(() => (drawn = true));
-  await inSlices(rising, { stop: () => drawn });
+  const begun = await inSlices(buildTownInSteps({ season, later: true }), { stop: () => drawn });
   // A soft render needs clean edges: full Retina resolution on capable machines;
   // the frame-time governor still steps down if a device cannot hold it.
   const baseRatio = Math.min(
@@ -1127,7 +1126,7 @@ export async function createCity(
     strike = yield* rehearse(renderer, ink, { night: opensAt, shadows: tier === 'low' ? 0 : 1 }, () => (studio = bakeStudio()));
     rehearsed = true;
   })();
-  const model = (await inSlices(rising, { aside: rehearsal })) as Town;
+  const model = 'next' in begun ? await inSlices(begun, { aside: rehearsal }) : begun;
   countWaits(renderer, true);
   const { city, models, walkers, lamps, tram, boat, plane, clocks, animated, parkGroup, parkHit, sky: island, tropic } = model;
   // The tropic island (its land builder's object, town-tropic's TropicIsland): setShown shows or hides

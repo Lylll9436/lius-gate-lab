@@ -50,22 +50,22 @@ export function pageDrawn(then: () => void) {
 /** Some milliseconds from now, for waiting on the browser or the GPU (in a hidden tab, whose timers sleep, a fresh task). */
 export const moment = (ms: number) => (document.hidden ? nextTask() : new Promise<void>((resolve) => window.setTimeout(resolve, ms)));
 
+type Slices = { aside?: Steps; pause?: () => Promise<number>; stop?: () => boolean; spent?: (ms: number) => void };
 /**
  * Runs stepwise work to its end, a slice a task, and gives what it made. `aside` is other stepwise
  * work that mostly waits (the rehearsal): it goes first in every slice, until it has to wait. `pause`
  * gives each slice its task and says when it must end (performance.now()); by default a fresh task and
- * SLICE ms. `stop` leaves the work off, before a slice (then nothing is given; run again, it goes on
- * from there). `spent` is told how long each slice took (ms).
+ * SLICE ms. `stop` leaves the work off, before a slice: the rest of it is given then, to go on from
+ * there, unless it came to its end before. `spent` is told how long each slice took (ms).
  */
-export async function inSlices<R>(
-  steps: Steps<R>,
-  options: { aside?: Steps; pause?: () => Promise<number>; stop?: () => boolean; spent?: (ms: number) => void } = {},
-): Promise<R | undefined> {
+export async function inSlices<R>(steps: Steps<R>, options?: Slices & { stop?: undefined }): Promise<R>;
+export async function inSlices<R>(steps: Steps<R>, options: Slices): Promise<R | Steps<R>>;
+export async function inSlices<R>(steps: Steps<R>, options: Slices = {}): Promise<R | Steps<R>> {
   const { pause = () => nextTask().then(() => performance.now() + SLICE), stop, spent } = options;
   let { aside } = options;
   for (;;) {
     const until = await pause();
-    if (stop?.()) return undefined;
+    if (stop?.()) return steps;
     const from = performance.now();
     while (aside && performance.now() < until) {
       const step = aside.next();

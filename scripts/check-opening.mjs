@@ -37,12 +37,15 @@ const TICK = 0.25,
   FRAME = 16,
   { setImmediate: nextTurn } = globalThis,
   { log } = console,
-  page = { clock: 0, turn: 0, hidden: false, jobs: new Set(), errors: [] };
+  page = { clock: 0, turn: 0, hidden: false, loaded: 0, jobs: new Set(), errors: [] };
 // (What the town reports is for the case to judge; three's word that a context was lost, for nobody.)
 console.log = () => {};
 console.error = (error) => page.errors.push(error);
-/** The moment a job is due: in a tab put away no frame is drawn, and timers wake once a second. */
-const due = ({ kind, at }) => (!page.hidden || kind === 'task' ? at : kind === 'timer' ? Math.ceil(at / 1000) * 1000 : Infinity);
+/** The moment a job is due: a timer once the page has `loaded`; and in a tab put away no frame is drawn, and timers wake once a second. */
+function due({ kind, at }) {
+  if (kind === 'timer') return Math.max(page.loaded, page.hidden ? Math.ceil(at / 1000) * 1000 : at);
+  return page.hidden && kind !== 'task' ? Infinity : at;
+}
 function later(kind, at, run) {
   const job = { kind, at, run };
   page.jobs.add(job);
@@ -288,10 +291,11 @@ const NOON = { night: 0, elevation: 40, azimuth: 180, hours: 12 };
 /**
  * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`).
  * `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what some do (no parallel
- * compile, no idle callback), `islands` and `rehearse` what goes wrong with those.
+ * compile, no idle callback), `loads` when one that holds its timers back until the page has loaded lets
+ * them go (ms), `islands` and `rehearse` what goes wrong with those.
  */
-function visit({ gpu = {}, city = false, phone = false, bare = false, islands = {}, rehearse } = {}) {
-  Object.assign(page, { hidden: false, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, done: 8, ask: 40, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, islands, rehearse });
+function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0, islands = {}, rehearse } = {}) {
+  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, done: 8, ask: 40, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, islands, rehearse });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
@@ -419,6 +423,29 @@ await check('a context lost and given back', async () => {
     await it.leaves();
   }
   return ats.join(', ');
+});
+
+// The town may be built before the page is said to have drawn anything: in a tab put away as it opens (no
+// frame is drawn there), or where timers wait for a font that comes late (Firefox's, while a page loads).
+await check('a tab put away at once', async () => {
+  const ats = [];
+  for (const ms of [10, 60, 150, 300]) {
+    const it = visit();
+    await pass(ms);
+    page.hidden = true;
+    ats.push(await it.opens(20000));
+    page.hidden = false;
+    await it.stands(5000);
+    await it.leaves();
+  }
+  return ats.join(', ');
+});
+await check('timers that wait for the page to load', async () => {
+  const it = visit({ loads: 3000 }),
+    at = await it.opens(5000);
+  await it.stands(5000);
+  await it.leaves();
+  return at;
 });
 
 log(`Opening checks passed. ${found.join('; ')}.`);
