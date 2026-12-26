@@ -14,7 +14,7 @@ import * as plan from './town-plan';
 import { TROPIC_EXTENT, TROPIC_SEEN } from './town-tropic';
 import { createCityInk } from './city-ink';
 import { nextTask } from './next-task';
-import { breathe, createWarmUp, gpuDone, gpuThrough, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
+import { breathe, countWaits, createWarmUp, gpuDone, gpuThrough, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
 import { createIslandWater, createSeaShadow, MOON_POSITION } from './city-water';
 import { createStreetLighting } from './city-lighting';
 import {
@@ -1128,6 +1128,7 @@ export async function createCity(
     rehearsed = true;
   })();
   const model = (await inSlices(rising, { aside: rehearsal })) as Town;
+  countWaits(renderer, true);
   const { city, models, walkers, lamps, tram, boat, plane, clocks, animated, parkGroup, parkHit, sky: island, tropic } = model;
   // The tropic island (its land builder's object, town-tropic's TropicIsland): setShown shows or hides
   // all of it at once, its land and the groups handed to it (its building's model root, its garden and
@@ -3550,6 +3551,7 @@ export async function createCity(
   // The canvas on the page, and the page's hands on it.
   if (container.clientWidth !== width || container.clientHeight !== height) resize();
   container.appendChild(renderer.domElement);
+  countWaits(renderer, false);
   controls.connect(renderer.domElement);
   // (connect() takes every touch gesture for the map: back to the page's share of them.)
   setCityMode(cityMode);

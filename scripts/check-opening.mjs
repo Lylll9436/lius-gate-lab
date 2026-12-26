@@ -367,4 +367,58 @@ await check('by an address in the city', async () => {
   return `${at}, the islands with it`;
 });
 
+// A browser whose GPU process is busy tells the page nothing until it is asked outright. It is, late, and
+// once that has proved needed nothing is waited for any more; the town on the page, it all starts afresh.
+await check('a busy browser, told only when it asks outright', async () => {
+  const it = visit({ gpu: { tells: 'asked' } }),
+    at = await it.opens(5000),
+    { length } = page.asks;
+  assert(length <= 3, `Still asked outright after that has proved needed: ${length} times.`);
+  await it.stands(10000);
+  await it.leaves();
+  return `${at}, after ${length} outright asks`;
+});
+// One that never tells: the waits have an end, all of them together.
+for (const [name, how] of [
+  ['never told', { gpu: { tells: 'never' } }],
+  ['never told, in a browser without the parallel compile and idle time', { gpu: { tells: 'never', done: Infinity }, bare: true }],
+])
+  await check(name, async () => {
+    const it = visit(how),
+      at = await it.opens(12000),
+      gaps = page.asks.slice(1).map((ask, i) => ask - page.asks[i]);
+    assert(Math.min(...gaps) > 500, `Asked outright every ${Math.min(...gaps)} ms, though it brings nothing.`);
+    await it.stands(20000);
+    await it.leaves();
+    return at;
+  });
+// A GPU truly at work (a first visit's shaders) is waited for, and the page not held up by it: neither by a
+// program used before it is linked, nor by asking often; and an ask answered by chance changes nothing.
+await check('a GPU at work', async () => {
+  const ats = [];
+  for (const link of [440, 520, 540, 1700]) {
+    const it = visit({ gpu: { link, each: 40 } });
+    ats.push(await it.opens(12000));
+    await it.stands(20000);
+    assert(!page.held, `Programs linked after ${link} ms: one is used ${page.held} ms too soon, after ${page.asks.length} outright asks.`);
+    await it.leaves();
+  }
+  return ats.join(', ');
+});
+// A context lost and given back between two looks: what the old one was asked for means nothing to the new.
+await check('a context lost and given back', async () => {
+  const ats = [];
+  for (const ms of [0, 20, 40, 60, 100, 200, 400]) {
+    const it = visit();
+    await goOn(() => page.context, 1000);
+    await pass(ms);
+    page.context.lose();
+    page.context.restore();
+    ats.push(await it.opens(5000));
+    await it.stands(5000);
+    await it.leaves();
+  }
+  return ats.join(', ');
+});
+
 log(`Opening checks passed. ${found.join('; ')}.`);

@@ -108,17 +108,69 @@ export function breathe(hurried: () => boolean): Promise<number> {
 }
 
 /**
+ * How long a look at the GPU goes without an answer before the browser is asked outright (ms): about a
+ * program, about a fence, and about either once such an ask has brought one. For Chrome doesn't always
+ * say that a program is linked or a fence passed. While its GPU process has its hands full (other windows
+ * draw, or a weak graphics card can't keep up with the page's own frames), a canvas that isn't on the page
+ * goes untold, for minutes. A round trip to that process (gl.getError) brings the answer, but the page
+ * stands still until the GPU has got that far: so it is asked late, and seldom, as it may truly be at work
+ * (on a first visit's shaders). Only when two asks in a row have brought what no look had said is nothing
+ * looked at any more: what comes next is asked outright as it is drawn, as it would be without all this.
+ */
+const PATIENCE = { program: 500, fence: 1000, again: 100 };
+/**
+ * How long the GPU is waited for (ms): all the waits that keep the town from the page together
+ * (countWaits), and before and after them any time without an answer. Then, too, nothing is looked at.
+ */
+const LONGEST_WAIT = 8000;
+/** What a renderer's waits have come to: how much longer its GPU is waited for (0: everything counts as ready), whether they add up, when it was last looked at, and how many asks in a row have brought an answer. */
+const waits = new WeakMap<T.WebGLRenderer, { left: number; together: boolean; looked: number; brought: number }>();
+/** From now on the waits for the GPU add up (`together`: the town is built, and only they keep it from the page), or are counted afresh, each by itself (it is there, and the browser may well say again). */
+export function countWaits(renderer: T.WebGLRenderer, together: boolean) {
+  const { left = 1, brought = 0 } = (together && waits.get(renderer)) || {};
+  waits.set(renderer, { left: left > 0 ? LONGEST_WAIT : 0, together, looked: 0, brought });
+}
+/** Whether a wait for the GPU is over, to be asked now and then, in a task of its own each time: `look` says yes, or it has gone on for `limit` ms, or the GPU is waited for no longer. */
+function waited(renderer: T.WebGLRenderer, look: () => boolean, patience: number, limit = Infinity) {
+  if (!waits.has(renderer)) countWaits(renderer, false);
+  const began = performance.now();
+  let since = began,
+    asked = false;
+  waits.get(renderer)!.looked = began;
+  return () => {
+    const its = waits.get(renderer)!,
+      yes = look(),
+      now = performance.now();
+    // (A long time between two looks is no waiting: the page had other work, or slept.)
+    if (its.left > 0) its.left = yes && !its.together ? LONGEST_WAIT : its.left - Math.min(now - its.looked, 100);
+    its.looked = now;
+    // (What an ask brought is only seen now: a fence gives one answer a task.)
+    if (asked) its.brought = yes ? its.brought + 1 : 0;
+    asked = false;
+    if (its.brought > 1) its.left = 0;
+    if (yes || its.left <= 0 || now - began > limit) return true;
+    if (now - since > (its.brought ? PATIENCE.again : patience)) {
+      renderer.getContext().getError();
+      since = performance.now();
+      asked = true;
+    }
+    return false;
+  };
+}
+
+/**
  * Whether the GPU has done all it has been given so far (or `limit` ms have passed), to be asked now
  * and then, in a task of its own each time: the page never blocks on it as it would in a frame drawn at
  * once.
  */
 export function gpuDone(renderer: T.WebGLRenderer, limit = 3000) {
-  const gl = renderer.getContext() as WebGL2RenderingContext,
-    end = performance.now() + limit;
+  const gl = renderer.getContext() as WebGL2RenderingContext;
   let sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   gl.flush();
+  // (Anything but a plain "not yet": a lost context, or the one given back since, answers null.)
+  const over = waited(renderer, () => !sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.UNSIGNALED, PATIENCE.fence, limit);
   return () => {
-    if (sync && !gl.isContextLost() && performance.now() < end && gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+    if (!over()) return false;
     gl.deleteSync(sync);
     sync = null;
     return true;
@@ -136,11 +188,19 @@ export function* gpuThrough(renderer: T.WebGLRenderer, limit?: number): Steps {
 }
 
 /** three's program, as far as this needs it: whether the browser has linked it, and its uniforms and attributes, asked for at its first use (which waits for the link). */
-type Program = { isReady: () => boolean; getUniforms: () => unknown; getAttributes: () => unknown };
+type Program = { isReady: () => boolean | null; getUniforms: () => unknown; getAttributes: () => unknown };
 /** The programs looked up already (programsReady). */
 const known = new WeakSet<Program>();
 /** The programs the renderer has been asked for so far. */
 const programsOf = (renderer: T.WebGLRenderer) => [...((renderer.info.programs ?? []) as unknown as Program[])];
+/** The first of `these` whose program the browser has linked, as soon as there is one (or any of them, once the GPU is waited for no longer). */
+function* firstLinked<X>(renderer: T.WebGLRenderer, these: readonly X[], programOf: (x: X) => Program | undefined): Steps<X> {
+  // (One asked for in a context lost since has nothing left to link: null, for good.)
+  const linked = () => these.find((x) => programOf(x)?.isReady() !== false),
+    over = waited(renderer, () => !!linked(), PATIENCE.program);
+  while (!over()) yield WAITING;
+  return linked() ?? these[0];
+}
 /**
  * Programs made ready to draw with (`among`, or every one the renderer has been asked for): as soon as
  * the browser has linked one (in the background where it can), its uniforms and attributes are looked
@@ -151,13 +211,9 @@ const programsOf = (renderer: T.WebGLRenderer) => [...((renderer.info.programs ?
 export function* programsReady(renderer: T.WebGLRenderer, drawing = false, among?: readonly Program[]): Steps {
   // (A lost context links nothing; three asks for every program again once it is back.)
   while (!renderer.getContext().isContextLost()) {
-    const left = (among ?? programsOf(renderer)).filter((p) => !known.has(p)),
-      program = left.find((p) => p.isReady());
+    const left = (among ?? programsOf(renderer)).filter((p) => !known.has(p));
     if (!left.length) return;
-    if (!program) {
-      yield WAITING;
-      continue;
-    }
+    const program = yield* firstLinked(renderer, left, (p) => p);
     for (let look = 0; drawing && look < 2; look++) {
       const { frame } = renderer.info.render,
         through = gpuDone(renderer, 100);
@@ -433,11 +489,7 @@ export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: n
   const undrawn = new Set(meshes),
     programOf = (mesh: T.Mesh) => (renderer.properties.get(mesh.material) as { currentProgram?: Program }).currentProgram;
   while (undrawn.size && !lost()) {
-    const mesh = [...undrawn].find((m) => programOf(m)?.isReady() ?? true);
-    if (!mesh) {
-      yield WAITING;
-      continue;
-    }
+    const mesh = yield* firstLinked(renderer, [...undrawn], programOf);
     undrawn.delete(mesh);
     mesh.visible = true;
     draw(lens, false);
