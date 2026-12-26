@@ -41,6 +41,7 @@ import { timeSteps } from './pace.mjs';
 //   one before the nose that pulls, till there is half of them or less; the rest he lays on the grass, and there
 //   it lies, a cuy's nose at it, until it is eaten up;
 // - from the island's own file view he is in sight at his three activities, and never long out of it on his ways;
+//   and the ring round the house does not show through him as he walks past its front;
 // - the cuys keep off him (once the herd is on the island);
 // - batched by the town he moves as he does here, his greens, his camera and his strap with him.
 // What is wrong in someone else's part of the island (a leaf in his way, how the town batches him) is told at
@@ -893,6 +894,87 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
   assert(part.feed >= 0.9 && part.film >= 0.9 && part.play >= 0.9, `From the island's file too little of Matias is in sight (the least of him: ${seenAt}).`);
   assert(worst.run <= 6, `From the island's file Matias is out of sight for ${worst.run} s, to ${worst.at} at ${worst.t} s.`);
   said.push(`from the file view the least of him in sight ${seenAt}; on his ways out of it ${Math.round((100 * out) / all)}% of the time, ${worst.run} s at the longest`);
+}
+
+/* ---- the ring round the house, and he before it ---- */
+{
+  // (A ring is drawn round the pixels where its place is in front, by city-ink's test. That test's slack grows
+  // with a face's slope, and along a face that stands edge-on to the camera it has no end: such a face shows
+  // through whoever is before it, however far. The cheeks of the house's base stones did, as gold bars in his
+  // hair. This is that test on him, a pixel at a time, at the file's zoom and the closest: from the file's
+  // bearing, and as the page sways by itself while he goes by.)
+  const { INK_BIAS, INK_SLOPE } = await load('city-ink'),
+    file = plan.chapterBearings['cuy-island'],
+    house = [],
+    him3 = [],
+    /** The camera's 380 units of depth, and where in a pixel it is asked for: its four samples and its middle. */
+    RANGE = 380,
+    ASKED = [[0.5, 0.5], [0.375, 0.125], [0.875, 0.375], [0.125, 0.625], [0.625, 0.875]],
+    /** From the island's frame to what is seen: pixels across and up (900 tall, two to one), units toward the eye. */
+    seenFrom = (bearing, zoom) => {
+      const d = new T.Vector3(Math.sin(bearing) * 38, 35, Math.cos(bearing) * 38).normalize(),
+        r = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), d).normalize(),
+        px = 53 / 900 / zoom / 2;
+      return new T.Matrix4().makeBasis(r, new T.Vector3().crossVectors(d, r), d).transpose().premultiply(new T.Matrix4().makeScale(1 / px, 1 / px, 1));
+    },
+    /** A mesh's corners, three to a triangle. */
+    cornersOf = (m, into, off) => {
+      const q = m.geometry.attributes.position,
+        index = m.geometry.index;
+      for (let i = 0; i < (index?.count ?? q.count); i++) {
+        v.fromBufferAttribute(q, index ? index.getX(i) : i).applyMatrix4(m.matrixWorld).sub(off);
+        into.push(v.x, v.y, v.z);
+      }
+    },
+    a = [0, 0, 0].map(() => new T.Vector3());
+  town.getObjectByName('building-cuy-island').traverse((m) => m.isMesh && cornersOf(m, house, isle));
+  /** Every pixel of the window `w` a triangle turned to the eye touches, with its depth at the pixel's middle and how steeply that falls across it; nothing of one that `skip` says, by that. */
+  const touched = (list, o, view, w, asked, skip, say) => {
+    a.forEach((p, k) => p.fromArray(list, o + 3 * k).applyMatrix4(view));
+    const [p, q, s] = a,
+      area = (q.x - p.x) * (s.y - p.y) - (s.x - p.x) * (q.y - p.y);
+    if (area < 1e-12) return;
+    const dx = ((q.z - p.z) * (s.y - p.y) - (s.z - p.z) * (q.y - p.y)) / area,
+      dy = ((s.z - p.z) * (q.x - p.x) - (q.z - p.z) * (s.x - p.x)) / area,
+      steep = Math.abs(dx) + Math.abs(dy);
+    if (skip?.(steep)) return;
+    for (let y = Math.max(0, Math.floor(Math.min(p.y, q.y, s.y)) - w.y); y <= Math.min(w.h - 1, Math.floor(Math.max(p.y, q.y, s.y)) - w.y); y++)
+      for (let x = Math.max(0, Math.floor(Math.min(p.x, q.x, s.x)) - w.x); x <= Math.min(w.w - 1, Math.floor(Math.max(p.x, q.x, s.x)) - w.x); x++)
+        for (const [i, j] of asked) {
+          const [X, Y] = [w.x + x + i, w.y + y + j],
+            f = ((q.x - X) * (s.y - Y) - (s.x - X) * (q.y - Y)) / area,
+            g = ((s.x - X) * (p.y - Y) - (p.x - X) * (s.y - Y)) / area;
+          if (f < 0 || g < 0 || f + g > 1) continue;
+          say(y * w.w + x, p.z + dx * (w.x + x + 0.5 - p.x) + dy * (w.y + y + 0.5 - p.y), steep);
+          break;
+        }
+  };
+  let worst = { n: 0, at: '' };
+  for (let t = 43.6; t < 54.5; t += 0.25) {
+    entry.update(t, 0, 0);
+    parent.updateMatrixWorld(true);
+    him3.length = 0;
+    for (const m of meshes) if (shows(m)) cornersOf(m, him3, v.set(0, 0, 0).clone());
+    for (const [bearing, zoom] of [[file, 1.675], [file, 4], [file + 0.16 * Math.sin(0.07 * t), 4]]) {
+      const view = seenFrom(bearing, zoom),
+        [x, y] = [[Infinity, -Infinity], [Infinity, -Infinity]];
+      for (let i = 0; i < him3.length; i += 3) {
+        v.fromArray(him3, i).applyMatrix4(view);
+        [x[0], x[1], y[0], y[1]] = [Math.min(x[0], v.x), Math.max(x[1], v.x), Math.min(y[0], v.y), Math.max(y[1], v.y)];
+      }
+      const w = { x: Math.floor(x[0]), y: Math.floor(y[0]) };
+      [w.w, w.h] = [Math.floor(x[1]) - w.x + 1, Math.floor(y[1]) - w.y + 1];
+      const depth = new Float64Array(w.w * w.h).fill(-Infinity),
+        through = new Set();
+      for (let i = 0; i < him3.length; i += 9) touched(him3, i, view, w, ASKED.slice(0, 1), null, (at, z) => (depth[at] = Math.max(depth[at], z)));
+      // (Nothing of the house is nearer behind him than 0.15.)
+      for (let i = 0; i < house.length; i += 9) touched(house, i, view, w, ASKED, (steep) => INK_SLOPE * steep < 0.15, (at, z, steep) => depth[at] > z && depth[at] - z <= RANGE * INK_BIAS + INK_SLOPE * steep && through.add(at));
+      if (through.size > worst.n) worst = { n: through.size, at: `${f3(t)} s, seen from ${f3(bearing)} at zoom ${zoom}` };
+    }
+  }
+  assert(worst.n <= 3, `The ring round the house shows through Matias as he walks past it: ${worst.n} pixels of it at ${worst.at}. A face of the house stands edge-on to the camera behind him.`);
+  said.push(`the house's ring through him in ${worst.n} pixels at the most as he passes`);
+  entry.update(0, 0, 0);
 }
 
 /* ---- where he looks ---- */

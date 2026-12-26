@@ -179,15 +179,16 @@ const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
  * A block between two corners. `hide`: the sides nobody sees, by letter (l left, r right, d down, u up,
  * b back, f front; the bottom unless told): they are not made, and the sides beside them run out to
  * their edge. `bevel`: its chamfers' width (at most a third of its thinnest side; 0 for none), a little
- * lighter along the top edges and darker underneath. `lean`: how much narrower its top is than its
- * foot (a share, across and deep).
+ * lighter along the top edges and darker underneath. `drop`: how far those along its top come down, as
+ * a share of their width (1 unless told: half a right angle). `lean`: how much narrower its top is than
+ * its foot (a share, across and deep).
  */
-export function block(pen: Pen, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, c: RGB, o: { bevel?: number; hide?: string; lean?: P2; top?: number } = {}) {
+export function block(pen: Pen, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, c: RGB, o: { bevel?: number; drop?: number; hide?: string; lean?: P2; top?: number } = {}) {
   const ext = [[x0, x1], [y0, y1], [z0, z1]],
     seen = [[true, true], [true, true], [true, true]];
   for (const k of o.hide ?? 'd') seen[SIDE[k][0]][SIDE[k][1]] = false;
   const e = min(o.bevel ?? 0.025, 0.33 * min(x1 - x0, y1 - y0, z1 - z0)),
-    ins = ext.map((r, a) => [seen[a][0] ? r[0] + e : r[0], seen[a][1] ? r[1] - e : r[1]]),
+    ins = ext.map((r, a) => [seen[a][0] ? r[0] + e : r[0], seen[a][1] ? r[1] - (a === 1 ? e * (o.drop ?? 1) : e) : r[1]]),
     [mx, mz] = [(x0 + x1) / 2, (z0 + z1) / 2],
     at = (a: number, va: number, b: number, vb: number, d: number, vd: number): V3 => {
       const p: V3 = [0, 0, 0];
