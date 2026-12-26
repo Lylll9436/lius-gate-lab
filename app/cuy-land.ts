@@ -40,6 +40,7 @@ export const CUY_LOOK = {
   boardUnder: '#5f4c33',
   andesite: ['#a59d90', '#b5ad9e', '#968e82', '#aea698'],
   warm: ['#c9b795', '#bba987', '#d3c3a3', '#b0a083'],
+  bar: ['#b9aa8d', '#ab9c81', '#c4b698', '#a09279'],
   clay: '#a95f4c',
   teal: '#4f827e',
   mustard: '#c8964a',
@@ -525,38 +526,58 @@ function fitted(s: Sheet, stops: Stop[], o: Wall) {
 /* ------------------------------------------------------------------ */
 /* Rocks                                                                */
 /* ------------------------------------------------------------------ */
-/** A worn block standing on (or let into) the ground at (x, z): its half sizes, its turn, its own shape by `seed`; `fine`, one seen from close by. */
-type Rock = { x: number; z: number; r: [number, number, number]; seed: number; turn?: number; tones?: string[]; y?: number; fine?: boolean };
-/** How many samples round a row its corners are laid out by. */
-const ROUND = 48;
-/** A rock's shape: a block of a dozen soft planes (the p-norm of its faces' distances, so its edges are worn round and nothing on it is a facet). */
+/** A block of an outcrop, let into the ground at (x, z) (or at a height `y`): its half sizes, its turn, how steeply its broad top falls along x and along z (the bed it broke from), its own shape by `seed`. */
+type Rock = { x: number; z: number; r: [number, number, number]; turn: number; dip: XZ; seed: number; tones?: string[]; y?: number };
+/** How many samples round a rock, and how far apart on the way down it (radians from its top), its corners are laid out by. */
+const ROUND = 48,
+  DOWN = 0.085;
+/** Where `n` corners go on a line of samples (a ring of them, or one with its ends), as places between them: closest together where it turns most, so that no straight piece between two of them stands far off it. */
+function corners(line: number[][], n: number, ring: boolean) {
+  const m = line.length,
+    last = ring ? m : m - 1,
+    bends = line.map((b, i) => {
+      const a = line[ring ? (i + m - 1) % m : max(0, i - 1)],
+        c = line[ring ? (i + 1) % m : min(last, i + 1)],
+        [ux, uy, uz, vx, vy, vz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - b[0], c[1] - b[1], c[2] - b[2]],
+        [lu, lv] = [hypot(ux, uy, uz), hypot(vx, vy, vz)];
+      return lu && lv ? sqrt(acos(max(-1, min(1, (ux * vx + uy * vy + uz * vz) / (lu * lv)))) * (lu + lv)) : 0;
+    }),
+    mean = bends.reduce((a, b) => a + b) / m,
+    along = [0];
+  for (let i = 0; i < last; i++) along.push(along[i] + 0.2 + (0.8 * (bends[i] + bends[(i + 1) % m])) / 2 / mean);
+  return Array.from({ length: n }, (_, i) => {
+    const u = ((ring ? i : i + 1) / n) * along[last];
+    let k = 0;
+    while (k + 1 < last && along[k + 1] < u) k++;
+    return k + (u - along[k]) / (along[k + 1] - along[k]);
+  });
+}
+/**
+ * A rock's shape: a few broad planes, the faces it broke along (its top, which lies with the bed, four sides, two
+ * corners and an edge knocked off), as the p-norm of their distances, so that every edge between them is worn round
+ * and nothing on it is a facet.
+ */
 function worn(o: Rock) {
   const roll = (n: number) => hash(o.seed * 7.7 + n * 3.3),
     [rx, ry, rz] = o.r,
-    turn = o.turn ?? roll(0) * 6.28,
-    [ct, st] = [cos(turn), sin(turn)],
-    planes: number[][] = [],
-    n = 13,
+    [ct, st] = [cos(o.turn), sin(o.turn)],
     floorY = o.y ?? groundAt(o.x, o.z),
-    middle = floorY + ry * 0.4;
-  for (let i = 0; i < n; i++) {
-    const y = 1 - (2 * (i + 0.35)) / n,
-      a = i * 2.39996 + roll(1) * 6.28,
-      w = sqrt(max(0, 1 - y * y)),
-      v = [w * cos(a) + 0.5 * (roll(10 + i) - 0.5), y + 0.42 * (roll(30 + i) - 0.5), w * sin(a) + 0.5 * (roll(50 + i) - 0.5)],
-      l = hypot(v[0], v[1], v[2]) || 1,
-      d = 0.8 + 0.2 * roll(70 + i) - (i === 0 ? 0.08 : 0);
-    planes.push([v[0] / l / d, v[1] / l / d, v[2] / l / d]);
-  }
-  /** How far out the point (x, y, z) of a block of half size 1 lies from its heart: 1 on its skin. (A lower norm wears its edges rounder: a big rock's, seen close by, would show their corners.) */
+    middle = floorY + ry * 0.4,
+    // (In a block of half size 1. A side leans by so much on the ground, not in that frame: a low ledge breaks off as steeply as a tall block.)
+    planes = [[((o.dip[0] * ct - o.dip[1] * st) * rx) / ry / 0.9, 1 / 0.9, ((o.dip[0] * st + o.dip[1] * ct) * rz) / ry / 0.9]],
+    side = (a: number, lean: number, d: number) => planes.push([cos(a) / d, (lean * ry * hypot(cos(a) / rx, sin(a) / rz)) / d, sin(a) / d]);
+  for (let i = 0; i < 4; i++) side((i * PI) / 2 + 0.55 * (roll(10 + i) - 0.5), 0.08 + 0.3 * roll(30 + i), 0.88 + 0.12 * roll(70 + i));
+  for (let i = 0; i < 2; i++) side((floor(2 * roll(50 + i)) + 2 * i + 0.5) * (PI / 2) + 0.5 * (roll(54 + i) - 0.5), 0.2 + 0.4 * roll(58 + i), 1.02 + 0.12 * roll(62 + i));
+  side(6.28 * roll(66), 1.1 + 0.7 * roll(67), 1.12 + 0.3 * roll(68));
+  /** How far out the point (x, y, z) of a block of half size 1 lies from its heart: 1 on its skin. */
   const out = (x: number, y: number, z: number) => {
     let sum = 0;
     for (const [a, b, c] of planes) {
       const t = max(0, x * a + y * b + z * c),
         t3 = t * t * t;
-      sum += o.fine ? t3 * t3 : t3 * t3 * t3;
+      sum += t3 * t3 * t3 * t;
     }
-    return sum ** (o.fine ? 1 / 6 : 1 / 9);
+    return sum ** 0.1;
   };
   /** Its skin on the way (theta from the top, a round it) out of its heart, in its own frame, and that way there. */
   const skin = (theta: number, a: number) => {
@@ -572,34 +593,22 @@ function worn(o: Rock) {
       const { d, p } = skin(theta, a);
       let [gx, gy, gz] = [0, 0, 0];
       for (const [x, y, z] of planes) {
-        const t = d[0] * x + d[1] * y + d[2] * z;
-        if (t <= 0) continue;
-        gx += t * t * t * x;
-        gy += t * t * t * y;
-        gz += t * t * t * z;
+        const t = max(0, d[0] * x + d[1] * y + d[2] * z) ** 5;
+        gx += t * x;
+        gy += t * y;
+        gz += t * z;
       }
       const [nx, ny, nz] = [gx / rx, gy / ry, gz / rz];
       return { x: o.x + p[0] * ct + p[2] * st, y: middle + p[1], z: o.z - p[0] * st + p[2] * ct, n: [nx * ct + nz * st, ny, -nx * st + nz * ct] as const, up: ny / (hypot(nx, ny, nz) || 1) };
     },
-    /** `n` ways round it for the corners of a row (`shift` of a corner on): closest together where its outline turns most, so that no straight piece between two of them stands far off it. */
-    round(theta: number, n: number, shift: number) {
-      const ring = Array.from({ length: ROUND }, (_, i) => skin(theta, (i / ROUND) * 2 * PI).p),
-        bends = ring.map((b, i) => {
-          const a = ring[(i + ROUND - 1) % ROUND],
-            c = ring[(i + 1) % ROUND],
-            [ux, uy, uz, vx, vy, vz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - b[0], c[1] - b[1], c[2] - b[2]],
-            [lu, lv] = [hypot(ux, uy, uz), hypot(vx, vy, vz)];
-          return sqrt(acos(max(-1, min(1, (ux * vx + uy * vy + uz * vz) / (lu * lv)))) * (lu + lv));
-        }),
-        mean = bends.reduce((a, b) => a + b) / ROUND,
-        along = [0];
-      for (let i = 0; i < ROUND; i++) along.push(along[i] + 0.2 + (0.8 * (bends[i] + bends[(i + 1) % ROUND])) / 2 / mean);
-      return Array.from({ length: n }, (_, i) => {
-        const u = ((i + shift) / n) * along[ROUND];
-        let k = 0;
-        while (along[k + 1] < u) k++;
-        return ((k + (u - along[k]) / (along[k + 1] - along[k])) / ROUND) * 2 * PI;
-      });
+    /** `n` ways round it for its corners, by its outline a little over its foot. */
+    round: (n: number) => corners(Array.from({ length: ROUND }, (_, i) => skin(1.25, (i / ROUND) * 2 * PI).p), n, true).map((k) => (k / ROUND) * 2 * PI),
+    /** `rows` ways down its side `a`, from its top to where it goes into the ground. */
+    down(a: number, rows: number) {
+      const line: number[][] = [];
+      do line.push(skin(line.length * DOWN, a).p);
+      while (line.length * DOWN < 2.05 && (line.length < 3 || line[line.length - 1][1] > floorY - 0.04 - middle));
+      return corners(line, rows, false).map((k) => k * DOWN);
     },
     /** How far out from its heart a place on the island lies: 1 on its skin. */
     within(x: number, y: number, z: number) {
@@ -609,17 +618,15 @@ function worn(o: Rock) {
   };
 }
 type Worn = ReturnType<typeof worn>;
-/** One boulder, only what stands above the ground, its lowest row let into it, and nothing of it that lies in another (`by`). As many corners round as its size asks. */
+/** One rock, only what stands above the ground, its lowest row let into it, and nothing of it that lies in another (`by`). As many corners round as its size asks, one under another down its edges, and their rows close together over the rim of its top. */
 function boulder(s: Sheet, o: Rock, shape: Worn, by: Worn[]) {
   const { roll, floorY } = shape,
     [rx, ry, rz] = o.r,
-    [most, tall, fine] = o.fine ? [24, 7, 1.25] : [19, 6, 1],
-    n = max(9, min(most, round((8 + max(rx, rz) * 15) * fine))),
-    rows = max(3, min(tall, round((2.4 + ry * 6) * fine))),
+    n = round(8 + 14 * max(rx, rz)),
+    rows = max(rx, rz) > 0.4 ? 5 : 4,
     tones = (o.tones ?? L.andesite).map(rgb),
     tone = tones[floor(roll(2) * tones.length) % tones.length],
-    k = 0.93 + 0.12 * roll(3),
-    skin: number[][] = [];
+    k = 0.93 + 0.12 * roll(3);
   const corner = (theta: number, a: number, last: boolean) => {
       const { x, z, n: way, up, ...p } = shape.at(theta, a),
         y = last ? min(p.y, groundAt(x, z) - 0.03) : p.y,
@@ -630,24 +637,16 @@ function boulder(s: Sheet, o: Rock, shape: Worn, by: Worn[]) {
     face = (...at: [number, number, number]) => {
       if (!by.some((r) => at.every(hidden(r)))) s.face(...at);
     };
-  const top = corner(0, 0, false);
-  for (let j = 1; j <= rows; j++) {
-    const theta = (2.02 * j) / rows;
-    skin.push(shape.round(theta, n, (j % 2) * 0.5).map((a) => corner(theta, a, j === rows)));
-  }
-  for (let i = 0; i < n; i++) face(top, skin[0][i], skin[0][(i + 1) % n]);
-  for (let j = 0; j + 1 < rows; j++)
-    for (let i = 0; i < n; i++) {
-      // (Each row stands half a corner on from the last: triangles, never a grid.)
-      const [p, q, i1] = [skin[j], skin[j + 1], (i + 1) % n];
-      if (j % 2 === 0) {
-        face(p[i], p[i1], q[i1]);
-        face(p[i], q[i1], q[i]);
-      } else {
-        face(p[i], p[i1], q[i]);
-        face(p[i1], q[i1], q[i]);
-      }
+  const top = corner(0, 0, false),
+    sides = shape.round(n).map((a) => shape.down(a, rows).map((theta, j) => corner(theta, a, j === rows - 1)));
+  sides.forEach((p, i) => {
+    const q = sides[(i + 1) % n];
+    face(top, p[0], q[0]);
+    for (let j = 0; j + 1 < rows; j++) {
+      face(p[j], q[j], q[j + 1]);
+      face(p[j], q[j + 1], p[j + 1]);
     }
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1262,53 +1261,55 @@ export function createCuyLand(ctx: TownContext) {
       round = followBoth((x, z) => C.costaWalk(x, z) - 0.02, [ax, az + C.LOOKOUTS.pool.r], { stride: 0.12, stop: (x, z) => C.paving(x, z) < 0.03 || (x < ax - 0.9 && over(x, z) < 0.12) }).filter((p) => C.paving(p.x, p.z) > 0.01);
     fitted(stone, round, { top: (p) => C.dome(p.x, p.z) + 0.045, foot: (p) => C.poolShore(C.pool(p.x + p.nx * 0.1, p.z + p.nz * 0.1), C.dome(p.x, p.z)), cope: 0.12, course: 0.16, pitch: 0.4, back: 0.14, seed: 29, tones: L.warm });
   }
+  // Two kinds of rock come up on the island, and each lies one way, falling to its own sea: the Sierra's grey one and the Costa's warm one.
+  const GREY: XZ = [0.07, -0.16],
+    WARM: XZ = [-0.17, 0.12];
   /** Every rock of the island, each where it does something: outcrops on the headland's shore, a foot for each end of the moat's walls, the bar between the pool and the sea, a few alone. */
   function rockList(): Rock[] {
     const list: Rock[] = [],
-      shoreRock = (bearing: number, width: number, s: number, seed: number, flat = 0.78) => {
-        const [wx, wz] = C.cuy.shorePoint(bearing, width);
-        list.push({ x: wx - C.CUY.x, z: wz - C.CUY.z, r: [0.74 * s, 0.74 * s * flat, 0.62 * s], seed });
+      lay = ([x, z]: XZ, rx: number, ry: number, rz: number, turn: number, seed: number, more: Partial<Rock> = {}) => list.push({ x, z, r: [rx, ry, rz], turn, seed, dip: GREY, ...more }),
+      shore = (bearing: number, width: number): XZ => {
+        const [x, z] = C.cuy.shorePoint(bearing, width);
+        return [x - C.CUY.x, z - C.CUY.z];
       };
-    // The headland: three outcrops of different size with open shore between them.
-    for (const [b, w, s, seed, flat] of [
-      [-2.79, 0.9, 1.22, 5, 0.86], [-2.695, 1.5, 0.78, 3, 0.7], [-2.86, 2.2, 0.6, 9, 0.7], [-2.75, 3.1, 0.36, 11, 0.7],
-      [3.06, 1.0, 0.92, 19, 0.8], [2.985, 2.1, 0.5, 21, 0.7],
-      [-2.33, 1.3, 0.72, 13, 0.75], [-2.275, 2.5, 0.36, 15, 0.7],
-    ] as const) shoreRock(b, w, s, seed, flat);
-    // Behind the forest, where its tall trees come down to the shore; and two alone on the long beach.
-    for (const [b, w, s, seed, flat] of [[1.93, 1.5, 0.72, 43, 0.72], [2.0, 2.6, 0.4, 45, 0.7], [1.12, 1.9, 0.44, 47, 0.7], [0.02, 1.7, 0.4, 49, 0.7]] as const) shoreRock(b, w, s, seed, flat);
-    // The pool: warm pale rocks round its seaward side and at its two ends, a flat one in the water for the penguins, a few on its beach.
-    const P = C.poolPoint;
-    for (const [a, o, s, seed, sq] of [
-      [-3.05, 0.5, 1.15, 51, 0.86], [-2.5, 1.4, 0.82, 53, 0.62], [-3.5, -0.35, 0.62, 55, 0.62], [-1.86, 1.8, 0.46, 57, 0.6],
-      [-0.95, 2.0, 1.12, 59, 0.7], [0.12, 1.96, 0.7, 61, 0.56], [1.14, 1.8, 1.04, 63, 0.74],
-      [2.86, 0.4, 1.05, 67, 0.78], [2.86, 1.2, 0.66, 71, 0.56],
-      [-2.35, -1.45, 0.44, 76, 0.5], [1.5, -1.5, 0.52, 78, 0.55],
-    ] as const) {
-      const [x, z] = P(a, o);
-      list.push({ x, z, r: [0.68 * s, 0.68 * s * sq, 0.56 * s], seed, tones: L.warm, fine: s > 0.8 });
-    }
-    const [px, pz] = P(-0.7, 0.6);
-    list.push({ x: px, z: pz, r: [0.66, 0.3, 0.5], seed: 73, tones: L.warm, y: -0.03, turn: -C.POOL.turn, fine: true });
+    // The headland: three outcrops of different size and make with open shore between them: a tall block with a ledge at its foot, a long low ledge alone, a block and one half gone in the sand.
+    lay(shore(-2.79, 1.0), 0.9, 0.66, 0.64, 0.5, 5);
+    lay(shore(-2.7, 1.5), 0.66, 0.24, 0.42, 0.75, 3);
+    lay(shore(-2.84, 2.3), 0.3, 0.2, 0.26, 0.2, 9);
+    lay(shore(3.04, 1.2), 0.76, 0.26, 0.4, 0.4, 19);
+    lay(shore(-2.33, 1.3), 0.46, 0.42, 0.4, 0.95, 13);
+    lay(shore(-2.25, 1.9), 0.36, 0.14, 0.28, 0.4, 15);
+    // One behind the forest, where its tall trees come down to the shore; and two on the long beach.
+    lay(shore(1.95, 1.6), 0.54, 0.34, 0.42, 1.2, 43);
+    lay(shore(1.12, 1.9), 0.4, 0.16, 0.28, 2.0, 47);
+    lay(shore(0.02, 1.7), 0.32, 0.24, 0.27, 0.6, 49, { dip: WARM, tones: L.bar });
+    // The pool: the warm rock comes up three times round it, sand between: along the bar, where that is narrowest, with a shelf at its foot in the water; at the pool's far end; and across the outlet. And a block of it stands in the water, flat enough for the penguins.
+    for (const [a, o, rx, ry, rz, turn, seed, y] of [
+      [-0.72, 1.98, 0.86, 0.58, 0.56, -0.62, 51], [0.42, 1.74, 0.64, 0.33, 0.48, -0.8, 53], [1.1, 1.64, 0.46, 0.17, 0.36, -0.45, 55], [-0.15, 2.4, 0.66, 0.19, 0.3, -0.6, 58], [-1.52, 1.78, 0.52, 0.16, 0.4, -0.95, 59], [0.12, 1.2, 0.56, 0.32, 0.36, -0.7, 57, -0.3],
+      [-3.02, 0.62, 0.68, 0.2, 0.44, 0.35, 119], [-3.5, 0.86, 0.42, 0.4, 0.36, 0.1, 150],
+      [2.95, 0.6, 0.46, 0.35, 0.4, -0.15, 67], [2.72, 1.16, 0.46, 0.13, 0.28, -0.5, 103],
+      [-0.7, 0.6, 0.62, 0.3, 0.46, -0.83, 73, -0.01],
+      // (And the one the lookout's wall ends on.)
+      [-2.35, -1.45, 0.3, 0.17, 0.25, 0.4, 76],
+    ] as const) lay(C.poolPoint(a, o), rx, ry, rz, turn, seed, { dip: WARM, tones: L.bar, y });
     // A few on the desert and in the meadow.
-    for (const [x, z, s, seed] of [[-10.1, 3.35, 0.5, 81], [-9.68, 3.68, 0.3, 83], [-4.1, 7.85, 0.46, 85], [-11.2, 2.6, 0.4, 89]] as const) list.push({ x, z, r: [0.7 * s, 0.5 * s, 0.6 * s], seed, tones: L.warm });
-    for (const [p, r, s, seed] of [[-0.34, 10.45, 0.5, 93], [0.7, 10.6, 0.56, 95]] as const) {
-      const [x, z] = C.polar(p, r);
-      list.push({ x, z, r: [0.7 * s, 0.56 * s, 0.6 * s], seed });
-    }
+    lay([-4.1, 7.85], 0.34, 0.2, 0.28, 0.9, 85, { dip: WARM, tones: L.bar });
+    lay([-11.2, 2.6], 0.3, 0.13, 0.24, 2.2, 89, { dip: WARM, tones: L.bar });
+    lay(C.polar(-0.34, 10.45), 0.36, 0.26, 0.3, 0.3, 93);
+    lay(C.polar(0.7, 10.6), 0.42, 0.17, 0.32, 1.4, 95);
     return list;
   }
-  /** The boulders that close the four ends of the moat's walls, where the banks run out on the beach. */
+  /** The rocks that close the four ends of the moat's walls, where the banks run out on the beach: each wall dies into its own (its half sizes, how far on it stands), and two of them have a low one on their seaward side. */
   const wallEnds = (line: { north: Stop[]; south: Stop[] }): Rock[] =>
-    ([[line.north, 0, 0.62, 31], [line.north, 1, 0.66, 35], [line.south, 0, 0.6, 37], [line.south, 1, 0.56, 41]] as const).flatMap(([l, e, s, seed]) => {
+    ([
+      [line.north, 0, 0.46, 0.34, 0.38, 0.18, 31, 0.36, 0.13, 0.26], [line.north, 1, 0.58, 0.24, 0.4, 0.24, 35], [line.south, 0, 0.5, 0.2, 0.42, 0.2, 37], [line.south, 1, 0.36, 0.32, 0.32, 0.12, 41, 0.3, 0.1, 0.22],
+    ] as const).flatMap(([l, e, rx, ry, rz, on, seed, sx, sy, sz]) => {
       const p = l[e ? l.length - 1 : 0],
         q = l[e ? l.length - 4 : 3],
         d = hypot(p.x - q.x, p.z - q.z) || 1,
-        [tx, tz] = [(p.x - q.x) / d, (p.z - q.z) / d];
-      return [
-        { x: p.x + tx * 0.16 - p.nx * 0.26, z: p.z + tz * 0.16 - p.nz * 0.26, r: [0.72 * s, 0.6 * s, 0.6 * s] as [number, number, number], seed },
-        { x: p.x + tx * 0.62 - p.nx * 0.56, z: p.z + tz * 0.62 - p.nz * 0.56, r: [0.42 * s, 0.32 * s, 0.36 * s] as [number, number, number], seed: seed + 1 },
-      ];
+        [tx, tz] = [(p.x - q.x) / d, (p.z - q.z) / d],
+        at = (along: number, back: number) => ({ x: p.x + tx * along - p.nx * back, z: p.z + tz * along - p.nz * back, turn: Math.atan2(-tz, tx) + 0.5 * (hash(seed) - 0.5), dip: GREY });
+      return [{ ...at(on, 0.24), r: [rx, ry, rz] as Rock['r'], seed }, ...(sx ? [{ ...at(on + rx + 0.12, 0.42), r: [sx, sy, sz] as Rock['r'], seed: seed + 1 }] : [])];
     });
   function* rocks(stone: Sheet, list: Rock[]): Steps {
     const shapes = list.map(worn);

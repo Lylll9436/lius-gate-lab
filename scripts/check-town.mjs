@@ -12877,8 +12877,47 @@ let cuyReport = '';
       g = grouped(north);
     assert(natural(g), `The cuy island's northern rocks stand in groups of ${g.counts.join(', ')}, ${g.bare.toFixed(2)} apart at the least, the biggest ${g.sizes.toFixed(1)} times the smallest.`);
     assert(!natural(grouped(evenly)), 'The rocks\' rule does not refuse an even chain.');
+    // Round the penguins' pool they are outcrops, no string of eggs: two or three, the biggest twice as long as
+    // the next or more, each of stones grown a quarter of a unit and more into one another, 0.4 or more of open
+    // sand between any two; none of it higher than 0.85 (Matias is 0.92). And round the whole shore the couple
+    // "one big, one half its size" comes back twice at the most. Both rules refuse what stood there before:
+    // seven boulders in a row, each just touching the next, and that couple five times.
+    const outcrops = (rocks) => {
+        const groups = [];
+        for (const q of rocks) {
+          const into = groups.filter((g) => g.some((o) => gap(o, q) < -0.25));
+          for (const g of into) groups.splice(groups.indexOf(g), 1);
+          groups.push([...into.flat(), q]);
+        }
+        const of = groups.filter((g) => g.length > 1),
+          long = of.map((g) => Math.max(...g.flatMap((a) => g.map((b) => Math.hypot(a.x - b.x, a.z - b.z) + a.r[0] + b.r[0])))).sort((a, b) => b - a),
+          sand = Math.min(...of.flatMap((g, i) => of.slice(i + 1).map((h) => Math.min(...g.flatMap((a) => h.map((b) => gap(a, b)))))));
+        return { long, sand, good: of.length >= 2 && of.length <= 3 && long[0] >= 2 * long[1] && sand >= 0.4 };
+      },
+      couples = (rocks) => {
+        const near = (a, b) => a !== b && gap(a, b) < 0.4;
+        return rocks.filter((q) => {
+          const by = rocks.filter((o) => near(q, o));
+          return by.length === 1 && rocks.filter((o) => near(by[0], o)).length === 1 && by[0].r[0] / q.r[0] > 0.4 && by[0].r[0] / q.r[0] < 0.66;
+        }).length;
+      },
+      atPool = list.filter((q) => C.pool(q.x, q.z) < 1.5),
+      o = outcrops(atPool),
+      before = [[-3.05, 0.5, 1.15], [-2.5, 1.4, 0.82], [-3.5, -0.35, 0.62], [-1.86, 1.8, 0.46], [-0.95, 2.0, 1.12], [0.12, 1.96, 0.7], [1.14, 1.8, 1.04], [2.86, 0.4, 1.05], [2.86, 1.2, 0.66]].map(([along, out, s]) => {
+        const [x, z] = C.poolPoint(along, out);
+        return { x, z, r: [0.68 * s, 0.6 * s, 0.56 * s] };
+      }),
+      highest = Math.max(...atPool.map((q) => {
+        let top = -Infinity;
+        for (let x = q.x - q.r[0]; x <= q.x + q.r[0]; x += cell) for (let z = q.z - q.r[0]; z <= q.z + q.r[0]; z += cell) if (kindAt(x, z) === 'built' && C.costaWalk(x, z) > 0.3) top = Math.max(top, heightOf(x, z));
+        return top;
+      }));
+    assert(o.good && !outcrops(before).good, `The penguins' pool has outcrops ${o.long.map((l) => l.toFixed(2)).join(', ')} long with ${o.sand.toFixed(2)} of sand between: two or three, clearly unequal, 0.4 apart.`);
+    assert(highest <= 0.85, `A rock by the penguins' pool is ${highest.toFixed(2)} high: 0.85 at the most.`);
+    const pair = [{ x: 0, z: 0, r: [1, 1, 1] }, { x: 1.4, z: 0, r: [0.5, 0.5, 0.5] }];
+    assert(couples(list) <= 2 && couples(pair) === 1, `The couple of one big rock and one half its size stands ${couples(list)} times on the cuy island's shore.`);
     for (const q of list) assert([C.costaWalk, C.sierraWalk, C.selvaWalk, C.paving].every((walk) => walk(q.x, q.z) > 0.7 * Math.min(q.r[0], q.r[2])), `A rock stands on a walk of the cuy island's at ${q.x.toFixed(2)}, ${q.z.toFixed(2)}.`);
-    cuyReport += `, its ${list.length} rocks (the north shore's in groups of ${g.counts.join(', ')})`;
+    cuyReport += `, its ${list.length} rocks (the north shore's in groups of ${g.counts.join(', ')}; the pool's outcrops ${o.long.map((l) => l.toFixed(1)).join(', ')} long, none over ${highest.toFixed(2)})`;
   }
 
   /* ---------------- its groups, phases, materials and budget ---------------- */
