@@ -605,10 +605,9 @@ function* grow<S>(list: readonly S[], every: number, one: (s: S, i: number) => v
 }
 /**
  * The whole planting into `g`, in steps of about a millisecond, so that it can be built between two frames.
- * `ground` is the ground's height at a place of the island, `pots` the places on the house's terrace where an
- * agave stands.
+ * `ground` is the ground's height at a place of the island. (The two agaves on the terrace are the house's.)
  */
-export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground, pots: readonly { x: number; y: number; z: number }[]): Steps {
+export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground): Steps {
   const wood = createSheet(),
     crowns = createSheet(),
     low = createSheet(),
@@ -627,7 +626,6 @@ export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground, pot
   cactus(low, N.golden, ground, true);
   yield;
   yield* grow(N.agave, 3, (s) => agave(low, s, y(s)));
-  yield* grow(pots, 2, (p, i) => agave(low, { x: p.x, z: p.z, s: 0.72, seed: i + 40 }, p.y, 9));
   yield* grow(N.totora, 2, (s) => totora(low, s, Math.min(y(s), 0.05)));
   yield* grow(Array.from({ length: N.lomas.count }), 14, (_, i) => loma(bloom, i, ground));
   for (const [name, S, kind, shadow] of [['cuy-wood', wood, 'bark', true], ['cuy-crowns', crowns, 'foliage', true], ['cuy-low', low, 'foliage', true], ['cuy-bloom', bloom, 'foliage', false]] as [string, Sheet, SurfaceKind, boolean][]) {

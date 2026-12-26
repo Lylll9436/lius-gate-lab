@@ -12933,11 +12933,9 @@ let cuyReport = '';
   assert(parts[0] === land && parts.includes(models.get('cuy-island').root) && parts.includes(model.cuyGarden) && parts.includes(model.cuyFigures) && new Set(parts).size === parts.length, 'The cuy island does not take its ground, its house, its zoo and its keeper with it.');
   for (const g of [models.get('cuy-island').root, model.cuyGarden, model.cuyFigures]) assert(g.position.equals(new T.Vector3(P.x, 0, P.z)) && g.rotation.y === 0, `${g.name} does not stand at the cuy island's middle, unturned.`);
   {
-    // Its ground: at most six meshes and 20,500 triangles (20,436 as set; the prototype's was 34,391 in
-    // eight. 500 of them came from its animals' and its keeper's shares, for a rounder line of foam, a
-    // rounder shore and rounder rocks at the pool): the greens' grass, the sand, the floors' stone and the
-    // plaza's paving, which cast nothing,
-    // the stone of its walls and rocks, which casts, and its foam. All of it batched with a surface kind,
+    // Its ground: at most six meshes and 19,700 triangles (the prototype's was 34,391 in eight; it had
+    // 20,500 while its rocks were round): the greens' grass, the sand, the floors' stone and the plaza's
+    // paving, which cast nothing, the stone of its walls and rocks, which casts, and its foam. All of it batched with a surface kind,
     // one-sided and opaque, cutting no holes, its shade in its vertices' colours; but the foam, which is
     // drawn as the shore's is, over the sea, in the shore's foam's own material.
     let triangles = 0;
@@ -12951,7 +12949,7 @@ let cuyReport = '';
       assert(m.side !== T.DoubleSide && !m.transparent && m.opacity === 1 && !m.alphaTest && !patchedShader(m).fragmentShader.includes('discard'), `${m.name} on the cuy island is two-sided, see-through or cuts holes.`);
       assert(!o.castShadow || m.userData.surfaceKind === 'stone', `${m.name} of the cuy island's ground casts a shadow.`);
     }
-    assert(meshes.length <= 6 && triangles <= 20500, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
+    assert(meshes.length <= 6 && triangles <= 19700, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
     assert(tide.material === model.land.getObjectByName('tide-foam').material && tide.renderOrder === 3 && !tide.castShadow, 'The cuy island\'s foam is not drawn as the shore\'s is.');
     // Nothing of it in another ground's batch.
     let strange = 0;
@@ -12963,7 +12961,7 @@ let cuyReport = '';
     const most = (names) => Math.max(...names.map((n) => hsv(palette[n]).s)),
       families = {
         [most(['grass', 'grassLight', 'grassDark', 'lawnPad'])]: ['lawn', 'meadow', 'puna', 'punaTop', 'forest', 'forestDeep'],
-        [most(['sand', 'sandWet'])]: ['desert', 'ripple', 'shell', 'shellKerb', 'earth', 'square', 'warm'],
+        [most(['sand', 'sandWet'])]: ['desert', 'ripple', 'shell', 'shellKerb', 'earth', 'square', 'warm', 'bar'],
         [most(['pavement', 'kerb', 'plazaDark'])]: ['plaza', 'kerb', 'sett', 'settDark', 'andesite', 'cream'],
       };
     for (const [limit, names] of Object.entries(families)) for (const name of names) for (const c of [CUY_LOOK[name]].flat()) assert(hsv(c).s <= Number(limit) + 1e-9, `The cuy island's ${name} (${c}) is more saturated (${hsv(c).s.toFixed(2)}) than its family (${Number(limit).toFixed(2)}).`);
@@ -13038,12 +13036,12 @@ let cuyReport = '';
     // the macaws' pergola and the lamps. Each part is built on its own here, in its steps, none over 6 ms at the
     // limits' pace (each at its fastest of three runs), and together they are the town's to a triangle;
     // the keeper and the animals, whose steps check-matias and check-herd hold, are counted in the town.
-    const { createCuyHouse, terracePots } = await load('cuy-house'),
+    const { createCuyHouse } = await load('cuy-house'),
       { createCuyBuilt } = await load('cuy-built'),
       { createCuyTown } = await load('cuy-town'),
       { plantSteps } = await load('cuy-plants'),
       library = createCityMaterials(),
-      CAPS = { ground: 20500, built: 26000, planting: 18000, animals: 17850, keeper: 7650 },
+      CAPS = { ground: 19700, built: 26900, planting: 17900, animals: 17850, keeper: 7650 },
       ALL = { triangles: 90000, meshes: 48 },
       count = (g) => {
         const c = { triangles: 0, meshes: 0 };
@@ -13054,7 +13052,7 @@ let cuyReport = '';
         house: (ctx, g) => createCuyHouse(ctx).buildCuyHouseSteps(g),
         works: (ctx, g) => createCuyBuilt(ctx).cuyBuiltSteps(g),
         town: (ctx, g) => createCuyTown(ctx).cuyTownSteps(g),
-        planting: (ctx, g) => plantSteps(ctx, g, groundAt, terracePots()),
+        planting: (ctx, g) => plantSteps(ctx, g, groundAt),
       },
       own = {},
       longest = {};
@@ -13160,6 +13158,16 @@ let cuyReport = '';
         return columns.map((c) => c.up.toFixed(2));
       });
     assert.equal(new Set(clumps.map(String)).size, clumps.length, 'Two of the cacti are alike.');
+    // What stands on the house is the house's: Inspect shows it alone, and the ring follows it (the garden's
+    // two agaves on the terrace were yellow stars in the one, and gone from their pots in the other).
+    const garden = [alone.planting, alone.works, alone.town].flatMap((g) => g.children).filter((o) => o.isMesh && o.geometry.attributes.position),
+      upon = garden.filter((o) => {
+        const { position } = o.geometry.attributes;
+        for (let i = 0; i < position.count; i++) if (C.house(position.getX(i) + o.position.x, position.getZ(i) + o.position.z) < -0.05 && position.getY(i) + o.position.y > 1.5) return true;
+        return false;
+      }),
+      potted = alone.house.getObjectByName('cuy-house-agaves');
+    assert(garden.length > 8 && !upon.length && potted && piecesOf(potted).length >= 2, `On the zoo's house stands something that is not its own: ${upon.map((o) => o.name).join(', ') || 'its pots are empty'}.`);
     cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
     // The totora by the pool carries its seed as the plant does: on about every fifth stem one small brown tuft,
     // which nods from just under the stem's point (they were flat rust shards at two thirds of its height).

@@ -3,6 +3,8 @@ import { WASH_PEAK } from './city-materials';
 import { hash, palette, type Steps, type TownContext } from './town-shared';
 import type { WindowRole } from './town-batch';
 import { Stock, blend, block, cloth, cuts, frame, frustum, loaf, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
+import { agave } from './cuy-plants';
+import { createSheet } from './cuy-shapes';
 import * as C from './cuy-plan';
 
 /** The zoo's colours in masonry and joinery (the brief's: adobe, andesite, clay, blue joinery, timber, straw, the woven bands). */
@@ -119,11 +121,6 @@ const doorLight = (x: number, y: number) => [DOOR_LAMP.strength, 0.62 * (x - DOO
 export const DOOR_LIGHT = { x: C.HOUSE.x + DOOR_LAMP.x, z: C.HOUSE.z + CUY_HOUSE.wall.z + 0.42 };
 /** The terrace's two pots, in the house's frame. */
 const POTS: P2[] = [[1.65, 1.09], [0.02, 1.09]];
-/** The terrace's pots (the island's frame), where the planting sets two agaves. */
-export function terracePots() {
-  const [hx, hy, hz] = houseAt();
-  return POTS.map(([x, z]) => ({ x: hx + x, z: hz + z, y: hy + CUY_HOUSE.floor + 0.28 }));
-}
 
 /**
  * The zoo's house: a low adobe block on a fitted stone base, its flat roof a terrace that looks into all
@@ -437,6 +434,13 @@ export function createCuyHouse(ctx: TownContext) {
       const b = m.at(ax, F, az - 0.32);
       bench(b, b, 0.95, 0.36, 5);
       for (const [x, z] of POTS) turned(m.at(x, F, z), [[0.12, 0], [0.165, 0.2], [0.165, 0.2, true], [0.19, 0.21, true], [0.19, 0.28, true], [0.15, 0.28, true], [0.145, 0.245, true], [0, 0.25]], 9, [0.8, 1, 1, 1.05, 1.08, 1.05].map((k) => tone(W.clay, k)).concat([tone('#6b5038'), tone('#6b5038')]));
+      // An agave in each. They are the house's own and not the garden's: whoever has the house alone before him, in Inspect or inside its ring, has them with it. (Painted as the house is, so they go into its one mesh.)
+      const leaves = createSheet();
+      POTS.forEach(([x, z], i) => agave(leaves, { x, z, s: 0.72, seed: i + 40 }, F + 0.245, 9));
+      const green = new T.Mesh(leaves.geometry(), material('#ffffff', 'paint'));
+      green.name = 'cuy-house-agaves';
+      green.castShadow = green.receiveShadow = green.userData.band = true;
+      g.add(green);
     }
     yield;
     for (const [stock, name, eave] of [[masonry, 'cuy-house-walls', undefined], [roof, 'cuy-house-roof', R.eaves - 0.02], [veranda, 'cuy-house-veranda', V.head - V.drop - 0.04]] as const) {
