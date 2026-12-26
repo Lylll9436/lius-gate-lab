@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { blob, DEPTH, lathe, paint, part, shade, torsoAt } from './city-people';
 import { atEase, FORE, HIP, SHOULDER, smooth, TAU, THIGH_R, UPPER, type FigureJoints, type Material, type V3 } from './figure-rig';
+import { weldedApart } from './town-batch';
 import type { Steps } from './town-shared';
 
 /*
@@ -826,36 +827,37 @@ function* waistcoatSteps(): Steps<T.BufferGeometry[]> {
  */
 type MatiasProps = { greens: T.Group; bass: T.Group; strap: T.Group; camera: T.Group };
 /**
- * A prop's mesh whose corners a pose moves on the mesh itself (movePieces), as Alison's water is: `piece`
- * says which of its pieces a corner belongs to, `along` (the strap's) which of its rows. The mesh keeps
- * its corners through batching (`keepCorners`: none welded, in this order).
+ * A prop's mesh whose vertices a pose moves on the mesh itself (movePieces), as Alison's water is: `piece`
+ * says which of its pieces a vertex belongs to, `row` (the strap's) which of its rows. Each corner is a
+ * vertex once, but for those of another piece or row; and indexed, the mesh keeps its vertices, in this
+ * order, through batching.
  */
 function moving(g: T.Group, pieces: T.BufferGeometry[], material: Material, kind: 'fabric' | 'paint') {
-  const m = part(g, pieces, material, kind, g.name);
-  m.userData.keepCorners = true;
-  g.userData.rest = Float32Array.from(m.geometry.getAttribute('position').array);
-  g.userData.piece = Uint8Array.from(pieces.flatMap((p, i) => Array.from({ length: p.getAttribute('position').count }, () => i)));
-  g.userData.along = pieces.map((p) => p.userData.along as Uint8Array | undefined);
+  const m = part(g, pieces, material, kind, g.name),
+    of = pieces.flatMap((p, i) => Array.from({ length: p.getAttribute('position').count }, (_, k) => i * 256 + ((p.userData.along as Uint8Array | undefined)?.[k] ?? 0))),
+    { geometry, first } = weldedApart(m.geometry, of);
+  m.geometry = geometry;
+  g.userData.rest = Float32Array.from(geometry.getAttribute('position').array);
+  g.userData.piece = Uint8Array.from(first, (c) => of[c] >> 8);
+  g.userData.row = Uint8Array.from(first, (c) => of[c] & 255);
 }
 const corner = new T.Vector3();
 /**
- * Move a prop's corners for `now` (the numbers its shape depends on: nothing is done while they stay the
- * same): `place` takes each corner from where it rests, given its piece and its row.
+ * Move a prop's vertices for `now` (the numbers its shape depends on: nothing is done while they stay the
+ * same): `place` takes each from where it rests, given its piece and its row.
  */
 export function movePieces(g: T.Object3D, now: number[], place: (p: T.Vector3, piece: number, row: number) => void) {
   const mesh = g.children.find((c): c is T.Mesh => c instanceof T.Mesh),
     rest = g.userData.rest as Float32Array | undefined,
-    piece = g.userData.piece as Uint8Array,
-    rows = g.userData.along as (Uint8Array | undefined)[];
+    { piece, row } = g.userData as { piece: Uint8Array; row: Uint8Array };
   if (!mesh || !rest) return;
   const at = mesh.geometry.getAttribute('position') as T.BufferAttribute,
     was = mesh.userData.now as number[] | undefined;
   if (at.count * 3 !== rest.length || (was && was.every((v, i) => v === now[i]))) return;
-  // (The mesh as built holds every corner at rest, its widest: the bounds it is culled by stay those.)
+  // (The mesh as built holds every vertex at rest, its widest: the bounds it is culled by stay those.)
   if (!was && !mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-  for (let i = 0, from = 0, last = 0; i < at.count; i++) {
-    if (piece[i] !== last) [last, from] = [piece[i], i];
-    place(corner.fromArray(rest, i * 3), last, rows[last]?.[i - from] ?? 0);
+  for (let i = 0; i < at.count; i++) {
+    place(corner.fromArray(rest, i * 3), piece[i], row[i]);
     at.setXYZ(i, corner.x, corner.y, corner.z);
   }
   at.needsUpdate = true;

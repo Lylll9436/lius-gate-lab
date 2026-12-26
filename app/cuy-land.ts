@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { SurfaceKind } from './city-materials';
+import { readsUV, type SurfaceKind } from './city-materials';
 import * as C from './cuy-plan';
 import type { Field, XZ } from './cuy-plan';
 import { FOREST_SHADE, lomaDrift } from './cuy-plants';
@@ -152,16 +152,19 @@ class Sheet {
     const at = line.map(([x, z]) => this.at(x, y(x, z), z, 0, 1, 0, c, k));
     for (const [a, b, d] of T.ShapeUtils.triangulateShape(line.map(([x, z]) => new T.Vector2(x, z)), [])) this.face(at[a], at[b], at[d]);
   }
-  geometry() {
+  /** What was laid, for a surface that reads the coordinates (`uv`: the sand its width on the shore's profile) or not: the other grounds are drawn by place. */
+  geometry(uv: boolean) {
     const g = new T.BufferGeometry(),
       put = (name: string, list: number[], size: number) => g.setAttribute(name, new T.BufferAttribute(new Float32Array(list), size));
     put('position', this.pos, 3);
     put('normal', this.nor, 3);
     put('color', this.col, 3);
-    put('uv', this.uv, 2);
+    if (uv) {
+      put('uv', this.uv, 2);
+      g.userData.longitudinalUV = true;
+    }
     g.setIndex(this.idx);
-    // (Its own: the sand reads its width on the shore's profile there; the other grounds are drawn by place.)
-    g.userData.longitudinalUV = true;
+    g.userData.loose = true; // (batch() makes one vertex of the corners that are alike)
     return g;
   }
 }
@@ -612,7 +615,8 @@ export function createCuyLand(ctx: TownContext) {
   /** What has been laid in one material, as a mesh of the island's ground. */
   function put(g: T.Object3D, sheet: Sheet, kind: SurfaceKind, name: string, shadow = false) {
     if (!sheet.idx.length) return undefined;
-    const m = new T.Mesh(sheet.geometry(), material('#ffffff', kind));
+    const surface = material('#ffffff', kind),
+      m = new T.Mesh(sheet.geometry(readsUV(kind, surface)), surface);
     m.name = name;
     m.castShadow = shadow;
     m.receiveShadow = true;

@@ -731,7 +731,8 @@ if (names.includes('cuy-herd')) {
     const [p, q] = [new T.Vector3(), new T.Vector3()],
       count = (m) => m.geometry.index?.count ?? m.geometry.attributes.position.count,
       corner = (m, i, into) => into.fromBufferAttribute(m.geometry.attributes.position, m.geometry.index ? m.geometry.index.getX(i) : i).applyMatrix4(m.matrixWorld),
-      moving = meshes.filter((m) => m.userData.keepCorners).map((m) => [m, own.getObjectByName(m.parent.name)?.children.find((c) => c.isMesh)]);
+      moving = meshes.filter((m) => m.parent.userData.rest).map((m) => [m, own.getObjectByName(m.parent.name)?.children.find((c) => c.isMesh)]);
+    assert.equal(moving.length, 3, `${moving.map(([m]) => m.parent.name).join(', ')} move on their own meshes, and not the greens, the strap and the camera.`);
     for (let t = 0; t < P; t += 0.83) {
       mine.update(t, 0, 0);
       entry.update(t, 0, 0);
@@ -742,7 +743,7 @@ if (names.includes('cuy-herd')) {
         if (!shows(m)) continue;
         let off = theirs && count(theirs) === count(m) ? 0 : Infinity;
         for (let i = 0; off < 1e-3 && i < count(m); i++) off = corner(theirs, i, q).sub(isle).distanceTo(corner(m, i, p));
-        assert(off < 1e-3, `At ${f3(t)} s Matias's ${m.parent.name} does not move in the town as it should: the batching has to keep the corners of a mesh marked userData.keepCorners, in their order.`);
+        assert(off < 1e-3, `At ${f3(t)} s Matias's ${m.parent.name} does not move in the town as it should: the batching has to keep an indexed mesh's vertices, in their order.`);
       }
     }
   }

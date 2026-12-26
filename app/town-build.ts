@@ -16,6 +16,7 @@ import {
 } from './town-shared';
 import { createKit } from './town-kit';
 import { createBatch } from './town-batch';
+import { mergeLampGlass } from './town-lamps';
 import { createNature } from './town-nature';
 import { createProps } from './town-props';
 import { addAirportShallows, buildGroundMasksSteps, createGround } from './town-ground';
@@ -96,6 +97,7 @@ export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
  *   ducks on the gate's pool;
  * - town-batch.ts: batchSteps() (batch() at once), which merges each group by surface family, bakes
  *   contact and eave shade into it and packs its vertices.
+ * - town-lamps.ts: the glass of the lamps that stand still, one mesh.
  * Each module's create* factory takes the build's TownContext (and the kit, planting or props
  * it uses) and returns its builders. All factories run before the terrain and make no material
  * or object themselves except the props' one shared lantern glass, so everything keeps its
@@ -205,7 +207,7 @@ export function* buildTownInSteps(options: TownOptions = {}) {
   city.add(land, airportLand);
   // (Built later, they join the town when they stand.)
   if (!options.later) city.add(sky.root, tropicLand, cuyLand);
-  const lamps: T.Mesh[] = [],
+  const lamps: TownContext['lamps'] = [],
     clocks: { hour: T.Object3D; minute: T.Object3D }[] = [],
     animated: TownContext['animated'] = [];
   const ctx: TownContext = { library, material, season, land, lamps, clocks, animated },
@@ -742,6 +744,7 @@ export function* buildTownInSteps(options: TownOptions = {}) {
   yield* batchSteps(plane, { contact: 'none', windows: 'vehicle' });
   yield* batchMoving(animated);
   city.updateMatrixWorld(true);
+  yield* mergeLampGlass(city, [land, airportLand], lamps, new Set(animated.map((entry) => entry.object)));
 
   const parkHit = new T.Mesh(new T.BoxGeometry(plan.park.w, 2.2, plan.park.d), new T.MeshBasicMaterial({ visible: false }));
   parkHit.position.set(plan.park.x, 1.1, plan.park.z);

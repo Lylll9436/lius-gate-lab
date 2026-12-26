@@ -501,7 +501,7 @@ const entries = movers.map((o) => model.animated.find((e) => e.object === o)),
     return at;
   };
 assert(entries.every(Boolean), 'A cuy that goes about is not in the animated list.');
-assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.attributes.position.count * 3 >= legs[k][3].from * 3 + legs[k][3].rest.length), 'The town does not batch each cuy into one mesh, its corners in their order (userData.keepCorners).');
+assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.attributes.position.count * 3 >= legs[k][3].from * 3 + legs[k][3].rest.length), 'The town does not batch each cuy into one mesh, its vertices in their order.');
 {
   const most = {},
     from = times.feed[0];

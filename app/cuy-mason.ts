@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { SurfaceKind } from './city-materials';
+import { readsUV, type SurfaceKind } from './city-materials';
 import type { TownContext } from './town-shared';
 import { hash } from './town-shared';
 
@@ -64,18 +64,23 @@ export class Stock {
     if (!this.index.length) return undefined;
     const g = new T.BufferGeometry(),
       put = (key: string, list: number[], size: number) => g.setAttribute(key, new T.BufferAttribute(new Float32Array(list), size));
+    const surface = material('#ffffff', this.kind);
     put('position', this.pos, 3);
     put('normal', this.nor, 3);
     put('color', this.col, 3);
-    put('uv', this.uv, 2);
+    // The surface coordinates, where the finish reads any, are ours (timber's grain runs along each piece).
+    if (readsUV(this.kind, surface)) {
+      put('uv', this.uv, 2);
+      g.userData.longitudinalUV = true;
+    }
     if (this.wash.length) {
       while (this.wash.length < this.count * 4) this.wash.push(0);
       put('aWash', this.wash, 4);
     }
     g.setIndex(this.index);
-    // The surface coordinates are ours (timber's grain runs along each piece).
-    g.userData.longitudinalUV = true;
-    const m = new T.Mesh(g, material('#ffffff', this.kind)),
+    // Each face has corners of its own here; batch() makes one vertex of those that are alike.
+    g.userData.loose = true;
+    const m = new T.Mesh(g, surface),
       cast = o.shadow ?? true;
     m.name = name;
     m.castShadow = cast;

@@ -744,8 +744,9 @@ city.traverse((o) => {
       assert(Number.isFinite(value), 'Non-finite vertex');
   }
 });
-// (The zoo's own caps are with its island's checks, below.)
-assert(meshes < 450, `Static batching regression: ${meshes} meshes`);
+// (The zoo's own caps are with its island's checks, below. The glass of the lamps that stand still is one
+// mesh, 29 fewer: the cap was 450 before.)
+assert(meshes <= 440, `Static batching regression: ${meshes} meshes`);
 assert(triangles < 900000, `Triangle budget exceeded: ${Math.round(triangles)}`);
 // Every custom program declares the varyings it reads in the fragment stage (one missing drops
 // the mesh). Nothing compiles GLSL in Node, so this checks the patched text.
@@ -2537,7 +2538,7 @@ let windows = 0,
 city.traverse((o) => {
   // Lanterns carry their own glow, driven by the frame loop; windows share the library's glass,
   // and each pane carries its own light in aWindow (normalised bytes, as batch() bakes them).
-  if (o.isMesh && o.material.userData.surfaceKind === 'glass' && !lamps.includes(o)) {
+  if (o.isMesh && o.material.userData.surfaceKind === 'glass' && !lamps.includes(o) && o.name !== 'lamp-glass') {
     assert(o.material.emissiveIntensity > 0.5, 'Windows must light up at night.');
     const a = o.geometry.attributes.aWindow;
     assert(a && a.itemSize === 4 && a.normalized && a.array instanceof Uint8Array, 'A glass mesh without its panes\' night lights.');
@@ -2546,6 +2547,30 @@ city.traverse((o) => {
   }
 });
 assert(windows > 5);
+// The lamps' own glass (town-lamps.ts): that of the lamps that stand still on the town's and the airport's
+// ground is one mesh, in the glass each of them keeps, so the night loop, which lights the lamps, lights it.
+// Each keeps its place, with nothing drawn there: round every one is a lamp's worth of glass, and no glass is
+// anywhere else. The rest (on what moves, on the gate, on the islands, which come and go) keep their own.
+{
+  const glass = city.getObjectsByProperty('name', 'lamp-glass'),
+    places = lamps.filter((l) => !l.isMesh),
+    own = lamps.filter((l) => l.isMesh),
+    at = places.map((l) => l.getWorldPosition(new T.Vector3())),
+    round = places.map(() => 0),
+    v = new T.Vector3();
+  assert(glass.length === 1 && glass[0].parent === city && !glass[0].geometry.getAttribute('uv') && glass[0].geometry.getAttribute('normal').array instanceof Int16Array, 'The still lamps\' glass is not one mesh of the town\'s, packed as the rest is.');
+  assert(places.length === 30 && places.every((l) => l.name === 'lamp-place' && !l.children.length && l.material === glass[0].material), `${places.length} lamps keep their place in the one glass, or one of them has another's.`);
+  assert(own.length > 5 && own.every((l) => l.material !== glass[0].material), 'A lamp is drawn by itself in the glass of the many.');
+  const { index, attributes } = glass[0].geometry;
+  for (let i = 0; i < index.count; i += 3) {
+    v.set(0, 0, 0);
+    for (let k = 0; k < 3; k++) v.add(new T.Vector3().fromBufferAttribute(attributes.position, index.getX(i + k)).divideScalar(3));
+    const near = at.reduce((k, p, j) => (p.distanceTo(v) < at[k].distanceTo(v) ? j : k), 0);
+    assert(at[near].distanceTo(v) < 0.62, `The lamps' glass has a face ${at[near].distanceTo(v).toFixed(2)} from the nearest lamp.`);
+    round[near]++;
+  }
+  assert(Math.min(...round) >= 40, `A lamp has ${Math.min(...round)} faces of glass.`);
+}
 // The glass shader really reads them: a renamed chunk would drop the patch silently.
 {
   const shader = { uniforms: {}, vertexShader: T.ShaderLib.standard.vertexShader, fragmentShader: T.ShaderLib.standard.fragmentShader };
@@ -7593,6 +7618,39 @@ let tropicGardenWalks = '';
       assert((t * t * (3 - 2 * t)) / d.lengthSq() <= 1.2, `The lamp's own light falls hard on its iron at ${p.toArray().map((n) => n.toFixed(2))}.`);
     });
   lighting.dispose();
+  // Merged (mergeLampGlass), the still lamps' glass is where it was, corner by corner, turned as it was;
+  // but not that of a lamp on what moves, nor of one on no ground of the town's.
+  {
+    const { mergeLampGlass } = await load('town-lamps'),
+      { finish } = await load('town-shared'),
+      set = context(),
+      kit = createProps(set, createKit(set)),
+      [town, ground, rider, elsewhere] = Array.from({ length: 4 }, () => new T.Group()),
+      corners = (m) => {
+        const g = m.geometry,
+          turned = new T.Matrix3().getNormalMatrix(m.matrixWorld);
+        return Array.from({ length: g.index?.count ?? g.attributes.position.count }, (_, i) => {
+          const c = g.index ? g.index.getX(i) : i;
+          return [new T.Vector3().fromBufferAttribute(g.attributes.position, c).applyMatrix4(m.matrixWorld), new T.Vector3().fromBufferAttribute(g.attributes.normal, c).applyMatrix3(turned).normalize()];
+        });
+      };
+    town.add(ground, elsewhere);
+    ground.add(rider);
+    ground.rotation.y = 0.6;
+    for (const [on, x, z, r] of [[ground, 0, 0, 0], [ground, 3, 1, 1.1], [rider, 5, 0, 0.4], [ground, -2, 4, 2.3], [elsewhere, 9, 9, 0]]) kit.lamp(on, x, z, 1.8, r);
+    town.updateMatrixWorld(true);
+    const was = [...set.lamps],
+      still = [0, 1, 3],
+      before = still.flatMap((k) => corners(was[k])),
+      stood = was.map((l) => l.matrixWorld.clone());
+    finish(mergeLampGlass(town, [ground], set.lamps, new Set([rider])));
+    const one = town.getObjectByName('lamp-glass'),
+      after = corners(one);
+    assert(set.lamps.length === 5 && [2, 4].every((k) => set.lamps[k] === was[k] && was[k].parent) && still.every((k) => !was[k].parent && !set.lamps[k].isMesh), 'The lamps\' glass is merged of other lamps than the still ones on the ground.');
+    assert(set.lamps.every((l, k) => l.matrixWorld.elements.every((e, i) => Math.abs(e - stood[k].elements[i]) < 1e-9)), 'A lamp whose glass is merged keeps another place than its own.');
+    assert(after.length === before.length && after.every(([p, n], i) => p.distanceTo(before[i][0]) < 1e-5 && n.distanceTo(before[i][1]) < 1e-3), 'The merged glass is not the lamps\' own, corner by corner.');
+    assert(one.castShadow === was[0].castShadow && one.receiveShadow === was[0].receiveShadow && one.geometry.boundingSphere && one.material === set.lamps[0].material, 'The merged glass is not lit or shaded as the lamps\' own.');
+  }
   // Both arms' balls end 0.29 out; the farthest point of the bar from the shaft is one of them.
   for (const lamp of [post, onPier]) {
     const bar = lamp.children.find((o) => o.name === 'ladder-bar'),

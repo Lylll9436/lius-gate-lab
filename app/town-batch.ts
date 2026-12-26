@@ -277,9 +277,10 @@ function writeWash(wash: Wash, toG: T.Matrix4, at: Float32Array, normals: Float3
 /* ------------------------------------------------------------------ */
 /**
  * A geometry's vertices once each, as plain floats, and its triangles' corners as places in them.
- * An indexed geometry keeps its own vertices, in their own order; an un-indexed one is welded: the
- * corners that share a position, a normal and a colour to the last bit are one vertex, so nothing
- * that reads them can tell (the bake is worked out once a vertex, not once a corner).
+ * An indexed geometry keeps its own vertices, in their own order; an un-indexed one is welded, and an
+ * indexed one whose faces each bring their own corners (`loose`: the zoo's): the corners that share a
+ * position, a normal and a colour to the last bit are one vertex, so nothing that reads them can tell
+ * (the bake is worked out once a vertex, not once a corner).
  */
 type Source = {
   /** The vertices the triangles use come first, `used` of `all`: a crown culled inside keeps vertices no triangle has. Those count in its bounds and its height, and are never drawn. */
@@ -377,18 +378,14 @@ function* read(o: T.Mesh, scratch: { table: Int32Array }, due: (work: number) =>
       wash: wash && pick(wash, 4, order, all),
       corners,
     });
-  if (geometry.index) {
+  if (geometry.index && !geometry.userData.loose) {
     const own = geometry.index.array as Uint16Array | Uint32Array,
-      place = new Int32Array(count).fill(-1);
-    let used = 0;
-    for (let i = 0; i < own.length; i++) place[own[i]] = 0;
-    for (let v = 0; v < count; v++) if (place[v] === 0) place[v] = used++;
+      { place, used } = usedFirst(own, count);
     if (due(own.length / 8)) yield;
     if (used === count) return { used, all: count, position, normal, color, uv, wash, corners: own };
-    // Vertices no triangle uses go last, where the merge leaves them out.
     const order = new Uint32Array(count),
       corners = new Uint32Array(own.length);
-    for (let v = 0, last = used; v < count; v++) order[place[v] < 0 ? (place[v] = last++) : place[v]] = v;
+    for (let v = 0; v < count; v++) order[place[v]] = v;
     for (let i = 0; i < own.length; i++) corners[i] = place[own[i]];
     return take(order, used, count, corners);
   }
@@ -407,7 +404,76 @@ function* read(o: T.Mesh, scratch: { table: Int32Array }, due: (work: number) =>
     found = weld(bits(position), bits(normal), rest, scratch.table, size - 1, corners, first, i, Math.min(count, i + RUN), found);
     if (due(Math.min(count - i, RUN) / 4)) yield;
   }
-  return take(first, found, found, corners);
+  if (!geometry.index) return take(first, found, found, corners);
+  // (Loose faces: their index, by the vertices their corners became.)
+  const own = Uint32Array.from(geometry.index.array, (i) => corners[i]),
+    { place, used } = usedFirst(own, found),
+    order = new Uint32Array(found);
+  for (let v = 0; v < found; v++) order[place[v]] = first[v];
+  for (let i = 0; i < own.length; i++) own[i] = place[own[i]];
+  if (due(own.length / 4)) yield;
+  return take(order, used, found, own);
+}
+/** Where each of `count` vertices goes so that the ones an index uses come first, in their order, and those no triangle has last (where the merge leaves them out). */
+function usedFirst(index: ArrayLike<number>, count: number) {
+  const place = new Int32Array(count).fill(-1);
+  let used = 0;
+  for (let i = 0; i < index.length; i++) place[index[i]] = 0;
+  for (let v = 0; v < count; v++) if (place[v] === 0) place[v] = used++;
+  for (let v = 0, last = used; v < count; v++) if (place[v] < 0) place[v] = last++;
+  return { place, used };
+}
+/**
+ * A small un-indexed geometry whose vertices an animation moves, welded beforehand as batch() welds, but
+ * corners of different `apart` (what they move with, a number a corner) kept apart: indexed, so batch()
+ * leaves its vertices in their order; and `first`, each vertex's first corner in the geometry as it was.
+ */
+export function weldedApart(geometry: T.BufferGeometry, apart: ArrayLike<number>) {
+  const { position, normal, color } = geometry.attributes as Record<string, T.BufferAttribute>,
+    [p, n, c] = [position, normal, color].map((a) => floats(a, 3)),
+    count = position.count,
+    size = 2 ** Math.ceil(Math.log2(count * 1.5)),
+    corners = new Uint32Array(count),
+    first = new Uint32Array(count),
+    found = weld(bits(p), bits(n), [{ bits: bits(c), size: 3 }, { bits: Uint32Array.from(apart), size: 1 }], new Int32Array(size).fill(-1), size - 1, corners, first, 0, count, 0),
+    out = new T.BufferGeometry();
+  for (const [name, array] of [['position', p], ['normal', n], ['color', c]] as const) out.setAttribute(name, new T.BufferAttribute(pick(array, 3, first, found), 3));
+  return { geometry: out.setIndex(new T.BufferAttribute(corners, 1)), first: first.subarray(0, found) };
+}
+
+/** `meshes` where they stand in the world as one geometry, packed as batch()'s merged ones are, for a material that reads a place and a normal and nothing else. */
+export function* joinedSteps(meshes: T.Mesh[]): Steps<T.BufferGeometry> {
+  const known = new Map<T.BufferGeometry, Source>(),
+    scratch = { table: new Int32Array(0) },
+    turn = new T.Matrix3();
+  let [vertices, corners] = [0, 0];
+  for (const o of meshes) {
+    let source = known.get(o.geometry);
+    if (!source) known.set(o.geometry, (source = yield* read(o, scratch, () => false)));
+    vertices += source.used;
+    corners += source.corners.length;
+  }
+  yield;
+  const position = new Float32Array(vertices * 3),
+    turned = new Float32Array(vertices * 3),
+    index = vertices <= 65535 ? new Uint16Array(corners) : new Uint32Array(corners);
+  let [v, c] = [0, 0];
+  for (const { geometry, matrixWorld } of meshes) {
+    const source = known.get(geometry)!;
+    movePoints(source.position, matrixWorld.elements, position.subarray(v * 3), 0, source.used);
+    turnNormals(source.normal, turn.getNormalMatrix(matrixWorld).elements, turned.subarray(v * 3), source.used);
+    offset(source.corners, v, index, c);
+    v += source.used;
+    c += source.corners.length;
+  }
+  const normal = Int16Array.from({ length: vertices * 4 }, (_, i) => (i % 4 < 3 ? Math.round(turned[(i >> 2) * 3 + (i % 4)] * 32767) : 0)),
+    joined = new T.BufferGeometry();
+  joined.setAttribute('position', new T.BufferAttribute(position, 3));
+  joined.setAttribute('normal', new T.BufferAttribute(normal, 4, true));
+  joined.setIndex(new T.BufferAttribute(index, 1));
+  joined.boundingBox = boundsOf(position, vertices);
+  joined.boundingSphere = sphereOf(position, vertices, joined.boundingBox);
+  return joined;
 }
 
 /* ------------------------------------------------------------------ */

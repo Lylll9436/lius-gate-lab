@@ -173,12 +173,14 @@ export function copyGeometry<G extends T.BufferGeometry>(geometry: G): G {
   return copy.copy(geometry) as G;
 }
 
+/** A lamp the night loop lights: its glass, or what keeps the lamp's place once that is one mesh with the others' (town-lamps.ts). */
+export type Lamp = T.Object3D & { material: T.Material | T.Material[] };
 export type TownContext = {
   library: ReturnType<typeof createCityMaterials>;
   material: ReturnType<typeof createCityMaterials>['material'];
   season: Season;
   land: T.Group;
-  lamps: T.Mesh[];
+  lamps: Lamp[];
   clocks: { hour: T.Object3D; minute: T.Object3D }[];
   /** Moving parts; `rain` (0..1, the scene's) is passed to those that answer the weather, and the frame to those that settle in real time. */
   animated: { object: T.Object3D; update: AnimatedUpdate }[];

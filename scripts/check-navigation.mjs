@@ -4467,7 +4467,7 @@ const laneD3 = {};
         assert(flashed === 0 && (after <= 1 || sky.tropicShown), `The + button in the opening view at ${w} x ${h.toFixed(0)} draws the tropic island for ${flashed} frames on its way out of the frame (${before.toFixed(0)} px in before, ${after.toFixed(0)} after), or leaves it hidden in view.`);
         plus.push(`${seas[near].name} ${w} x ${h.toFixed(0)} ${before.toFixed(0)} px in, ${after <= 1 ? 'carried off unseen' : `${after.toFixed(0)} px left, shown`}`);
       }
-      // (d5) Rotate pressed. Everything above sets the camera down at a stop (yaw and the bearing it heads for
+      // (d6) Rotate pressed. Everything above sets the camera down at a stop (yaw and the bearing it heads for
       // the same); the button leaves it at the last one while the new framing is worked out. The view must end
       // the turn where the fit at that stop stands: City mode's overview measured its room with the panel's
       // offset at the bearing it was leaving (on phones on their side 13 to 183 px out, the tropic island back
@@ -4480,7 +4480,7 @@ const laneD3 = {};
           [390, 844, 0, -100.95 / 844, 1 - (2 * 100.95) / 844],
           ...[[667, 375], [844, 390], [932, 430]].flatMap(([w, h]) => [[w, h, (Math.min(340, 0.42 * w) + 28) / (2 * w), -33 / h, (h - 124) / h], [w, h, 0, -33 / h, (h - 124) / h]]),
         ])
-          for (const what of ['overview', 'airport', ...(typeof seas === 'undefined' ? ['tropic-island'] : seas.map((n) => n.id))]) {
+          for (const what of ['overview', 'airport', ...seas.map((n) => n.id)]) {
             open(w, h);
             Object.assign(sky, { cityMode: true, frameShift: shift, frameDrop: drop, frameFoot: foot, panelEdge: 1 });
             if (what === 'overview') run.overview(true);
@@ -4750,6 +4750,88 @@ const laneD3 = {};
         none('Without the island that could not be built');
         run.giveUp(false);
         run.awaited.clear();
+      }
+      // (d7) How they are raised (raiseIslands), on places that only tell what is done with them: one after
+      // the other, in the town's order, each built, then its shaders and then its vertices made ready, and
+      // only then landed; and none of it before the town's own lights stand. The one that waits (the zoo:
+      // check-town holds which it is) is not begun before the town is on screen, however long that takes;
+      // but at once where the page opens with them all, or where nobody looks.
+      {
+        const code = [];
+        (function collect(node) {
+          if (ts.isFunctionDeclaration(node) && node.name?.text === 'raiseIslands') code.push(node.getText(syntax));
+          if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => d.name.getText(syntax) === 'shows')) code.push(node.getText(syntax));
+          ts.forEachChild(node, collect);
+        })(syntax);
+        assert.equal(code.length, 2, 'The check of how the islands are raised must find raiseIslands and shows.');
+        const ids = ['sky-island', ...seas.map((n) => n.id)],
+          text = ts.transpileModule(code.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
+          raise = (now) => {
+            const told = [],
+              place = (id) => ({
+                id,
+                waits: id === 'cuy-island',
+                *build() {
+                  told.push(`${id} begun`);
+                  yield;
+                  told.push(`${id} built`);
+                  return { groups: [Object.assign(new T.Group(), { name: id })], animated: [] };
+                },
+              }),
+              tell = (what) =>
+                function* ([group]) {
+                  yield;
+                  told.push(`${group.name} ${what}`);
+                },
+              world = {
+                model: { later: ids.map(place) },
+                neighbours: Object.fromEntries(ids.map((id) => [id, {}])),
+                options: {},
+                WAITING: 'waiting',
+                city: { add() {} },
+                warmUp: { materials: tell('compiled'), buffers: tell('handed over') },
+                *programsReady() {},
+                *lightings(groups) {
+                  told.push(`lamps for ${groups.length}`);
+                },
+                renderer: null,
+                landed: { add: (id) => told.push(`${id} landed`) },
+                admitIslands() {},
+                ready: true,
+                skyKnown: false,
+                frameIndex: 0,
+                inViewport: true,
+                document: { hidden: false },
+                ...now,
+              },
+              steps = runInNewContext(`${text};raiseIslands()`, world),
+              /** So many steps on: whether the last of them only waited. */
+              on = (n = 60) => {
+                let step;
+                for (let k = 0; k < n; k++) step = steps.next();
+                return step.value === 'waiting';
+              };
+            return { told, world, on };
+          },
+          all = (id) => ['begun', 'built', 'compiled', 'handed over', 'landed'].map((what) => `${id} ${what}`),
+          order = [...ids.flatMap(all), `lamps for ${ids.length}`],
+          two = ids.slice(0, 2).flatMap(all);
+        const opening = raise();
+        assert(opening.on(600), 'Before the town is on screen the raising of the islands does not wait.');
+        assert.deepEqual(opening.told, two, 'Before the town is on screen something of the zoo is begun, or the first two islands are not raised one after the other.');
+        opening.world.skyKnown = true;
+        assert(opening.on(), 'The zoo is begun before the first frame is drawn.');
+        assert.deepEqual(opening.told, two, 'The zoo is begun before the first frame is drawn.');
+        opening.world.frameIndex = 1;
+        opening.on();
+        assert.deepEqual(opening.told, order, 'Once the town is on screen, the zoo is not built, compiled, handed over and landed after the others, the lamps\' shaders last.');
+        for (const [why, now] of [['the page opens with them all', { options: { neighbours: () => true } }], ['the tab is hidden', { skyKnown: true, document: { hidden: true } }], ['the stage is scrolled away', { skyKnown: true, inViewport: false }]]) {
+          const { told, on } = raise(now);
+          on();
+          assert.deepEqual(told, order, `The islands are not all raised at once where ${why}.`);
+        }
+        const unlit = raise({ ready: false, options: { neighbours: () => true } });
+        assert(unlit.on() && unlit.told.join() === [`${ids[0]} begun`, `${ids[0]} built`].join(), 'An island is compiled in lights that are not the town\'s.');
       }
       tropicNav.hero = `not shown before they stand (${waits.frames} frames of City mode without them; ${waits.calls} calls kept for them; faded in at ${waits.fades.join(', ')}), hidden in the opening view (it would stand in ${tropicIn.length} of 13 opening frames: ${tropicIn.join(', ')}) and the last shot until the visitor pans or zooms them, shown in City mode and Inspect, its land shown and hidden with it and its shadow drawn again in that frame (${tropicTurns.count} times), and never taken away in view: ${worst.glides - glidesBefore} glides from its file, from About panned to it and from the opening view dragged toward it, ${tropicWorst.gone} goings (${tropicWorst.unseen} where none of it was drawn the frame before${tropicWorst.gone > tropicWorst.unseen ? `, ${tropicWorst.gone - tropicWorst.unseen} out of view as the camera moved, ${tropicWorst.went.toFixed(1)} px of it in the frame at most` : ''}), kept at rest through ${tropicWorst.drifts} drift frames where a glide left it in view (${kept.join(', ')}); the + button in the opening view ${plus.join(', ')}`;
     }

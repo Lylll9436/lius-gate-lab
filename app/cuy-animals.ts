@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { weldedApart } from './town-batch';
 import { hash, sstep, mix, type TownContext } from './town-shared';
 
 /* ------------------------------------------------------------------ */
@@ -571,16 +572,29 @@ function buildCuy(name: CuyCoat, pose: Exclude<CuyPose, 'upright'>, cloth: CuyPo
   return { soup: finish(out, seed), legs };
 }
 /**
- * A leg of a cuy that walks: where its paw stands (in the cuy's own frame), and its corners in the
+ * A leg of a cuy that walks: where its paw stands (in the cuy's own frame), and its vertices in the
  * mesh from the `from`th on: where each is at rest (`rest`, x y z) and whether it goes with the paw
  * (`goes`, 1) or stays at the hip (0).
  */
 export type CuyLeg = { at: V3; from: number; rest: Float32Array; goes: Uint8Array };
-function legsOf({ soup: { p }, legs }: ReturnType<typeof buildCuy>): CuyLeg[] {
-  return legs.map(({ at, hip, from, foot, to }) => {
-    const rest = new Float32Array(p.slice(from * 3, to * 3)), d = [at[0] - hip[0], 0.014 - hip[1], at[2] - hip[2]], l = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
-    return { at, from, rest, goes: Uint8Array.from({ length: to - from }, (_, i) => (from + i >= foot || ((rest[i * 3] - hip[0]) * d[0] + (rest[i * 3 + 1] - hip[1]) * d[1] + (rest[i * 3 + 2] - hip[2]) * d[2]) / l > 0.5 ? 1 : 0)) };
+/** A walking cuy's geometry and its legs in it: every corner a vertex once, but none shared by two legs, by a leg and the body, or by what goes with a paw and what stays at its hip. */
+function onLegs({ soup: s, legs }: ReturnType<typeof buildCuy>, geometryOf: (s: Soup) => T.BufferGeometry) {
+  const part = new Uint8Array(s.p.length / 3);
+  legs.forEach(({ at, hip, from, foot, to }, k) => {
+    const d = [at[0] - hip[0], 0.014 - hip[1], at[2] - hip[2]], l = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
+    for (let i = from; i < to; i++) part[i] = 2 + 2 * k + (i >= foot || ((s.p[i * 3] - hip[0]) * d[0] + (s.p[i * 3 + 1] - hip[1]) * d[1] + (s.p[i * 3 + 2] - hip[2]) * d[2]) / l > 0.5 ? 1 : 0);
   });
+  const { geometry, first } = weldedApart(geometryOf(s), part),
+    rest = geometry.getAttribute('position').array as Float32Array;
+  return {
+    geometry,
+    // (The legs are the last of its corners, one after the other, and so are their vertices.)
+    legs: legs.map(({ at }, k): CuyLeg => {
+      const mine = first.map((c) => part[c] >> 1).reduce((all: number[], of, v) => (of === k + 1 ? [...all, v] : all), []),
+        [from, to] = [mine[0], mine[0] + mine.length];
+      return { at, from, rest: rest.slice(from * 3, to * 3), goes: Uint8Array.from(first.subarray(from, to), (c) => part[c] & 1) };
+    }),
+  };
 }
 /**
  * A cuy sat up on its haunches, 0.41 tall: a pear of a body, its belly pale and smooth before and its
@@ -933,13 +947,10 @@ export function createCuyAnimals(ctx: TownContext) {
     cuy({ coat: fur = 'caramel', pose = 'stand', poncho: cloth = false, seed = 1, scale = 1 }: CuyOptions = {}) {
       return animal('cuy', `cuy|${fur}|${pose}|${cloth}|${seed}`, () => (pose === 'upright' ? buildUpright(fur, seed) : buildCuy(fur, pose, cloth || null, seed, 12).soup), scale);
     },
-    /** A guinea pig that walks (app/cuy-herd.ts): standing, its coat two locks fuller, a mesh of its own whose `legs` can step. */
+    /** A guinea pig that walks (app/cuy-herd.ts): standing, its coat two locks fuller, a mesh of its own whose `legs` can step (indexed, so that the batched mesh that takes its place has its vertices in the same order). */
     walker({ coat: fur = 'caramel', poncho: cloth = false, seed = 1, scale = 1 }: Omit<CuyOptions, 'pose'> = {}) {
-      const cuy = buildCuy(fur, 'stand', cloth || null, seed, 14),
-        root = grouped('cuy', geometryOf(cuy.soup), scale);
-      // The batched mesh that takes this one's place has its corners in the same order, none welded: the legs are found in it by them.
-      root.children[0].userData.keepCorners = true;
-      return { root, legs: legsOf(cuy) };
+      const { geometry, legs } = onLegs(buildCuy(fur, 'stand', cloth || null, seed, 14), geometryOf);
+      return { root: grouped('cuy', geometry, scale), legs };
     },
     alpaca({ tone = 'cream', grazing = false, headless = false, seed = 1, scale = 1 }: { tone?: AlpacaTone; grazing?: boolean; headless?: boolean; seed?: number; scale?: number } = {}) {
       return animal('alpaca', `alpaca|${tone}|${grazing}|${headless}|${seed}`, () => buildAlpaca(tone, grazing, seed, headless), scale);

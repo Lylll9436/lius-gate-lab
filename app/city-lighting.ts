@@ -7,7 +7,7 @@ import * as T from 'three';
  */
 export function createStreetLighting(
   scene: T.Scene,
-  lamps: T.Mesh[],
+  lamps: T.Object3D[],
   options: { shadows?: number; shadowSize?: number } = {},
 ) {
   const shadows = options.shadows ?? 1,
