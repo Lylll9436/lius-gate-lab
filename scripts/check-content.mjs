@@ -2458,6 +2458,12 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
       room = Math.min(widest, (share / 100) * width) - 2 * (border + edge);
     assert(needs <= room, `On a phone on its side, ${width} px wide, the file’s two buttons do not fit one row: ${needs.toFixed(1)} px of ${room.toFixed(1)}.`);
   }
+  // A neighbour's words on a narrow screen: the group's two names in even lines, and the tie's last line
+  // never one word by itself, nor one Chinese character (单 stood alone on a phone, 名单 split).
+  assert(
+    ['.neighbour-group h3', '.neighbours .neighbours-group'].every((s) => has(rule(s), 'text-wrap: balance')) && has(rule('.neighbour-tie'), 'text-wrap: pretty'),
+    'A neighbour’s group’s name, or the tie, may leave one word or one Chinese character alone on its last line.',
+  );
 }
 // The board's settle-flip (lab-content.tsx; the static render runs no effects, so its source): it
 // is settled by whatever ends its effect, so 中文 pressed mid-flip cannot leave every cell's flip on

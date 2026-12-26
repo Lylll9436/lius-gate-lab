@@ -1721,7 +1721,11 @@ body:has(.mode-explore),
   line-height: 1.55;
   color: var(--ink);
 }
-/* The one tie the sources state. */
+/* The one tie the sources state: its last line never one word, nor one Chinese character, by itself
+   (on a phone 名单 was split and 单 stood alone). The Neighbours card's likewise. */
+.neighbour-tie {
+  text-wrap: pretty;
+}
 .neighbour-group .neighbour-tie {
   margin-top: 10px;
   font-weight: 500;
