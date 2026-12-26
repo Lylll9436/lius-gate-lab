@@ -12742,6 +12742,32 @@ let cuyReport = '';
       if (Math.abs(phi) * r < 0.125 && r < 6) dam[k] = 1;
     });
     assert(walkedTo((k) => (dam[k] ? 0.1 : drawn.top[k])), 'The moat\'s rule does not find a dam.');
+    // No seam in its edge: in the mouths the beach begins under the moat's bed (a straight pale edge of it lay across
+    // the water there), and at the bridges' heads, from any of the four views, one does not see down between the crest
+    // walk's kerb and the meadow (a blue line ran along it).
+    let [met, seams] = [0, 0];
+    each(land, (q, o) => {
+      const [x, z] = [q.x - P.x, q.z - P.z];
+      if (o === tide || o.material.userData.surfaceKind !== 'sand' || C.channels(x, z) > -0.24 || Math.abs(C.coast(x, z).inland) > 0.33) return;
+      met++;
+      assert(q.y < -0.36, `The beach comes up through the moat's bed in its mouth at ${x.toFixed(2)}, ${z.toFixed(2)} (${q.y.toFixed(2)}).`);
+    });
+    const look = new T.Raycaster();
+    for (const bearing of stops)
+      for (let phi = -0.62; phi < 0.985; phi += phi < -0.45 || phi > 0.8 ? 0.01 : 0.2) {
+        const [x, z] = C.polar(phi, C.SIERRA.r3 + 0.04),
+          edge = new T.Vector3(x + P.x, C.hill(x, z), z + P.z),
+          back = backOf(bearing);
+        if (C.channels(x, z) < 0.08) continue;
+        for (const over of [-0.005, 0, 0.005, 0.01, 0.015]) {
+          const from = edge.clone().addScaledVector(new T.Vector3(0, 1, 0).addScaledVector(back, -back.y).normalize(), over).addScaledVector(back, 6);
+          look.set(from, back.clone().negate());
+          const hit = look.intersectObject(land, true).find((h) => h.object !== tide);
+          met++;
+          if (!hit || hit.point.y < -0.1) seams++;
+        }
+      }
+    assert(met > 300 && seams === 0, `Between the crest walk's kerb and the meadow one sees down to the water in ${seams} places of ${met}.`);
   }
 
   /* ---------------- its walks and their floors ---------------- */

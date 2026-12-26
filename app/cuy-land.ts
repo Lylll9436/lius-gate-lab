@@ -853,9 +853,12 @@ export function createCuyLand(ctx: TownContext) {
             r = k === shares.length - 1 ? far : k > 2 ? far + fall * share : from + (wide - fall) * (k === 1 ? min(0.5, 0.3 / (wide - fall || 1)) : share);
             phi = side(0, r) + (side(1, r) - side(0, r)) * across(i);
           }
-        const [x, z] = C.polar(phi, r),
-          h = height(x, z);
-        return grass.at(x, h, z, ...slope(height, x, z, h, 0.55), mix(top(x, z), rgb('#a3a85f'), 0.3 * step(k, 3, 8)));
+        // (Where no wall holds it up, it comes out from under the walk's kerb: near the bridges it falls away from that, and one saw through under the kerb.)
+        const tuck = k ? 0 : 1 - step(height(...C.polar(phi, r)) - C.hill(...C.polar(phi, r)), 0, 0.05),
+          [x, z] = C.polar(phi, r - 0.09 * tuck),
+          own = height(x, z),
+          h = own + (min(own, C.hill(x, z)) - 0.012 - own) * tuck;
+        return grass.at(x, h, z, ...slope(height, x, z, own, 0.55), mix(top(x, z), rgb('#a3a85f'), 0.3 * step(k, 3, 8)));
       }),
     );
     grass.skin([riser(grass, 3, from, n, top), ...rows]);
@@ -961,14 +964,22 @@ export function createCuyLand(ctx: TownContext) {
       rows.push(
         [first, ...widths.slice(1, j % 2 ? near : undefined)].map((w) => {
           const [wx, wz] = C.cuy.shorePoint(b, w),
-            x = wx - C.CUY.x,
-            z = wz - C.CUY.z,
+            [ix, iz] = [wx - C.CUY.x, wz - C.CUY.z],
+            // In the moat's mouths, as far as its walls and its bed go, it lies under the bed and in its colour: the bed
+            // runs out onto it, and no edge of it shows across the water. It goes down there inside the walls: the corners
+            // nearest to one stand in it, those on the land under its back and those in the water just before that (but
+            // up again in the last row before the wall's end, or one saw down behind it).
+            moat = w < 0.5 ? C.channels(ix, iz) : 1,
+            wall = moat > -0.22 && moat < 0.28 ? edgeAt(C.channels, ix, iz) : null,
+            sunk = moat < 0.04 && !(wall && w > 0.3),
+            [x, z] = wall ? [wall.x + wall.nx * (moat < 0.04 ? 0.1 : 0.16), wall.z + wall.nz * (moat < 0.04 ? 0.1 : 0.16)] : [ix, iz],
             width = C.shoreWidth(x, z),
             d = C.water(x, z),
             // (How far it is in a trough: from the water's edge at the shore, over a wider and wider band off it.)
-            trough = w > 2 ? step(-d, -0.6 * step(w, 2.9, 4), 0.3 + 0.5 * step(w, 2.9, 4)) : step(-d, 0, 0.3),
+            trough = sunk ? 1 : w > 2 ? step(-d, -0.6 * step(w, 2.9, 4), 0.3 + 0.5 * step(w, 2.9, 4)) : step(-d, 0, 0.3),
             // (The bar between the pool and the sea stands just clear of the water.)
-            y = width < 0 ? -0.02 : max(shoreHeight(width), d > 0.03 && w < 2.6 ? -0.02 : -1);
+            shelf = width < 0 ? -0.02 : max(shoreHeight(width), d > 0.03 && w < 2.6 ? -0.02 : -1),
+            y = sunk ? min(shelf, -0.39) : shelf;
           let c: RGB;
           // (The turf's rim runs on to the walls' ends, where the shore already turns into the mouth.)
           if (w < 0.3 && width < 2.7) c = w < 0.1 ? turfs[region].ground(x, z) : turfs[region].edge;
@@ -981,7 +992,7 @@ export function createCuyLand(ctx: TownContext) {
           }
           if (trough > 0) c = mix(c, C.pool(x, z) < C.channels(x, z) ? poolTone(d) : bed, trough * (1 - step(w, 3.4, 5.6)));
           let n: [number, number, number] = [0, 1, 0];
-          if (abs(width - max(0, w)) > 0.05 && w < 6) {
+          if (!sunk && abs(width - max(0, w)) > 0.05 && w < 6) {
             // (Under the sea its flanks are only hinted at: lit in full, the troughs' brows show through as lines.)
             const e = 0.06,
               tilt = 0.7 - 0.5 * step(w, 2.6, 3.3),
