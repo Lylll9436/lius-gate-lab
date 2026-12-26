@@ -1777,9 +1777,9 @@ export async function createCity(
    * frame's left edge (to 299) and its mode and language switches from the right edge (209 in English,
    * 172 in Chinese), and the tool pills and the bar under the scene from the left edge (the pills to
    * 300, the bar to 278 in Chinese and 312 in English), the same at every width from 667 to 932. And
-   * how far out the overview may go there to keep the tropic island off them (`floor`): the plane's
-   * last and first moments stay out of the frame at the widest zoom over the town down to 0.27 at
-   * 667 x 375 and 0.30 at 844 x 390 and 932 x 430 (check-navigation).
+   * how far out the overview may go there to keep the islands on the sea off them (`floor`): the
+   * plane's last and first moments stay out of the frame at the widest zoom over the town down to 0.27
+   * at 667 x 375 and 0.30 at 844 x 390 and 932 x 430 (check-navigation).
    */
   const SIDE_HUD = { wordmark: 299, switches: 209, controls: 312, floor: 0.3 };
   const AIRPORT_FIT = new T.Box3(
@@ -1982,8 +1982,8 @@ export async function createCity(
     // put it, on the default bearing half under the tool pills and the bar with a slice of its roof
     // between two pills (the review's finding at 844 x 390). What covers the scene there (SIDE_HUD): the
     // masthead's two pills from its top to its foot, the caption's chip (182 by 102, as below), the tool
-    // pills and the bar from the pills' top (the foot: setFrameShift) down, and the file. The island's
-    // box (TROPIC_SEEN) lies clear of all of them and in the frame, CONTROLS_CLEAR from them at rest
+    // pills and the bar from the pills' top (the foot: setFrameShift) down, and the file. The box of each
+    // island on the sea (its `seen`) lies clear of all of them and in the frame, CONTROLS_CLEAR from them at rest
     // and two pixels through the idle drift (a move measured at rest shifts a turned view's box by a
     // pixel or two less or more), or wholly out of the frame at rest and through the drift;
     // never part under them. Where it does neither, the view moves as little as does it, the town, the
@@ -1993,8 +1993,9 @@ export async function createCity(
     // the visitor's own floor (controls.minZoom) comes down with it until the frame is resized, so the
     // camera can get there and no later fit starts with a jump. Where none does even there (beside
     // the file at 667 x 375 at the first three Rotate stops and at 844 x 390 at the first two, which
-    // would want 0.24 to 0.30, where the plane's return from the east comes into the frame), the
-    // framing stays as it was.
+    // would want 0.24 to 0.30, where the plane's return from the east comes into the frame; and for the
+    // zoo alone at 844 x 390 at the third), the framing stays as it was. For both islands on purpose: the
+    // town may stand smaller there, but no island half under a button.
     if (cityMode && width > height && frameFoot < 1) {
       const foot = frameFoot * height,
         mast = 2 * (height / 2 + frameDrop * height) - foot,

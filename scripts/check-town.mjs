@@ -804,7 +804,7 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
 }
 // The merged meshes' vertex data (town-batch's notes: every vertex once, each value in the bytes it
 // needs). With every corner of every triangle a vertex of its own, all in floats, the town handed the GPU
-// 110.7 MB; it keeps under 45, and the zoo of it under 4 (3.65 as set). Each merged mesh is indexed, in 16 bits unless it holds more than 65,535
+// 110.7 MB; it keeps under 45, and the zoo of it under 4. Each merged mesh is indexed, in 16 bits unless it holds more than 65,535
 // vertices, and draws all it holds; its normals are 4 x Int16, its colours 4 half floats (the last 1), and
 // no attribute is a size the browser would have to repack; it has a uv just where its material reads one
 // (readsUV), and it knows its bounds already.
