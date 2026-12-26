@@ -1454,10 +1454,9 @@ export function createCuyLand(ctx: TownContext) {
       // (And the one the lookout's wall ends on.)
       [-2.35, -1.45, 0.3, 0.17, 0.25, 0.4, 76],
     ] as const) lay(C.poolPoint(a, o), rx, ry, rz, turn, seed, { dip: WARM, tones: L.bar, y });
-    // A few on the desert and in the meadow.
+    // Two on the desert, and one in the meadow, clear of the trees (a stone at a tree's foot looked as if it carried that).
     lay([-4.1, 7.85], 0.34, 0.2, 0.28, 0.9, 85, { dip: WARM, tones: L.bar });
     lay([-11.2, 2.6], 0.3, 0.13, 0.24, 2.2, 89, { dip: WARM, tones: L.bar });
-    lay(C.polar(-0.34, 10.45), 0.36, 0.26, 0.3, 0.3, 93);
     lay(C.polar(0.7, 10.6), 0.42, 0.17, 0.32, 1.4, 95);
     return list;
   }
