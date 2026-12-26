@@ -469,13 +469,18 @@ assert(
 );
 // City mode keeps a place's label off the place (the art review's fourth finding: in City mode's
 // overview the label and the caption's chip both covered the sky island's villa). A label that would
-// cover its place goes beside it, 12 px clear, the first way that fits in the view: right of it,
-// below it, left of it, above it, in line with where the pointer put it. A place filling the view
-// keeps the pointer's place, and a label already clear of its place stays where it was.
+// cover its place goes beside it, 12 px clear, the first way that fits in the view under the masthead:
+// right of it, below it, left of it, above it, in line with where the pointer put it. With no such room
+// it goes where, moved into the view, it lies least deep on the place. A place filling the view keeps
+// the pointer's place, and a label already clear of its place stays where it was.
 {
   const label = { width: 195, height: 57 },
-    covers = (p, s) => p.x < s.right && p.x + label.width > s.left && p.y < s.bottom && p.y + label.height > s.top,
-    inside = (p, v) => p.x >= 10 && p.y >= 10 && p.x + label.width <= v.width - 10 && p.y + label.height <= v.height - 10,
+    masthead = Number(/:root \{[^}]*--masthead: ([\d.]+)px/.exec(css)?.[1]),
+    /** How far a label reaches into its place, each way (px), and the shorter of the two: how deep it lies on it. */
+    into = (p, s) => [Math.min(p.x + label.width, s.right) - Math.max(p.x, s.left), Math.min(p.y + label.height, s.bottom) - Math.max(p.y, s.top)],
+    depth = (p, s) => Math.max(0, Math.min(...into(p, s))),
+    covers = (p, s) => depth(p, s) > 0,
+    inside = (p, v) => p.x >= 10 && p.y >= masthead && p.x + label.width <= v.width - 10 && p.y + label.height <= v.height - 10,
     // (labelPosition runs in a context of its own: its objects are compared by their fields.)
     same = (a, b) => a.x === b.x && a.y === b.y,
     // City mode's overview at 1440 x 900 beside the file (its left edge at 964): the island, the pointer on its villa.
@@ -490,8 +495,19 @@ assert(
   assert.equal(api.labelPosition({ x: 700, y: 700 }, label, view, left).x, left.left - 12 - label.width, 'With no room right of its place or below it, the label does not go left of it.');
   assert(same(api.labelPosition({ x: 400, y: 400 }, label, view, { left: 0, top: 0, right: 964, bottom: 900 }), api.labelPosition({ x: 400, y: 400 }, label, view)), 'A place filling the view moves its label.');
   assert(same(api.labelPosition({ x: 418, y: 382 }, label, view, { left: 380, top: 380, right: 420, bottom: 420 }), api.labelPosition({ x: 418, y: 382 }, label, view)), 'A label clear of its place moves.');
-  // Swept over places of every size about the view, the pointer on each: always in the view, and on
-  // its place only where none of the four sides has room.
+  // The zoo beside its file at 1920 x 1080, framed to the height the masthead and the bars leave: 12 px
+  // above it the label ran under the masthead's chapters (at 30), as it did at 43% of the places on the two
+  // sea islands over sixteen desktop sizes; right under the masthead it lies 22 px deep on the zoo's box,
+  // whose top is 50 px of air over its trees.
+  assert(masthead > 0, 'The label check cannot find the masthead\'s height in globals.css.');
+  {
+    const zoo = { left: 146, top: 99, right: 1282, bottom: 981 },
+      at = api.labelPosition({ x: 714, y: 540 }, label, { width: 1444, height: 1018 }, zoo);
+    assert(same(at, { x: 732, y: masthead }), `Over the zoo beside its file at 1920 x 1080 the label goes to ${at.x}, ${at.y}, not right under the masthead above it.`);
+  }
+  // Swept over places of every size about the view, the pointer on each: a label that must leave its
+  // place is always in the view and under the masthead, and on its place only where none of the four
+  // sides has room, there as little deep as any side allows.
   let swept = 0;
   for (const [vw, vh] of [[964, 900], [1440, 900], [804, 800], [375, 667]])
     for (let l = -40; l < vw; l += vw / 9)
@@ -502,15 +518,18 @@ assert(
             pointer = { x: Math.min(vw - 1, Math.max(1, (s.left + s.right) / 2)), y: Math.min(vh - 1, Math.max(1, (s.top + s.bottom) / 2)) },
             at = api.labelPosition(pointer, label, v),
             p = api.labelPosition(pointer, label, v, s),
-            room = [
-              { x: s.right + 12, y: at.y },
+            level = Math.max(at.y, masthead),
+            sides = [
+              { x: s.right + 12, y: level },
               { x: at.x, y: s.bottom + 12 },
-              { x: s.left - 12 - label.width, y: at.y },
+              { x: s.left - 12 - label.width, y: level },
               { x: at.x, y: s.top - 12 - label.height },
-            ].find((q) => inside(q, v));
+            ],
+            room = sides.find((q) => inside(q, v)),
+            least = Math.min(...sides.map((q) => depth({ x: Math.max(10, Math.min(q.x, v.width - label.width - 10)), y: Math.max(masthead, Math.min(q.y, v.height - label.height - 10)) }, s)));
           swept++;
-          assert(inside(p, v) || (p.x === at.x && p.y === at.y), `A label for a place at ${s.left}, ${s.top} in a ${vw} x ${vh} view leaves the view.`);
-          assert(covers(at, s) ? (room ? !covers(p, s) && p.x === room.x && p.y === room.y : p.x === at.x && p.y === at.y) : p.x === at.x && p.y === at.y, `A label for a place at ${s.left}, ${s.top} (${w} x ${h}) in a ${vw} x ${vh} view lands at ${p.x}, ${p.y}.`);
+          assert(inside(p, v) || same(p, at), `A label for a place at ${s.left}, ${s.top} in a ${vw} x ${vh} view leaves the view, or runs under the masthead.`);
+          assert(!covers(at, s) ? same(p, at) : room ? same(p, room) : least < depth(at, s) ? depth(p, s) === least : same(p, at), `A label for a place at ${s.left}, ${s.top} (${w} x ${h}) in a ${vw} x ${vh} view lands at ${p.x}, ${p.y}.`);
         }
   // Through the scene's own hover (updateHover, subjectBox) on the toy town: in City mode no label lands
   // on its place, beside the file or not; on the reading page every label is where the pointer puts it.

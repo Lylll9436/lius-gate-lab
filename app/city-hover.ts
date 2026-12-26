@@ -40,10 +40,12 @@ export type ScreenBox = { left: number; top: number; right: number; bottom: numb
  * Where the floating label goes (its top left, px in the stage): up and right of the pointer, to its
  * left at the view's right edge and below it at the top, `pad` inside the view. Given the place it
  * names as a box on screen (`subject`: City mode), a label that would cover it moves beside it
- * instead, `beside` clear, the first way it fits in the view: right of it, below it, left of it, then
- * above it, each in line with where the pointer put it. Only a place with no room beside it (one
- * filling the view) keeps the pointer's place. In City mode's overview the label (and the caption's
- * chip, now hidden there) covered half of the sky island's villa.
+ * instead, `beside` clear, the first way it fits in the view, under the masthead: right of it, below
+ * it, left of it, then above it, each in line with where the pointer put it. Where it fits no way (an
+ * island beside its file fills the height of most laptops' windows), it is moved into the view on the
+ * side where it then lies least deep on the place; one filling the view keeps the pointer's place. In
+ * City mode's overview the label (and the caption's chip, now hidden there) covered half of the sky
+ * island's villa.
  */
 export function labelPosition(
   pointer: { x: number; y: number },
@@ -53,7 +55,9 @@ export function labelPosition(
 ) {
   const gap = 18,
     pad = 10,
-    beside = 12;
+    beside = 12,
+    // City mode's masthead (globals.css's --masthead): a label above an island ran under its chapters.
+    masthead = 64;
   let x = pointer.x + gap,
     y = pointer.y - label.height - gap;
   if (x + label.width > view.width - pad) x = pointer.x - label.width - gap;
@@ -76,17 +80,30 @@ export function labelPosition(
     at.y + label.height <= subject.top
   )
     return at;
-  const fits = (p: { x: number; y: number }) =>
-    p.x >= pad &&
-    p.y >= pad &&
-    p.x + label.width <= view.width - pad &&
-    p.y + label.height <= view.height - pad;
-  return (
-    [
-      { x: subject.right + beside, y: at.y },
+  type Spot = typeof at;
+  const level = Math.max(at.y, masthead),
+    sides: Spot[] = [
+      { x: subject.right + beside, y: level },
       { x: at.x, y: subject.bottom + beside },
-      { x: subject.left - beside - label.width, y: at.y },
+      { x: subject.left - beside - label.width, y: level },
       { x: at.x, y: subject.top - beside - label.height },
-    ].find(fits) ?? at
+    ],
+    intoView = (p: Spot): Spot => ({
+      x: Math.max(pad, Math.min(p.x, view.width - label.width - pad)),
+      y: Math.max(masthead, Math.min(p.y, view.height - label.height - pad)),
+    }),
+    fits = (p: Spot) => intoView(p).x === p.x && intoView(p).y === p.y,
+    // How deep a label there lies on the place, the shorter way (wholly on it: its own height).
+    depth = (p: Spot) =>
+      Math.max(
+        0,
+        Math.min(
+          Math.min(p.x + label.width, subject.right) - Math.max(p.x, subject.left),
+          Math.min(p.y + label.height, subject.bottom) - Math.max(p.y, subject.top),
+        ),
+      );
+  return (
+    sides.find(fits) ??
+    sides.map(intoView).reduce((best, p) => (depth(p) < depth(best) ? p : best), at)
   );
 }
