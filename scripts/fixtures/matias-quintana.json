@@ -5,8 +5,8 @@
     "zh": "Matias Quintana"
   },
   "summary": {
-    "en": "Founder and director of CUY Lab (Computational Urban Systems Lab). He joins the Singapore Management University in January 2027. His research brings together urban data science, human-building interaction and street-level imagery, to support bidirectional digital twins and data-driven urban planning.",
-    "zh": "CUY Lab（Computational Urban Systems Lab）的创立者和负责人，2027 年 1 月加入新加坡管理大学。他的研究把城市数据科学、人与建筑交互（human-building interaction）和街景影像结合起来，支持双向数字孪生（bidirectional digital twins）与数据驱动的城市规划。"
+    "en": "Founder and director of CUY Lab (Computational Urban Systems Lab), at the Singapore Management University from January 2027. His research brings together urban data science, human-building interaction and street-level imagery, to support bidirectional digital twins and data-driven urban planning.",
+    "zh": "CUY Lab（Computational Urban Systems Lab）的创立者和负责人，2027 年 1 月起任教于新加坡管理大学。他的研究把城市数据科学、人与建筑交互（human-building interaction）和街景影像结合起来，支持双向数字孪生（bidirectional digital twins）与数据驱动的城市规划。"
   },
   "visibility": "published",
   "order": 2,
@@ -30,16 +30,16 @@
       "zh": "Computational Urban Systems Lab"
     },
     "intro": {
-      "en": "CUY Lab describes itself as “a research group at the Singapore Management University” whose “focus is human-centric urban informatics”: it develops software, datasets and AI solutions that put together different dimensions of cities, to better quantify and understand how people experience them.",
-      "zh": "CUY Lab 用“a research group at the Singapore Management University”（新加坡管理大学的一个研究团队）来介绍自己，关注的是“human-centric urban informatics”（以人为本的城市信息学）：它开发软件、数据集和 AI 解决方案，把城市的不同维度放到一起，更好地量化和理解人们如何体验城市。"
+      "en": "CUY Lab, based at the College of Integrative Studies of the Singapore Management University, works on “technical and engineering solutions to urban challenges with a human-centric lens”: it develops software, datasets and AI solutions that put together different dimensions of cities, to better quantify and understand how people experience them.",
+      "zh": "CUY Lab 设在新加坡管理大学的 College of Integrative Studies，专注于“technical and engineering solutions to urban challenges with a human-centric lens”（以人为本，用技术和工程手段应对城市面临的挑战）：它开发软件、数据集和 AI 解决方案，整合城市的不同维度，更好地量化和理解人们如何体验城市。"
     },
     "lead": {
       "en": "CUY Lab was established by Matias Quintana, who directs it.",
       "zh": "CUY Lab 由 Matias Quintana 创立并领导。"
     },
     "summary": {
-      "en": "CUY Lab describes itself as “a research group at the Singapore Management University” whose “focus is human-centric urban informatics”: it develops software, datasets and AI solutions that put together different dimensions of cities, to better quantify and understand how people experience them. Its work focuses on technical and engineering solutions to urban challenges. The name CUY comes from “Computational Urban sYstems” and is pronounced koo-EE; cuy is also the word for guinea pig in Spanish, a homage to its founder’s home country, Peru.",
-      "zh": "CUY Lab 用“a research group at the Singapore Management University”（新加坡管理大学的一个研究团队）来介绍自己，关注的是“human-centric urban informatics”（以人为本的城市信息学）：它开发软件、数据集和 AI 解决方案，把城市的不同维度放到一起，更好地量化和理解人们如何体验城市。它的工作侧重用技术与工程的办法应对城市面临的挑战。CUY 这个名字取自“Computational Urban sYstems”，读作 koo-EE；cuy 在西班牙语里也是豚鼠的意思，以此向创立者的家乡秘鲁致意。"
+      "en": "CUY Lab, based at the College of Integrative Studies of the Singapore Management University, works on “technical and engineering solutions to urban challenges with a human-centric lens”: it develops software, datasets and AI solutions that put together different dimensions of cities, to better quantify and understand how people experience them. The name CUY comes from “Computational Urban sYstems” and is pronounced koo-EE. Cuy is also Spanish for guinea pig: the name is a homage to Peru, its founder’s home country.",
+      "zh": "CUY Lab 设在新加坡管理大学的 College of Integrative Studies，专注于“technical and engineering solutions to urban challenges with a human-centric lens”（以人为本，用技术和工程手段应对城市面临的挑战）：它开发软件、数据集和 AI 解决方案，整合城市的不同维度，更好地量化和理解人们如何体验城市。CUY 这个名字取自“Computational Urban sYstems”，读作 koo-EE。cuy 在西班牙语里又是豚鼠的意思，取这个名字，也是向创立者的祖国秘鲁致敬。"
     },
     "connection": {
       "en": "UAL’s people page lists Matias Quintana as a Research Fellow and Pengyuan Liu, the supervisor of Liu’s Gate, among its alumni, as a Research Fellow. In February 2026 Matias gave a presentation at the University of Glasgow.",
@@ -60,8 +60,8 @@
         "zh": "经历"
       },
       "body": {
-        "en": "Born and raised in Peru, he holds a BSc in Electronic Engineering from the Pontifical Catholic University of Peru (2014), a Master of Information System Management from Carnegie Mellon University (2016) and a PhD in Engineering from the National University of Singapore (2022). He joins the College of Integrative Studies at the Singapore Management University in January 2027. Until then he is a Postdoctoral Researcher and Module Coordinator at the Singapore-ETH Centre, and is also part of UAL.",
-        "zh": "他在秘鲁出生、长大，先后获得秘鲁天主教大学（Pontifical Catholic University of Peru）的电子工程学士学位（BSc in Electronic Engineering，2014 年）、卡内基梅隆大学（Carnegie Mellon University）的信息系统管理硕士学位（Master of Information System Management，2016 年）和新加坡国立大学的工程学博士学位（PhD in Engineering，2022 年）。2027 年 1 月，他将加入新加坡管理大学的 College of Integrative Studies；在那之前，他是 Singapore-ETH Centre 的博士后研究员（Postdoctoral Researcher）兼模块协调人（Module Coordinator），也是 UAL 的一员。"
+        "en": "Born and raised in Peru, he holds a BSc in Electronic Engineering from the Pontifical Catholic University of Peru (2014), a Master of Information Systems Management from Carnegie Mellon University (2016) and a PhD in Engineering from the National University of Singapore (2022). From 2023 to 2026 he worked at the Singapore-ETH Centre, as a Postdoctoral Researcher and Module Coordinator; from January 2027 he works at the College of Integrative Studies of the Singapore Management University. He is also part of UAL.",
+        "zh": "他在秘鲁出生、长大，先后获得秘鲁天主教大学（Pontifical Catholic University of Peru）的电子工程学士学位（BSc in Electronic Engineering，2014 年）、卡内基梅隆大学（Carnegie Mellon University）的信息系统管理硕士学位（Master of Information Systems Management，2016 年）和新加坡国立大学的工程学博士学位（PhD in Engineering，2022 年）。2023 至 2026 年，他在 Singapore-ETH Centre 任博士后研究员（Postdoctoral Researcher）兼模块协调人（Module Coordinator）；2027 年 1 月起，任教于新加坡管理大学的 College of Integrative Studies。他也是 UAL 的一员。"
       }
     },
     {
@@ -70,8 +70,8 @@
         "zh": "研究"
       },
       "body": {
-        "en": "He works on urban data science, human-building interaction and street-level imagery, and is also interested in human perception, agent-based modelling and crowdsourced data. Among his projects are Cozie, a smartwatch app that asks people how they feel; Global Streetscapes, a dataset of 10 million street-level images from 688 cities; and SPECS, a dataset on how people of different demographics and personalities perceive street views.",
-        "zh": "他研究城市数据科学、人与建筑交互和街景影像，也关注人的感知（human perception）、智能体建模（agent-based modelling）和众包数据（crowdsourced data）。他的项目包括 Cozie，一款询问人们感受如何的智能手表应用；Global Streetscapes，一个收录 688 座城市、1000 万张街景影像的数据集；以及 SPECS，一个关于不同人口特征和个性的人如何感知街景的数据集。"
+        "en": "He works on urban data science, GeoAI, human-building interaction and street-level imagery, and is also interested in human perception, agent-based modelling and crowdsourced data. He led SPECS, a survey of 1,000 people in five countries on how demographics and personality shape the way people see streets. Other projects of his are Cozie, a smartwatch app that asks people, moment by moment, how comfortable they find the heat, sound and light around them, and Global Streetscapes, a dataset of 10 million street-level images from 688 cities.",
+        "zh": "他研究城市数据科学、GeoAI、人与建筑交互和街景影像，也关注人的感知（human perception）、智能体建模（agent-based modelling）和众包数据（crowdsourced data）。他主持了 SPECS：这项调查询问了五个国家的 1000 人，研究人口统计特征和人格特质如何影响人们对街景的感知。他参与的项目还有 Cozie，一款智能手表应用，随时询问佩戴者对周围冷热、声音和光线的感受；以及 Global Streetscapes，一个收录 688 座城市、1000 万张街景影像的数据集。"
       }
     }
   ],
