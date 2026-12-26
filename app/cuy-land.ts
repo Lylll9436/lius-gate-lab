@@ -1302,43 +1302,42 @@ export function createCuyLand(ctx: TownContext) {
         }
     }
   }
-  /** Wind ripples on the desert: low crescents in a drift or two, their crests catching the light and their lee sides in the shade, dying out at their ends. (Little paler than the sand themselves, or they shine out of a cactus's shadow; and none west of the pool, where there was room for three or four short strokes only, which read as scratches.) */
+  /** Wind ripples on the desert: low crescents in one long drift, their crests catching the light and their lee sides in the shade, dying out at their ends. (Little paler than the sand themselves, or they shine out of a cactus's shadow; and none west of the pool or behind the gate's wing, where there was room for three or four short strokes only, which read as scratches.) */
   function* ripples(sand: Sheet): Steps {
     const base = CUY_GROUND.desert,
       [crest, lee] = [rgb(L.ripple[0]), rgb(L.ripple[1])],
       clear = (x: number, z: number) => C.coast(x, z).inland > 0.2 && C.pool(x, z) > 1.0 && C.costaWalk(x, z) > 0.12 && C.paving(x, z) > 0.12 && C.channels(x, z) > 0.4 && C.hub(x, z) > 0.05 && axisSide(x, z) < -0.85;
-    // Each drift: its middle, how long its ripples run, how many, and their turn.
-    for (const [cx, cz, long, count, turn] of [[-2.7, 6.0, 2.5, 6, 0.3], [0.75, 6.75, 1.5, 4, 0.5]] as const) {
-      for (let k = 0; k < count; k++) {
-        const v0 = (k - (count - 1) / 2) * 0.33,
-          half = (long / 2) * (1 - 0.32 * abs((k - (count - 1) / 2) / count) - 0.2 * hash(k * 3.1 + cx)),
-          off = (hash(k * 7.7 + cz) - 0.5) * 0.5,
-          n = 7;
-        let run: number[][] = [];
-        for (let i = 0; i <= n; i++) {
-          const u = -half + (2 * half * i) / n,
-            v = v0 + 0.11 * cos(u * 1.7 + cx + k * 0.35) + 0.04 * sin(u * 3.9 + cz + k * 0.6),
-            swell = sin((PI * i) / n) ** 0.7,
-            at = (d: number): XZ => [cx + (u + off) * cos(turn) - (v + d) * sin(turn), cz + (u + off) * sin(turn) + (v + d) * cos(turn)],
-            [mx, mz] = at(0);
-          if (!clear(mx, mz)) {
-            sand.skin(run);
-            run = [];
-            continue;
-          }
-          run.push(
-            ([[-0.13, 0.004, -0.3, 0], [0, 0.036, 0, 1], [0.06, 0.022, 1.1, 2], [0.14, 0.004, 0.35, 3]] as const).map(([d, h, lean, part]) => {
-              const [x, z] = at(d * swell),
-                ground = base(x, z),
-                c = part === 1 ? mix(ground, crest, 0.45 * swell) : part === 2 ? mix(ground, lee, 0.75 * swell) : ground;
-              return sand.at(x, C.dome(x, z) + 0.004 + (h - 0.004) * swell, z, -sin(turn) * lean, 1, cos(turn) * lean, c);
-            }),
-          );
+    // The drift: its middle, how long its ripples run, how many, and their turn.
+    const [cx, cz, long, count, turn] = [-2.7, 6.0, 2.5, 6, 0.3];
+    for (let k = 0; k < count; k++) {
+      const v0 = (k - (count - 1) / 2) * 0.33,
+        half = (long / 2) * (1 - 0.32 * abs((k - (count - 1) / 2) / count) - 0.2 * hash(k * 3.1 + cx)),
+        off = (hash(k * 7.7 + cz) - 0.5) * 0.5,
+        n = 7;
+      let run: number[][] = [];
+      for (let i = 0; i <= n; i++) {
+        const u = -half + (2 * half * i) / n,
+          v = v0 + 0.11 * cos(u * 1.7 + cx + k * 0.35) + 0.04 * sin(u * 3.9 + cz + k * 0.6),
+          swell = sin((PI * i) / n) ** 0.7,
+          at = (d: number): XZ => [cx + (u + off) * cos(turn) - (v + d) * sin(turn), cz + (u + off) * sin(turn) + (v + d) * cos(turn)],
+          [mx, mz] = at(0);
+        if (!clear(mx, mz)) {
+          sand.skin(run);
+          run = [];
+          continue;
         }
-        sand.skin(run);
+        run.push(
+          ([[-0.13, 0.004, -0.3, 0], [0, 0.036, 0, 1], [0.06, 0.022, 1.1, 2], [0.14, 0.004, 0.35, 3]] as const).map(([d, h, lean, part]) => {
+            const [x, z] = at(d * swell),
+              ground = base(x, z),
+              c = part === 1 ? mix(ground, crest, 0.45 * swell) : part === 2 ? mix(ground, lee, 0.75 * swell) : ground;
+            return sand.at(x, C.dome(x, z) + 0.004 + (h - 0.004) * swell, z, -sin(turn) * lean, 1, cos(turn) * lean, c);
+          }),
+        );
       }
-      yield;
+      sand.skin(run);
     }
+    yield;
   }
   /** The green of the lomas under their flowers: the desert greened along the drift, fading to its own tone all round. */
   function lomas(sand: Sheet) {
