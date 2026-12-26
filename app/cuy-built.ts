@@ -37,15 +37,22 @@ function onLine(line: XZ[], t: number) {
 /* ------------------------------------------------------------------ */
 /** Where the wash's up scallop has faded out (city-materials' WASH_SHAPE, as town-tropic's POOL_EDGE). */
 const POOL_EDGE = 0.85;
-/** The lamps' pools: the tropic island's (TROPIC_LAMPS.pool), a little wider on open ground; the pair at the gate light the whole threshold between them and the jetty's first boards, the cuys' own pair of lanterns a smaller one. They lie `lift` over the ground: over all that is laid on it, the kerbs and the sand's ripples too. */
-const ZOO_POOL = { r: 1.15, gate: 1.4, small: 0.72, strength: 0.42, lift: 0.045 };
-/** Every pool: where it lies and how far it reaches (cuy-plan's LAMPS, the house's front door, and the foot of the cuys' ramp, where cuy-town stands its two lanterns). */
-const lights = (): [number, number, number][] => [...C.LAMPS.map(([x, z], k): [number, number, number] => [x, z, C.byTheGate(k) ? ZOO_POOL.gate : ZOO_POOL.r]), [DOOR_LIGHT.x, DOOR_LIGHT.z, ZOO_POOL.r], [...C.polar(C.TOWN.ramp.phi, C.SIERRA.r1 - 0.92), ZOO_POOL.small]];
+/**
+ * The lamps' pools, how far each reaches and how strong it is: the tropic island's (TROPIC_LAMPS.pool), a little wider on open
+ * ground; the pair at the gate light the whole threshold between them, each little more than half as strongly, for at night the way
+ * in comes third, after the house and the cuys' town; the cuys' own pair of lanterns a smaller one.
+ */
+const ZOO_POOL: Record<'open' | 'gate' | 'small', P2> = { open: [1.15, 0.42], gate: [1.4, 0.24], small: [0.72, 0.42] };
+/** Every pool: where it lies, how far it reaches and how strong it is (cuy-plan's LAMPS, the house's front door, and the foot of the cuys' ramp, where cuy-town stands its two lanterns). */
+const lights = (): [...XZ, ...P2][] => [...C.LAMPS.map((at, k): [...XZ, ...P2] => [...at, ...(C.byTheGate(k) ? ZOO_POOL.gate : ZOO_POOL.open)]), [DOOR_LIGHT.x, DOOR_LIGHT.z, ...ZOO_POOL.open], [...C.polar(C.TOWN.ramp.phi, C.SIERRA.r1 - 0.92), ...ZOO_POOL.small]];
 /** The nearest light's on a place of the ground, as batch()'s aWash has it. */
 const lampLight = (all = lights()) => (x: number, _y: number, z: number) => {
-  let d = 1;
-  for (const [lx, lz, r] of all) d = min(d, hypot(x - lx, z - lz) / r);
-  return [ZOO_POOL.strength, 0, WASH_PEAK + (POOL_EDGE - WASH_PEAK) * d, -1];
+  let [d, strength] = [Infinity, 0];
+  for (const [lx, lz, r, its] of all) {
+    const near = hypot(x - lx, z - lz) / r;
+    if (near < d) [d, strength] = [near, its];
+  }
+  return [strength, 0, WASH_PEAK + (POOL_EDGE - WASH_PEAK) * min(1, d), -1];
 };
 /** The same lamps' light on what stands by them (the gate's piers): by how near its flame is, and how far a face is turned to it. */
 const flameLight = (x: number, y: number, z: number, [a, b, c]: V3) => {
@@ -60,7 +67,7 @@ const flameLight = (x: number, y: number, z: number, [a, b, c]: V3) => {
   return [FLAME.strength * s, 0, u, -1];
 };
 /** The lamps' flames: how high over the ground, how far their light goes on what stands by them, and how strong it is. */
-const FLAME = { up: 0.69, far: 2.3, strength: 0.5 };
+const FLAME = { up: 0.69, far: 2.3, strength: 0.35 };
 /**
  * The sky's light on open ground as the page draws it (linear; red, green, blue): at night, by the sun as it goes down, and how it
  * falls from the one to the other (a power of what is left of the day). The lamps' light on the ground is worked out as a share of it.
@@ -69,13 +76,15 @@ const SKY_LIGHT = [[0.144, 1.38, 1.3], [0.177, 0.95, 1], [0.225, 0.77, 0.65]];
 /**
  * A lamp's light on the ground: whatever is drawn there, made as much lighter as the lamp's light adds to the sky's (the shape
  * is the town's wall wash, laid flat; uv is the way out from the lamp, 1 at the pool's edge). So it is light on the ground's own
- * colour, never a glow over it, and every joint, kerb, flag and ripple in it stays.
+ * colour, never a glow over it, and every joint, kerb, flag and ripple in it stays. It lies on the ground or a little under it, and in
+ * depth it counts as standing 0.07 over where it lies: over all that is laid there, the kerbs and the ripples too, and yet only to the line
+ * where a wall or a floor begins.
  */
 const poolLight = () =>
   new T.ShaderMaterial({
     uniforms: { light: { value: new T.Color(0, 0, 0) } },
-    vertexShader: 'varying vec2 vOut;void main(){vOut=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `uniform vec3 light;varying vec2 vOut;void main(){float u=${WASH_PEAK}+${POOL_EDGE - WASH_PEAK}*length(vOut);gl_FragColor=vec4(light*(1.-smoothstep(.2,${POOL_EDGE},u))*(.5+.5/(1.+3.*u)),1.);}`,
+    vertexShader: 'attribute float strength;varying vec3 vOut;void main(){vOut=vec3(uv,strength);vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;p.z+=.07/viewMatrix[1].z;p=projectionMatrix*p;gl_Position.z=p.z/p.w*gl_Position.w;}',
+    fragmentShader: `uniform vec3 light;varying vec3 vOut;void main(){float u=${WASH_PEAK}+${POOL_EDGE - WASH_PEAK}*length(vOut.xy);gl_FragColor=vec4(light*vOut.z*(1.-smoothstep(.2,${POOL_EDGE},u))*(.5+.5/(1.+3.*u)),1.);}`,
     transparent: true,
     depthWrite: false,
     blending: T.CustomBlending,
@@ -339,21 +348,25 @@ export function createCuyBuilt(ctx: TownContext) {
       frustum(p.at(x, y - 0.1, hang(x, y)), 0, 0.066, 0.066, 0.108, 0.079, 0.05, tone(W.cream, 0.92));
     }
   }
+  /** How far down the gate's axis the low wall on one side of it stands, `out` from the axis: it curves back along the turf's edge. */
+  const wingAt = (side: number, out: number) => C.ARRIVAL.gate - (side < 0 ? 0.003 : 0.011) * ((out - 1.6) / 0.17) ** 2;
   /** Low dry-stone walls from the gate along the turf's edge, either side: the zoo's front. */
   function wings(p: Pen) {
     for (const s of [-1, 1]) {
       const line = Array.from({ length: 9 }, (_, k): XZ => {
-        const q = k * 1.5;
-        return C.onAxis(C.ARRIVAL.gate - 0.007 * q * q + (s < 0 ? 0.004 : -0.004) * q * q, s * (1.6 + q * 0.17));
+        const out = 1.6 + k * 0.255;
+        return C.onAxis(wingAt(s, out), s * out);
       });
       lowWall(p, line, { pitch: 0.46, low: -0.16, high: 0.25, half: 0.165, seed: 40 + s, under: 0.06 });
       lowWall(p, line, { pitch: 0.38, low: 0.24, high: 0.45, half: 0.145, seed: 47 + s });
     }
   }
+  /** The jetty's boards where they begin, before the gate: from there they rise a little. */
+  const JETTY_HEAD = 0.24;
   function jetty(timber: Pen, masonry: Pen) {
     const A = C.ARRIVAL,
       [a, b] = [C.onAxis(A.deck0), C.onAxis(A.deck1)],
-      walk = (t: number) => 0.24 + 0.06 * min(1, t * 3);
+      walk = (t: number) => JETTY_HEAD + 0.06 * min(1, t * 3);
     boards(timber.lit(lampLight()), [a, b], A.half, walk, { pitch: 0.235, thick: 0.1, tones: [W.timber, '#a87d55', '#b98e64'], seed: 3, lids: [0, 0.33, 1] });
     const long = A.deck1 - A.deck0,
       [mx, mz] = C.onAxis((A.deck0 + A.deck1) / 2),
@@ -659,57 +672,85 @@ export function createCuyBuilt(ctx: TownContext) {
     });
   }
   /**
-   * The lamps' pools on the ground at night: round each lamp a fan a hair over the ground, on into the foot of a wall that stands in it and as far as the edge of a terrace, that lights what is under it. By day it is not drawn at all.
-   * The pair at the gate stand where the sand falls away from the path: their fans lie a little higher, their middle corners nearer the lamp; and they end along the jetty's first boards (a corner more on each of its own), which have the light on themselves.
+   * The lamps' pools on the ground at night: round each lamp a fan, from its stone foot out, on into the foot of a wall that stands in it and as far as the edge of a terrace, that lights what is on it. By day it is not drawn at all.
+   * The pair at the gate stand among things that have the lamps' light on themselves: their fans end at the piers and the low walls, and at the walk's kerb. The walk between them has a strip of its own from each, as even as its flags, up to the jetty's boards.
    */
   function* pools(g: T.Object3D): Steps {
-    const [pos, uv, n]: [number[], number[], number] = [[], [], 16],
+    const [pos, uv, strengths, n]: [number[], number[], number[], number] = [[], [], [], 16],
       wide = 1 / cos(PI / n),
-      { deck0, deck1, half } = C.ARRIVAL,
-      deck = C.box(...C.onAxis((deck0 + deck1) / 2), 2 * half, deck1 - deck0, C.AXIS),
-      heads = [C.onAxis(deck0, -half), C.onAxis(deck0, half)];
-    for (const [lx, lz, reach] of lights()) {
-      const atGate = reach > ZOO_POOL.r,
-        [mid, lift] = atGate ? [0.3, 0.06] : [0.45, ZOO_POOL.lift],
-        ways = Array.from({ length: n }, (_, k) => (k / n) * 2 * PI);
-      if (atGate) ways.push(...heads.map(([x, z]) => (atan2(x - lx, z - lz) + 2 * PI) % (2 * PI)));
-      const spokes = ways.sort((a, b) => a - b).map((way) => {
-        const [dx, dz] = [sin(way), cos(way)];
-        let y = groundAt(lx, lz),
-          out = 0;
-        // (By a hand's breadth at a time: up a wall's foot the fan goes on level, and the wall hides the rest of it; at an edge it ends.)
-        const at = [y];
-        for (let r = 0.1; r < wide * reach + 0.05; r += 0.1) {
-          const h = groundAt(lx + dx * r, lz + dz * r);
-          if (h < y - 0.1) break;
-          if (h < y + 0.1) y = h;
-          at.push(y);
-          out = r;
-        }
-        let last = min(out, wide * reach);
-        while (deck(lx + dx * last, lz + dz * last) < 0) last -= 0.01;
-        return [mid, 1].map((f): V3 => [lx + dx * last * f, at[Math.round((last * f) / 0.1)] + lift, lz + dz * last * f]);
-      });
-      const middle: V3 = [lx, groundAt(lx, lz) + lift, lz],
+      { gate, deck0 } = C.ARRIVAL,
+      // The walk's kerb, and the piers' faces and their outer corners, where their stones swell out furthest.
+      [kerb, front, end] = [0.665, gate + 0.41, 1.56],
+      shut = (x: number, z: number) => {
+        const [t, s] = C.offAxis(x, z),
+          out = abs(s);
+        return out < kerb || t < (out < end ? front : wingAt(s, out) + 0.165);
+      };
+    for (const [k, [lx, lz, reach, strength]] of lights().entries()) {
+      const lamp = k < C.LAMPS.length,
+        atGate = C.byTheGate(k),
+        under = atGate ? 0 : 0.025,
+        turn = lamp ? C.lampTurn(k) : 0,
+        ways = Array.from({ length: n }, (_, i) => turn + (i / n) * 2 * PI),
         face = (...corners: V3[]) => {
           for (const [x, y, z] of corners) {
             pos.push(x, y, z);
             uv.push((x - lx) / reach, (z - lz) / reach);
+            strengths.push(strength);
           }
         };
-      spokes.forEach(([a, b], k) => {
-        const [c, d] = spokes[(k + 1) % spokes.length];
-        face(middle, a, c);
-        face(a, b, d);
-        face(a, d, c);
+      if (atGate)
+        for (const [t, out] of [[front, kerb], [front, end - 0.01], [wingAt(k ? 1 : -1, 2.15) + 0.165, 2.15]]) {
+          const [x, z] = C.onAxis(t, k ? out : -out);
+          ways.push(atan2(x - lx, z - lz));
+        }
+      const spokes = ways.map((way) => (way + 4 * PI) % (2 * PI)).sort((a, b) => a - b).map((way) => {
+        const [dx, dz] = [sin(way), cos(way)],
+          foot = lamp ? 0.131 / max(abs(cos(way - turn)), abs(sin(way - turn))) : 0,
+          level = [groundAt(lx, lz)];
+        // (By a hand's breadth at a time: up a wall's foot the fan goes on level, and the wall hides the rest of it; at an edge it ends.)
+        for (let r = 0.1; r < wide * reach + 0.05; r += 0.1) {
+          const [was, h] = [level[level.length - 1], groundAt(lx + dx * r, lz + dz * r)];
+          if (h < was - 0.1) break;
+          level.push(h < was + 0.1 ? h : was);
+        }
+        let last = min(0.1 * (level.length - 1), wide * reach);
+        if (atGate) for (let r = foot; r < last; r += 0.002) if (shut(lx + dx * r, lz + dz * r)) last = r;
+        return [foot, foot + 0.4 * (last - foot), last].map((r): V3 => {
+          const [x, z] = [lx + dx * r, lz + dz * r],
+            [h, even] = [groundAt(x, z), level[Math.round(r / 0.1)]],
+            [t, s] = C.offAxis(x, z),
+            // (Beside the walk the ground is laid lower than the walk is.)
+            dip = atGate ? 0.05 * max(0, 1 - max(0, abs(s) - kerb, t - deck0) / 0.4) : 0;
+          return [x, (abs(h - even) < 0.1 ? h : even) - under - dip, z];
+        });
       });
+      spokes.forEach(([a, b, c], i) => {
+        const [d, e, f] = spokes[(i + 1) % spokes.length];
+        face(a, b, e);
+        if (lamp) face(a, e, d);
+        face(b, c, f);
+        face(b, f, e);
+      });
+      if (atGate) {
+        // (Its last edge is the boards' own, as high as they are: it lights none of them.)
+        const rows = [gate - 0.45, front, deck0 + 0.004].map((t, i) => [0.01 - kerb, kerb - 0.01].map((s): V3 => {
+          const [x, z] = C.onAxis(t, s);
+          return [x, i < 2 ? groundAt(...C.onAxis(t)) : JETTY_HEAD, z];
+        }));
+        for (const i of [0, 1]) {
+          const [[a, d], [b, c]] = [rows[i], rows[i + 1]];
+          face(a, b, c);
+          face(a, c, d);
+        }
+      }
       yield;
     }
     const light = poolLight(),
-      fans = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(pos, 3)).setAttribute('uv', new T.Float32BufferAttribute(uv, 2)),
+      fans = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(pos, 3)).setAttribute('uv', new T.Float32BufferAttribute(uv, 2)).setAttribute('strength', new T.Float32BufferAttribute(strengths, 1)),
       holder = new T.Group(),
       m = new T.Mesh(fans, light),
-      lamp = washLight().multiplyScalar(ZOO_POOL.strength).toArray();
+      lamp = washLight().toArray();
     m.name = 'cuy-lamp-pools';
     holder.name = 'cuy-night';
     holder.userData.keepSeparate = true;

@@ -80,6 +80,8 @@ export const inward = (phi: number) => AXIS - phi;
 export const axial = (s: number, t: number): XZ => onAxis(-t, s);
 /** The point t along the arrival's axis, out from the plaza's middle, and `s` to its east. */
 export const onAxis = (t: number, s = 0): XZ => [PLAZA.x + t * sin(AXIS) + s * cos(AXIS), PLAZA.z + t * cos(AXIS) - s * sin(AXIS)];
+/** The other way about: how far out along that axis a place lies, and how far to its east. */
+export const offAxis = (x: number, z: number): [number, number] => [(x - PLAZA.x) * sin(AXIS) + (z - PLAZA.z) * cos(AXIS), (x - PLAZA.x) * cos(AXIS) - (z - PLAZA.z) * sin(AXIS)];
 
 /* ---- signed distances ---- */
 export type Field = (x: number, z: number) => number;

@@ -13556,8 +13556,10 @@ let cuyReport = '';
       assert(met > 4000 && !through, `The sea shines through the zoo's jetty between its boards' ends in ${through} places of ${met}.`);
     }
     // The way in is lit at night, on the sea's side: a pair of lamps by the jetty's head light both piers of the gate, the
-    // flags between them and the jetty's first boards, each of them once, for their pools lie on the flags and end at the
-    // boards, which have that light on themselves. (One lamp stood behind a pier: the jetty and the gate were left dark.)
+    // flags between them and the jetty's first boards, each of them once, for their pools end at the piers, at the walk's
+    // kerb (the walk has a strip from each) and at the boards, which have that light on themselves. And they are the quieter
+    // ones: at night the way in comes third, after the house and the cuys' town. (One lamp stood behind a pier: the jetty and
+    // the gate were left dark. The pair as strong as the other lamps was the brightest place of the whole island.)
     {
       const { wallWash } = await load('city-materials'),
         A = C.ARRIVAL,
@@ -13577,25 +13579,38 @@ let cuyReport = '';
         piers = [-1, 1].map((side) => lit('cuy-gate', (t, s, y, out) => out > 0.9 && t > A.gate && t < A.deck0 && s * side > 0.66 && s * side < 1.5 && y > 0.3 && y < 1.4)),
         boards = lit('cuy-timber', (t, s, y, _out, up) => up > 0.9 && t > A.deck0 && t < A.deck0 + 0.6 && Math.abs(s) < A.half + 0.02 && y < 0.4),
         pools = alone.works.getObjectByName('cuy-lamp-pools'),
+        { position: spot, strength } = pools.geometry.attributes,
+        near = Array.from({ length: spot.count }, (_, k) => [C.LAMPS.some(([x, z], i) => C.byTheGate(i) && Math.hypot(spot.getX(k) - x, spot.getZ(k) - z) < 1.6), strength.getX(k)]),
+        [pair, others] = [true, false].map((its) => Math.max(...near.filter(([at]) => at === its).map(([, v]) => v))),
         look = new T.Raycaster(),
         fall = (o, [x, z]) => {
           look.set(new T.Vector3(x, 3, z), new T.Vector3(0, -1, 0));
           return look.intersectObject(o, true);
         },
         flags = [];
-      for (let t = A.gate + 0.5; t < A.deck0 + 1.4; t += 0.045)
-        for (let s = -0.5; s <= 0.5; s += 0.1) {
+      let [ground, over] = [0, 0];
+      for (let t = A.gate - 0.4; t < A.deck0 + 1.4; t += 0.045)
+        for (let s = -2.35; s <= 2.35; s += 0.1) {
           const at = C.onAxis(t, s),
-            fans = fall(pools, at);
-          if (t < A.deck0 - 0.02) {
-            const floor = fall(land, [at[0] + P.x, at[1] + P.z]).find((h) => h.object !== tide).point.y;
-            flags.push(fans.reduce((sum, h) => sum + (h.point.y > floor + 0.003 ? 0.42 * wallWash(0, 0.08 + 0.77 * h.uv.length(), 1) : 0), 0));
-          } else if (t > A.deck0 + 0.02) {
-            const board = fall(alone.works.getObjectByName('cuy-timber'), at)[0];
-            assert(!board || fans.every((h) => h.point.y < board.point.y), `The zoo's gate lamps light the jetty's boards twice, ${(t - A.deck0).toFixed(2)} down them.`);
+            out = Math.abs(s),
+            boards = t > A.deck0 + 0.02 && out < A.half - 0.02,
+            pier = out > 0.7 && out < 1.5 && Math.abs(t - A.gate) < 0.37,
+            walk = out < 0.62 && t < A.deck0 - 0.01,
+            fans = fall(pools, at),
+            name = `${(t - A.gate).toFixed(2)} down from the zoo's gate and ${s.toFixed(2)} to its side`;
+          assert(!(boards || pier) || !fans.length, `A pool of light lies on what has the lamps' light on itself, ${name}.`);
+          assert(walk ? fans.length === 2 : out < 0.7 || fans.length < 2, `${fans.length} pools of light lie on one another ${name}.`);
+          // (Drawn as if it stood 0.07 over where it lies, the light is on all that lies no higher there: seen down a slope a little less.)
+          if ((walk && (Math.round(s * 10) & 1)) || (out > 0.75 && t > A.gate + 0.45 && fans.length && ++ground % 3 === 0)) {
+            const floor = fall(land, [at[0] + P.x, at[1] + P.z]).find((h) => h.object !== tide).point.y,
+              on = fans.filter((h) => floor - h.point.y < 0.055);
+            over += on.length < fans.length;
+            if (walk && t > A.gate + 0.5) flags.push(on.reduce((sum, h) => sum + strength.getX(h.face.a) * wallWash(0, 0.08 + 0.77 * h.uv.length(), 1), 0));
           }
         }
-      assert(Math.min(...piers) > 0.25 && Math.max(...piers) < 1.3 * Math.min(...piers) && boards > 0.1 && Math.min(...flags) > 0.03, `The zoo's way in lies dark at night: ${piers.map((v) => v.toFixed(2)).join(' and ')} on the gate's piers, ${boards.toFixed(2)} on the jetty's first boards, ${Math.min(...flags).toFixed(2)} on the darkest of the flags between.`);
+      assert(ground > 300 && !over, `The ground by the zoo's gate stands up through the lamps' light in ${over} places.`);
+      assert(Math.min(...piers) > 0.15 && Math.max(...piers) < 1.3 * Math.min(...piers) && boards > 0.06 && Math.min(...flags) > 0.015, `The zoo's way in lies dark at night: ${piers.map((v) => v.toFixed(2)).join(' and ')} on the gate's piers, ${boards.toFixed(2)} on the jetty's first boards, ${Math.min(...flags).toFixed(3)} on the darkest of the flags between.`);
+      assert(pair < 0.65 * others && Math.max(...piers) < 0.3, `The lamps at the zoo's gate outshine its house at night: their pools ${pair.toFixed(2)} against ${others.toFixed(2)}, ${Math.max(...piers).toFixed(2)} on the piers.`);
       cuyReport += `; its gate lit at night from the jetty's head (${piers.map((v) => v.toFixed(2)).join(' and ')} on its piers)`;
     }
     // What the cuys' stall sells beside its greens is a heap of small potatoes in Peru's colours, each a piece
