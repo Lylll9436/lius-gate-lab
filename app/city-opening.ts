@@ -113,11 +113,11 @@ export function breathe(hurried: () => boolean): Promise<number> {
  * (other windows draw, or a weak graphics card can't keep up with the page's own frames), a canvas that
  * isn't on the page goes untold, for minutes. A round trip to that process (gl.getError) brings the answer,
  * but the page stands still until the GPU has got that far: so it is asked late, and seldom, as it may truly
- * be at work (a slow phone's first visit takes up to half a second over a program, and nearly two over the
- * studio light). Only when two asks have brought what no look had said is nothing looked at any more: what
- * comes next is asked outright as it is drawn, as it would be without all this.
+ * be at work (a slow phone's first visit takes up to half a second over a program or a draw). Only when two
+ * asks have brought what no look had said is nothing looked at any more: what comes next is asked outright
+ * as it is drawn, as it would be without all this.
  */
-const PATIENCE = { program: 600, fence: 2000 };
+const PATIENCE = 600;
 /**
  * How long the GPU is waited for (ms): all the waits that keep the town from the page together
  * (countWaits), and before and after them any time without an answer. Then, too, nothing is looked at.
@@ -135,11 +135,10 @@ export function countWaits(renderer: T.WebGLRenderer, together: boolean) {
   waits.set(renderer, { ...asks, left: left > 0 ? LONGEST_WAIT : 0, together, looked: 0 });
 }
 /** Whether a wait for the GPU is over, to be asked now and then, in a task of its own each time: `look` says yes, or it has gone on for `limit` ms, or the GPU is waited for no longer. */
-function waited(renderer: T.WebGLRenderer, what: 'program' | 'fence', look: () => boolean, limit = Infinity) {
+function waited(renderer: T.WebGLRenderer, what: 'program' | 'fence', look: () => boolean, limit = Infinity, patience = PATIENCE) {
   if (!waits.has(renderer)) countWaits(renderer, false);
   const began = performance.now();
-  // (How long it had gone unanswered when it asked, until it is clear what that brought.)
-  let asked = 0;
+  let asked = false;
   waits.get(renderer)!.looked = began;
   return () => {
     const its = waits.get(renderer)!,
@@ -149,21 +148,18 @@ function waited(renderer: T.WebGLRenderer, what: 'program' | 'fence', look: () =
     // (A long time between two looks is no waiting: the page had other work, or slept.)
     if (its.left > 0) its.left = yes && !its.together ? LONGEST_WAIT : its.left - Math.min(now - its.looked, 100);
     its.looked = now;
-    // What an ask brought: about a program, by the next look. A fence passes in the end, asked about or not:
-    // it is the ask that brought its answer if that came soon, for how long there had been none.
-    if (asked) {
-      if (yes && (what === 'program' || its.held + silent < Math.max(250, asked / 3))) its.brought++;
-      else if (what === 'program') asked = its.brought = 0;
-    }
+    // (What an ask brought about a program is seen by the next look; about a fence, some frames later.)
+    if (asked && yes) its.brought++;
+    if (what === 'program') asked = false;
     if (its.brought > 1) its.left = 0;
     if (yes || its.left <= 0 || now - began > limit) return true;
     // (Asked by whichever of the waits under way comes to it first, once for all of them; and never for
     // more than a fifth of the time.)
-    if (silent > Math.max(PATIENCE[its.brought ? 'program' : what], 4 * its.held)) {
+    if (silent > Math.max(its.brought ? PATIENCE : patience, 4 * its.held)) {
       renderer.getContext().getError();
       its.asked = performance.now();
       its.held = its.asked - now;
-      asked = silent;
+      asked = true;
     }
     return false;
   };
@@ -174,11 +170,11 @@ function waited(renderer: T.WebGLRenderer, what: 'program' | 'fence', look: () =
  * and then, in a task of its own each time: the page never blocks on it as it would in a frame drawn at
  * once.
  */
-export function gpuDone(renderer: T.WebGLRenderer, limit = 3000) {
+export function gpuDone(renderer: T.WebGLRenderer, limit = 3000, patience?: number) {
   const gl = renderer.getContext() as WebGL2RenderingContext,
     sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0),
     // (Anything but a plain "not yet": a lost context, or the one given back since, answers null.)
-    over = waited(renderer, 'fence', () => !sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.UNSIGNALED, limit);
+    over = waited(renderer, 'fence', () => !sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.UNSIGNALED, limit, patience);
   let done = false;
   gl.flush();
   return () => {
@@ -195,8 +191,8 @@ export function gpuDone(renderer: T.WebGLRenderer, limit = 3000) {
  * otherwise hold the page up until it is through with all it has: on a first visit, when it makes its
  * pipelines at each first draw, for as long as a second.
  */
-export function* gpuThrough(renderer: T.WebGLRenderer, limit?: number): Steps {
-  const through = gpuDone(renderer, limit);
+export function* gpuThrough(renderer: T.WebGLRenderer, limit?: number, patience?: number): Steps {
+  const through = gpuDone(renderer, limit, patience);
   while (!through()) yield WAITING;
 }
 
@@ -488,7 +484,8 @@ export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: n
 
   yield* programsReady(renderer, false, first);
   if (!lost()) bake();
-  yield* gpuThrough(renderer);
+  // (The one long task here: a slow phone's first visit takes nearly two seconds over it.)
+  yield* gpuThrough(renderer, 3000, 2000);
   // A shadow drawn, a plain stone box's: three stays with the program of the first it draws, and one with
   // a picture on it would take another.
   const plain = new T.Mesh(depth.geometry, library.material('#ffffff', 'stone'));
