@@ -789,6 +789,76 @@ for (const [name, press, shown] of [
     await it.leaves();
     return 'there';
   });
+// Whatever is pressed on an Inspect, page and town agree on whether it is over: on one that still waits for
+// its island (it opens once that stands, unless it was left), and on an open one.
+const presses = [
+  (ctl) => ctl.reset(),
+  (ctl) => ctl.zoom(1.25),
+  (ctl) => ctl.rotate(),
+  (ctl) => ctl.cycleSky(),
+  (ctl) => ctl.togglePause(),
+  (ctl) => ctl.togglePanel(),
+  (ctl) => ctl.toggleSheet(),
+  (ctl) => ctl.toggleDirectory(),
+  (ctl) => ctl.togglePlan(),
+  (ctl) => ctl.exitInspection(),
+  () => dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' })),
+  (ctl) => ctl.tourStop(2),
+  (ctl) => ctl.select('airport'),
+  (ctl) => ctl.openPark(),
+  (ctl) => ctl.navigate('city', 'overview'),
+  (ctl) => ctl.navigate('reading', 'people'),
+];
+await check('Inspect on the page and in the town', async () => {
+  let there = false;
+  const it = visit({
+      address: '#city/tropic-island',
+      islands: {
+        *'tropic-island'() {
+          while (!there) yield WAITING;
+        },
+      },
+    }),
+    inspect = () => {
+      it.press((ctl) => ctl.navigate('city', 'tropic-island'));
+      it.press((ctl) => ctl.inspectBuilding());
+    };
+  await it.opens(20000);
+  for (const when of ['that waits for its island', 'that is open']) {
+    for (const press of presses) {
+      inspect();
+      it.press(press);
+      await pass(50);
+      assert.equal(!!(inspected() || it.state().studyDue), it.ctl.inspect, `After ${press} on an Inspect ${when}, the page ${it.ctl.inspect ? 'still says Inspect, and the town is over it' : 'has left it, and the town has not'}.`);
+    }
+    inspect();
+    there = true;
+    await it.stands(5000);
+    await pass(50);
+    assert(inspected(), 'Inspect does not open once its island stands.');
+  }
+  await it.leaves();
+  return `one, after ${2 * presses.length} presses`;
+});
+await check('Inspect on an island that fails', async () => {
+  let there = false;
+  const it = visit({
+    address: '#city/tropic-island',
+    islands: {
+      *'tropic-island'() {
+        while (!there) yield WAITING;
+        yield* fails('tropic-island')();
+      },
+    },
+  });
+  await it.opens(20000);
+  it.press((ctl) => ctl.inspectBuilding());
+  there = true;
+  await pass(1000);
+  assert(!it.ctl.inspect && it.ctl.missing && !it.state().studyDue, 'The page still says Inspect, or offers it, though the building will never stand; or the town still means to open it.');
+  await it.leaves(1);
+  return 'over, and offered no more';
+});
 
 assert(found.length, `No case has "${only}" in its name.`);
 log(`Opening checks passed. ${found.join('; ')}.`);

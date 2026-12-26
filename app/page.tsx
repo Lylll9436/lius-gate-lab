@@ -212,6 +212,8 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     // Plan view: the district in focus, or null for all four alike.
     [district, setDistrict] = useState<DistrictId | null>(null),
     [inspect, setInspect] = useState(false),
+    // The neighbours' islands whose model did not load.
+    [missing, setMissing] = useState<readonly BuildingId[]>([]),
     [tour, setTour] = useState(-1),
     [panelOpen, setPanelOpen] = useState(true),
     // Phones: the file opens as a short sheet (title and actions); this shows all of it.
@@ -512,6 +514,12 @@ export default function Home({ opening = false }: { opening?: boolean }) {
                 onHover: (id) => setHovered(id),
                 // A GPU context lost for good leaves an empty stage: say so, as for a failed load.
                 onLost: (lost) => setError(lost),
+                // An island that did not load has nothing to inspect.
+                onMissing: (id) => {
+                  if (disposed) return;
+                  setMissing((ids) => [...ids, id]);
+                  if (buildingForContent(viewRef.current.content)?.id === id) setInspect(false);
+                },
                 // What the town's first frame will show: the sky, and City mode's islands or not.
                 night: () => nightRef.current,
                 neighbours: () => viewRef.current.mode === 'city',
@@ -874,6 +882,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     skyMode,
     rain,
     inspect,
+    missing: !!b && missing.includes(b.id),
     tour,
     plan,
     district,

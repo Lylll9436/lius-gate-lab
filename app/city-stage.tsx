@@ -51,6 +51,8 @@ export type StageController = {
   skyMode: SkyMode;
   rain: boolean;
   inspect: boolean;
+  /** The open file's island did not load: the town stands without it. */
+  missing: boolean;
   tour: number;
   plan: boolean;
   /** Plan view: the district in focus, or null for all four alike. */
@@ -516,7 +518,7 @@ export function CityStage({
                 <button
                   ref={inspectButton}
                   onClick={ctl.inspectBuilding}
-                  disabled={!ctl.ready || ctl.inspect}
+                  disabled={!ctl.ready || ctl.inspect || ctl.missing}
                 >
                   <Box size={15} />
                   {tr('Inspect building', '查看建筑')}

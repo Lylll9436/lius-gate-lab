@@ -3833,8 +3833,9 @@ const laneD3 = {};
         // The pictures laid over the canvas for the islands to fade in under (dissolve): each with what
         // the frame it was taken of showed, whether it is still there, and what ends it.
         pictures = [],
-        // What the scene reports of an island that could not be built (without).
+        // What the scene reports of an island that could not be built, and tells the page (without).
         reported = [],
+        told = [],
         patience = [],
         picture = () => {
           const it = { style: {}, on: false, of: null, getContext: () => ({ drawImage: (from) => (it.of = from === sky.renderer.domElement && [sky.skyShown, sky.tropicShown]) }), remove: () => (it.on = false) };
@@ -3949,6 +3950,7 @@ const laneD3 = {};
           // (The one timer here: how long a view waits for the islands.)
           window: { setTimeout: (over, ms) => patience.push({ over, ms }) },
           console: { error: (error) => reported.push(error) },
+          options: { onMissing: (id) => told.push(id) },
           // (City mode's gestures, which don't wait: check-opening.)
           setHands() {},
           inViewport: true,
@@ -4666,7 +4668,7 @@ const laneD3 = {};
           begin();
           city();
           run.without(id, 'no memory');
-          assert(run.kept.length && !sky.cityMode && reported.splice(0).join() === 'no memory', `Without ${id}, City mode doesn't wait for the other island, or nothing is said of it.`);
+          assert(run.kept.length && !sky.cityMode && reported.splice(0).join() === 'no memory' && told.splice(0).join() === id, `Without ${id}, City mode doesn't wait for the other island, or nothing is said of it.`);
           run.landed.add(both.find((it) => it !== id));
           settle();
           assert(!run.kept.length && sky.cityMode && !run.awaited.size && inScene().join() === both.map((it) => it !== id).join(), `${id} could not be built: City mode still waits for it, or shows it, or not the other one.`);

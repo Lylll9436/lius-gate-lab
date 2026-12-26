@@ -50,6 +50,8 @@ export type CityOptions = {
    * nothing), and with false once it is back.
    */
   onLost?: (lost: boolean) => void;
+  /** A neighbour island could not be built: the town stands without it. */
+  onMissing?: (id: BuildingId) => void;
   /** The sky's night (0 to 1) as the town opens, for the shaders of its first frame: day if omitted. */
   night?: () => number;
   /**
@@ -2766,7 +2768,8 @@ export async function createCity(
       inspectionAutoFit = true;
       return;
     }
-    exitInspection();
+    // (An Inspect that still waits for its island goes on waiting, as the page goes on calling it one.)
+    if (clearSelection || !studyDue) exitInspection();
     if (clearSelection) {
       focusedIds = [];
       parkSelected = false;
@@ -3462,11 +3465,13 @@ export async function createCity(
     yield;
     return built.groups;
   }
-  /** An island that could not be built: the town does without it, and nothing waits for it any longer. */
+  /** An island that could not be built: the town does without it, nothing waits for it any longer, and the page offers no Inspect there. */
   function without(id: LaterId, error: unknown) {
     console.error(error);
     awaited.delete(id);
     missing.add(id);
+    if (studyDue === id) studyDue = null;
+    options.onMissing?.(id);
     if (!awaited.size) release();
   }
   /**
@@ -3885,7 +3890,7 @@ export async function createCity(
       model,
       api,
       frameCost: () => frameCost,
-      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, awaited: [...awaited], landed: [...landed], kept: kept.length, veil: !!veil, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
+      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, awaited: [...awaited], landed: [...landed], studyDue, kept: kept.length, veil: !!veil, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
       /** Advance n frames of ~16.7 ms, updating and rendering regardless of visibility. */
       tick(frames = 1) {
         let t = last || performance.now();
