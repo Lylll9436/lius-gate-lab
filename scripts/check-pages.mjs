@@ -33,12 +33,13 @@ for (const file of firstDownload)
     !(await readFile(path.join(dir, file), 'utf8')).includes('WebGLRenderer'),
     `three.js must stay out of the first download; ${file} contains WebGLRenderer. Import sky/clock helpers from app/glasgow-sun.ts (not city-atmosphere or other three-backed modules) and keep app/city-scene.ts behind its dynamic import.`,
   );
-// Of the town modules, page code may import only town-plan; the rest is three-backed scene code
-// for the lazy city-scene chunk. The bundle cannot show a slip (Vite folds a module the entry
-// imports into the entry chunk, under no town- name, and tree-shaking can drop WebGLRenderer),
-// so walk the static imports from index.html's module script in the source. Specifiers resolve
-// through tsconfig.json (so `@/app/town-…` counts too) and next/image as vite.pages.config.ts
-// maps it; type-only imports are skipped, because TypeScript and Vite drop them.
+// Page code imports none of the town modules: they are three-backed scene code for the lazy
+// city-scene chunk, or, town-plan, tables worked out as it loads. The bundle cannot show a slip
+// (Vite folds a module the entry imports into the entry chunk, under no town- name, and
+// tree-shaking can drop WebGLRenderer), so walk the static imports from index.html's module script
+// in the source. Specifiers resolve through tsconfig.json (so `@/app/town-…` counts too) and
+// next/image as vite.pages.config.ts maps it; type-only imports are skipped, because TypeScript
+// and Vite drop them.
 const entryModule = path.resolve('app/pages-entry.tsx');
 assert(
   (await readFile('index.html', 'utf8')).includes('src="/app/pages-entry.tsx"'),
@@ -80,9 +81,17 @@ for (const needed of ['app/page.tsx', 'app/chapter-bearings.ts'])
   assert(importedBy.has(path.resolve(needed)), `The import walk never reached ${needed}; module resolution is broken.`);
 for (const file of importedBy.keys())
   assert(
-    !/^app\/town-(?!plan\.ts$)[\w-]+\.ts$/.test(path.relative('.', file)),
-    `Page code imports ${chain(file).join(' -> ')}. Of the town modules only town-plan may be imported from page code; the rest loads with app/city-scene.ts behind its dynamic import.`,
+    !/^app\/town-[\w-]+\.ts$/.test(path.relative('.', file)),
+    `Page code imports ${chain(file).join(' -> ')}. The town modules load behind the dynamic imports in app/page.tsx; what the page itself needs of them stands apart, as app/chapter-bearings.ts does.`,
   );
+// What the opening asks for ahead (vite.pages.config.ts's preloadOpening): the fonts of its view and
+// the town's code, each once and none marked `low`. It picks them by name, so a font package that
+// names its files anew would lose its line without a word.
+const wanted = ['city-scene', 'fraunces-latin-opsz-normal', 'ibm-plex-mono-latin-400-normal', 'ibm-plex-mono-latin-500-normal', 'inter-latin-wght-normal', 'town-plan'],
+  preloaded = [...html.matchAll(/<link rel="(?:module)?preload"[^>]*>/g)]
+    .map(([link]) => (link.match(/\/([\w-]+)-[\w-]{8}\.\w+"/)?.[1] ?? link) + (link.includes('fetchpriority="low"') ? ' (low)' : ''))
+    .sort();
+assert.deepEqual(preloaded, wanted, `index.html must preload ${wanted.join(', ')}, each once and none marked low; it preloads ${preloaded.join(', ') || 'nothing'}.`);
 for (const entry of Object.values(manifest)) {
   for (const file of [entry.file, ...(entry.css || []), ...(entry.assets || [])])
     await access(path.join(dir, file));
@@ -122,4 +131,4 @@ for (const entry of built) {
 }
 assert(fontFiles > 0, 'The built CSS must load the self-hosted woff2 fonts.');
 await access(path.join(dir, '.nojekyll'));
-console.log('Pages artifact verified: entry, stylesheet, public assets, self-hosted fonts, lazy scene, three-free first download, town modules out of page code and repository base path.');
+console.log('Pages artifact verified: entry, stylesheet, public assets, self-hosted fonts, lazy scene, three-free first download, town modules out of page code, the opening’s preloads and repository base path.');
