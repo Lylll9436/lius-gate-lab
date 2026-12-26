@@ -575,11 +575,17 @@ const LAYING = {
 };
 /** How far they draw the greens after them with a tug (MatiasMoment's `tug`), out and down, and how far he leans after (so his arm keeps its bend). */
 const TUG = { out: 0.018, down: 0.006, lean: 0.06 };
-/** His camera held up before his right shoulder, and in his waistcoat, its stick slid in: wholly inside his chest, behind the pocket on his right. */
+/**
+ * His camera: in the pocket on his side, under his arm (`side`: its stick slid in and folded small, `small` of
+ * itself, lying along the inside of his forearm, wholly in his waistcoat); drawn out from under his arm and round
+ * his side (`arc`: how far out it swings) to before him (`round`); and held up before his right shoulder (`held`).
+ */
 const FILM = {
+  side: { ...place([-0.095, 0.43, 0.036], aim([0, 1, 0], [0.16, 0.72, -0.68], MATIAS_HOLDS.camera.palm, [-1, 0, 0])), bend: [-0.45, 0.1, -0.9] as V3 },
+  round: { ...place([-0.185, 0.5, 0.2], aim([0, 1, 0], [-0.05, 1, -0.1], MATIAS_HOLDS.camera.palm, [-0.95, 0, -0.3])), bend: [-0.95, -0.4, -0.1] as V3 },
   held: { ...place([-0.176, 0.66, 0.19], aim([0, 1, 0], [-0.07, 1, 0.09], [0, 0, 1], [0.1, 0, 1])), bend: [-0.9, -0.9, -0.1] as V3 },
-  out: { ...place([-0.15, 0.46, 0.205], new T.Quaternion().setFromAxisAngle(Y, 1.7)), bend: [-0.95, -0.4, -0.1] as V3 },
-  chest: { ...place([-0.032, 0.357, 0.012], new T.Quaternion().setFromAxisAngle(Y, 2.16)), bend: [-0.95, -0.3, -0.2] as V3 },
+  small: 0.64,
+  arc: 0.07,
 };
 /** His left hand on his left knee as he kneels; and `back` up the thigh as he turns to his left, that shoulder drawing away. */
 const ON_KNEE = { hand: [0.094, 0.397, 0.149] as V3, back: [0.103, 0.4, 0.082] as V3, bend: [0.9, -0.1, -0.3] as V3 };
@@ -610,17 +616,21 @@ const PLAYS: Place = place(MATIAS_PLAYS.at, new T.Quaternion(...MATIAS_PLAYS.tur
  */
 const LYING = { x: 0.325, z: -0.035, grip: 0.29 };
 /**
- * How he takes it, `b` of the way: his hand to the neck, leaning over to it (`over`: ahead and to his right);
- * then up off the bench and round before him as he turns to sit (`lift`), on an arc (`arc`: up and out), his
- * hand going round the neck from over it to under and behind it (`round`: the angles about it, from the way its
- * strings' edge looks); his right hand to the strings (`pluck`); and his fingers closed (`close`).
+ * How he takes it, `b` of the way: his hand up before him (`clear`: it hangs lower than the bench's top, and by its
+ * edge) and over to the neck (`hand`), leaning over to it (`over`: ahead and to his right); then up off the bench and
+ * round before him as he turns to sit (`lift`), on an arc (`arc`: up, most of it at once, so that its body
+ * clears the boards as it tips, and out), his hand going round the neck from over it to under and behind it
+ * (`round`: the angles about it, from the way its strings' edge looks); his right hand to the strings
+ * (`pluck`); and his fingers closed (`close`).
  */
 const TAKE = {
   over: [0.06, -0.16] as [number, number],
-  arc: [0.05, 0.03] as [number, number],
+  clear: [0.13, 0.55, 0.14] as V3,
+  arc: [0.08, 0.03] as [number, number],
   round: [0.4, -2.43] as [number, number],
-  bends: [[0.5, 0.2, -0.8], [0.5, -0.9, 0]] as [V3, V3],
-  hand: (b: number) => smooth(b, 0, 0.24),
+  bends: [[0.15, -0.5, -0.8], [0.5, 0.2, -0.8], [0.5, -0.9, 0]] as [V3, V3, V3],
+  raise: (b: number) => smooth(b, 0, 0.13),
+  hand: (b: number) => smooth(b, 0.06, 0.24),
   lift: (b: number) => smooth(b, 0.26, 0.92),
   pluck: (b: number) => smooth(b, 0.55, 0.95),
   close: (b: number) => smooth(b, 0.86, 1),
@@ -794,7 +804,8 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
     out = mixV(out, [0, 0.006, 0.02], m.film);
   }
   if (m.bass > 0) {
-    const over = smooth(m.bass, 0, 0.24) * (1 - smooth(m.bass, 0.26, 0.7));
+    // (His hand up first, then over with him.)
+    const over = smooth(m.bass, 0.05, 0.25) * (1 - smooth(m.bass, 0.26, 0.7));
     beat = U.nod * m.play * (tapping(m.beat) - 0.4);
     pitch += TAKE.over[0] * over + 0.06 * lifted + beat;
     roll += TAKE.over[1] * over + U.sway * m.play * sin((PI * m.beat) / 2);
@@ -841,22 +852,24 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
       });
     }
   }
-  // The camera: out of his waistcoat, up, and its stick drawn out.
+  // The camera: from under his arm round his side, up, and its stick drawn out.
   if (m.film > 0) {
     const F = FILM,
-      ahead = onTrunk(j, F.out),
+      out = smooth(m.film, 0.26, 0.62),
       up = smooth(m.film, 0.5, 0.94),
-      clear = smooth(m.film, 0.28, 0.58),
-      held = between(between(onTrunk(j, F.chest), ahead, clear), turned(F.held, yaw), up);
-    // (His hand goes to his waistcoat's front, takes it there as it comes out, and goes with it.)
-    toward(j, 0, pointOf(between(ahead, held, smooth(m.film, 0.4, 0.58)), palmOf(MATIAS_HOLDS.camera)), mixV(F.out.bend, F.held.bend, up), smooth(m.film, 0, 0.3));
+      by = between(F.side, F.round, out);
+    by.p.x -= F.arc * sin(PI * out);
+    const held = between(onTrunk(j, by), turned(F.held, yaw), up);
+    toward(j, 0, pointOf(held, palmOf(MATIAS_HOLDS.camera)), mixV(mixV(F.side.bend, F.round.bend, out), F.held.bend, up), smooth(m.film, 0, 0.26));
     if (m.film > 0.25) {
       put(props.camera, held);
-      const drawn = CAMERA.draw * (1 - smooth(m.film, 0.6, 1)),
-        closed = smooth(m.film, 0.4, 0.6);
-      movePieces(props.camera, [drawn, closed], (p, piece) => {
-        if (piece === PIECES.camera.fist) closing(p, PALMS.camera, closed);
-        else if (piece === PIECES.camera.head || (piece === PIECES.camera.stick && p.y > 0.1)) p.y -= drawn;
+      const drawn = CAMERA.draw * (1 - smooth(m.film, 0.62, 1)),
+        closed = smooth(m.film, 0.25, 0.4),
+        size = mix(F.small, 1, smooth(m.film, 0.28, 0.62));
+      movePieces(props.camera, [drawn, closed, size], (p, piece) => {
+        if (piece === PIECES.camera.fist) return closing(p, PALMS.camera, closed);
+        if (piece === PIECES.camera.head || (piece === PIECES.camera.stick && p.y > 0.1)) p.y -= drawn;
+        return p.multiplyScalar(size);
       });
     }
   }
@@ -869,7 +882,7 @@ function takeBass({ joints: j, props }: MatiasFigure, m: MatiasMoment, lying: Pl
     plays = onTrunk(j, PLAYS),
     grip = [LYING.grip, 0, 0],
     held: Place = { p: pointOf(lying, grip).lerp(pointOf(plays, grip), w), q: lying.q.clone().slerp(plays.q, w) };
-  held.p.y += TAKE.arc[0] * sin(PI * w);
+  held.p.y += TAKE.arc[0] * sin(PI * Math.sqrt(w));
   held.p.z += TAKE.arc[1] * sin(PI * w);
   held.p.sub(v3(grip).applyQuaternion(held.q));
   put(props.bass, held);
@@ -879,8 +892,10 @@ function takeBass({ joints: j, props }: MatiasFigure, m: MatiasMoment, lying: Pl
     slide = mix(LYING.grip, mix(NECK.rest, mix(NECK.from, NECK.to, fretting(m.beat)), m.play), closed) - N.at[0],
     round = mix(TAKE.round[0], TAKE.round[1], smooth(w, 0.05, 0.95)),
     [py, pz] = [cos(round) * hypot(N.palm[1], N.palm[2]), sin(round) * hypot(N.palm[1], N.palm[2])],
-    off = palmOf(N)[1] / N.palm[1];
-  toward(j, 1, pointOf(held, [N.at[0] + slide, N.at[1] + py * off, N.at[2] + pz * off]), mixV(TAKE.bends[0], TAKE.bends[1], smooth(w, 0.1, 0.8)), TAKE.hand(m.bass));
+    off = palmOf(N)[1] / N.palm[1],
+    palm = pointOf(held, [N.at[0] + slide, N.at[1] + py * off, N.at[2] + pz * off]);
+  palm.lerp(a1.set(...TAKE.clear), 1 - TAKE.hand(m.bass));
+  toward(j, 1, palm, mixV(mixV(TAKE.bends[0], TAKE.bends[1], TAKE.hand(m.bass)), TAKE.bends[2], smooth(w, 0.1, 0.8)), TAKE.raise(m.bass));
   // His right on the strings, plucking twice a beat.
   const stroke = MATIAS_TUNE.pluck * m.play * (tapping(m.beat * 2) - 0.5);
   toward(j, 0, pointOf(held, [MATIAS_PLUCK[0], MATIAS_PLUCK[1] + stroke, MATIAS_PLUCK[2]]), STRINGS.bend, TAKE.pluck(m.bass));

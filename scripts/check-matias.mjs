@@ -24,7 +24,8 @@ import { timeSteps } from './pace.mjs';
 // - his ways: 0.27 in plan from every solid but the bench he comes to and the wall before it, and all of him
 //   0.01 or more from everything, everywhere, his bench under him and his bass on it apart;
 // - his hands: on the greens and the stick, on the bass's neck and its strings all the while he plays, his
-//   foot tapping; what he takes out and puts away comes and goes only inside his clothes or his closed hand;
+//   foot tapping; what he takes out and puts away comes and goes only inside his clothes or his closed hand, and
+//   his camera from under his arm, not through his chest;
 // - his bench: he sinks over his flat soles before he hops up, and his head goes on down as he lands; coming down
 //   he slides off it, his feet on the ground first, and then his knees give; and he is on its boards, not in them;
 // - held (Pause) he is at rest within a second and then never moves, raising the frame's `moved` while he
@@ -606,14 +607,16 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
     rises = Math.max(...down.map((p) => p.root)) - sat;
   assert(rises < 0.01 && down[meets].root > -0.03 && gives < -0.045, `Coming down from his bench Matias goes up ${f3(rises)}, his feet meet the ground with his hips ${f3(down[meets].root)} over where they are when he stands, and his knees give ${f3(-gives)}.`);
   assert(down.slice(meets).every((p) => tipped(p) < 0.02 && Math.max(...p.soles) < 0.012), `Matias comes down from his bench on his toes or on one foot (${f3(Math.max(...down.slice(meets).map((p) => Math.max(tipped(p), ...p.soles))))}).`);
-  // On its boards, not in them.
+  // On its boards, not in them: his hand as he goes for the bass, the bass as he lifts it off them, and he.
+  const [first, last] = [D.acts.find((a) => a.kind === 'take').t0, D.acts.findLast((a) => a.kind === 'take').t1];
   let deep = 0;
-  for (let t = from - long; t < to + long; t += t > from + 1.3 && t < to - 1.3 ? 0.31 : 0.05) {
+  for (let t = first; t < last; t += t > from + 1.3 && t < to - 1.3 ? 0.31 : 2 * frame) {
     entry.update(t, 0, 0);
-    const now = sample();
+    const now = sample(),
+      lies = D.day(t).bass < 0.27;
     for (let k = 0; k < now.at.length; k += 3) {
       const y = now.at[k + 1] - seat.top;
-      if (!(y < 0 && y > boards[0].under)) continue;
+      if (!(y < 0 && y > boards[0].under) || (lies && meshes[who[k / 3]].parent === props.bass)) continue;
       const [across, ahead] = onBench(now.at[k], now.at[k + 2]);
       for (const b of boards) {
         const d = Math.min(-y, y - b.under, ahead - b.from, b.to - ahead, b.half - Math.abs(across));
@@ -622,7 +625,7 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
       }
     }
   }
-  said.push(`he sinks ${f3(-sinks)} before he hops onto his bench and his head goes ${f3(-nods)} on as he lands; coming down his feet meet the ground with his hips ${f3(down[meets].root)} off standing, and his knees give ${f3(-gives)}; ${f3(deep)} of him in its wood at the most`);
+  said.push(`he sinks ${f3(-sinks)} before he hops onto his bench and his head goes ${f3(-nods)} on as he lands; coming down his feet meet the ground with his hips ${f3(down[meets].root)} off standing, and his knees give ${f3(-gives)}; nothing of him or his bass more than ${f3(deep)} in its wood`);
 }
 
 /* ---- his hand on the greens and on the camera's stick ---- */
@@ -643,6 +646,37 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
     }
   }
   said.push(`his hand on the greens and on the camera's stick (${f3(Math.max(most.greens, most.camera))} off them)`);
+}
+
+/* ---- where his camera comes from ---- */
+{
+  // Out from under his arm and back there: what of it goes through his waistcoat does it at his right side, and nowhere else.
+  const mesh = props.camera.children.find((c) => c.isMesh),
+    q = mesh.geometry.attributes.position,
+    { piece } = props.camera.userData;
+  let most = 0,
+    out = 0;
+  for (let t = 0; t < P; t += frame) {
+    const { film } = D.day(t);
+    if (film <= 0 || film >= 0.62) continue;
+    entry.update(t, 0, 0);
+    if (!props.camera.visible) continue;
+    parent.updateMatrixWorld(true);
+    const trunk = joints.body.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+    for (let i = 0; i < q.count; i++) {
+      if (piece[i] === L.PIECES.camera.fist) continue;
+      v.fromBufferAttribute(q, i).applyMatrix4(trunk);
+      const e = Math.hypot(v.x / 0.162, v.z / 0.143);
+      if (e > 1) out++;
+      // (Just under the cloth: how far round from his right side.)
+      if (e > 1 || e < 0.85 || v.y < 0.27 || v.y > 0.6) continue;
+      const round = Math.abs(Math.atan2(v.z, -v.x));
+      assert(round < 0.95, `At ${f3(t)} s Matias's camera goes through his waistcoat ${f3(round)} round from his right side.`);
+      most = Math.max(most, round);
+    }
+  }
+  assert(most > 0 && out > 0, "Matias's camera does not come out of his waistcoat.");
+  said.push(`his camera comes from under his arm (${f3(most)} round from his side at the most)`);
 }
 
 /* ---- his hands on what he plays ---- */
