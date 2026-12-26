@@ -546,17 +546,26 @@ body:has(.mode-explore),
   border-radius: 50%;
   background: var(--accent);
   flex: none;
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: loading-dot 1.4s steps(4) infinite;
 }
-@keyframes pulse {
-  0%,
-  100% {
-    transform: scale(0.7);
-    opacity: 0.5;
+/* (It fades and comes back in small steps, 23 a second. A smooth pulse has the page drawn anew at every
+   refresh of the screen, blurred glass and all, and a weak graphics card gets to nothing else: least of
+   all to the town. And not by the name of pulse: that is Tailwind's, which comes later and wins.) */
+@keyframes loading-dot {
+  12.5%,
+  87.5% {
+    opacity: 0.935;
+  }
+  25%,
+  75% {
+    opacity: 0.75;
+  }
+  37.5%,
+  62.5% {
+    opacity: 0.565;
   }
   50% {
-    transform: scale(1);
-    opacity: 1;
+    opacity: 0.5;
   }
 }
 .map-labels {
