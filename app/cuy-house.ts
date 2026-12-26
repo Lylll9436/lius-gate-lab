@@ -432,30 +432,32 @@ export function createCuyHouse(ctx: TownContext) {
         y = F + 1.05;
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(m, ax + (sx * aw) / 2 - 0.042, ax + (sx * aw) / 2 + 0.042, F, y + (sz < 0 ? 0.1 : 0), az + (sz * ad) / 2 - 0.042, az + (sz * ad) / 2 + 0.042, timber, { bevel: 0.014, hide: 'ud' });
       for (const sz of [-1, 1]) tube(m, [[ax - aw / 2 - 0.1, y + (sz < 0 ? 0.1 : 0), az + (sz * ad) / 2], [ax + aw / 2 + 0.1, y + (sz < 0 ? 0.1 : 0), az + (sz * ad) / 2]], 0.036, 5, timber, { caps: true });
-      // The cloth hangs a little between its two rails, over both of them, and falls over the front one. It is 0.05 thick: its shadow is drawn from its underside, and an underside in the cloth's own place hatched it with its own shadow.
-      const [left, front, back] = [ax - (aw + 0.16) / 2, az + ad / 2, az - ad / 2 - 0.05],
+      // The cloth hangs a little between its two rails, over both of them, and falls over the front one. Its shadow is drawn from its underside, and an underside in the cloth's own place hatched it with its own shadow: so it is a body, 0.05 thick where its edge shows and 0.14 inside, where no view comes (a phone's shadow map is coarser: on 0.05 the hatch was still there, faintly).
+      const [left, right] = [-1, 1].map((s) => ax + (s * (aw + 0.16)) / 2),
+        [front, back] = [az + ad / 2, az - ad / 2 - 0.05],
         top = (q: number): P2 => [front + 0.05 + (back - front - 0.05) * q, y + 0.05 + 0.1 * q - 0.085 * sin(PI * q)],
+        [hem, inner] = [[front + 0.07, y - 0.07], [front + 0.025, y - 0.07]],
         row = [0, 1, 2, 3, 4, 5].map((j) => {
           const [z, up] = top(j / 5);
-          return { over: [z, up], below: j ? [z, up - 0.05] : [front + 0.005, y - 0.006] };
+          return { over: [z, up], edge: j ? [z, up - 0.05] : inner, below: j ? [z, up - (j < 5 ? 0.14 : 0.05)] : inner };
         }),
-        [hem, inner] = [[front + 0.07, y - 0.07], [front + 0.025, y - 0.07]],
         at = (x: number, [z, up]: number[]): V3 => [x, up, z];
       WOVEN.forEach((hex, i) => {
         const [x0, x1, c] = [left + i * bw, left + (i + 1) * bw, tone(hex)];
         cloth(m, 1, 5, (u, q) => at(x0 + u * bw, top(q)), (_u, q) => shade(c, 0.9 + 0.14 * Math.abs(q - 0.45)));
         m.face([at(x0, hem), at(x1, hem), at(x1, row[0].over), at(x0, row[0].over)], [0, 0.25, 0.97], shade(c, 0.9));
-        m.face([at(x0, row[5].below), at(x1, row[5].below), at(x1, row[5].over), at(x0, row[5].over)], [0, 0, -1], shade(c, 0.86));
+        m.face([at(x0, row[5].edge), at(x1, row[5].edge), at(x1, row[5].over), at(x0, row[5].over)], [0, 0, -1], shade(c, 0.86));
       });
-      const right = left + WOVEN.length * bw,
-        [side, dark] = [tone(WOVEN[0], 0.86), tone(W.cream, 0.62)];
+      const [side, dark] = [tone(WOVEN[0], 0.86), tone(W.cream, 0.62)];
       for (let j = 0; j < 5; j++) {
         const [a, b] = [row[j], row[j + 1]];
-        for (const [x, s] of [[left, -1], [right, 1]]) m.face([at(x, a.over), at(x, b.over), at(x, b.below), at(x, a.below)], [s, 0, 0], side);
-        under(m, [at(left, a.below), at(right, a.below), at(right, b.below), at(left, b.below)], dark);
+        for (const [x, s] of [[left, -1], [right, 1]]) {
+          m.face([at(x, a.over), at(x, b.over), at(x, b.edge), at(x, a.edge)], [s, 0, 0], side);
+          under(m, [at(x, a.edge), at(x - s * 0.1, a.below), at(x - s * 0.1, b.below), at(x, b.edge)], dark);
+        }
+        under(m, [at(left + 0.1, a.below), at(right - 0.1, a.below), at(right - 0.1, b.below), at(left + 0.1, b.below)], dark);
       }
-      for (const [x, s] of [[left, -1], [right, 1]]) m.face([at(x, row[0].over), at(x, hem), at(x, inner), at(x, row[0].below)], [s, 0, 0], side);
-      m.face([at(left, inner), at(right, inner), at(right, row[0].below), at(left, row[0].below)], [0, 0, -1], dark);
+      for (const [x, s] of [[left, -1], [right, 1]]) m.face([at(x, row[0].over), at(x, hem), at(x, inner)], [s, 0, 0], side);
       const b = m.at(ax, F, az - 0.32);
       bench(b, b, 0.95, 0.36, 5);
       for (const [x, z] of POTS) turned(m.at(x, F, z), [[0.12, 0], [0.165, 0.2], [0.165, 0.2, true], [0.19, 0.21, true], [0.19, 0.28, true], [0.15, 0.28, true], [0.145, 0.245, true], [0, 0.25]], 9, [0.8, 1, 1, 1.05, 1.08, 1.05].map((k) => tone(W.clay, k)).concat([tone('#6b5038'), tone('#6b5038')]));

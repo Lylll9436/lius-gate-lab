@@ -13319,6 +13319,18 @@ let cuyReport = '';
       }
       assert.equal(both, 0, `${both} faces of ${o.name} on the zoo are drawn both ways in one place: their own shadow hatches them.`);
     }
+    // The terrace's awning is a body under its cloth, deep enough inside its edge for the shadow map of a phone
+    // or of a slow machine too (on 0.05 they still hatched it, faintly); what shows of it is its edge, a cloth's.
+    {
+      alone.house.updateMatrixWorld(true);
+      const thick = (x, z) => {
+          const [from, under] = [[6, -1], [2.9, 1]].map(([y, way]) => new T.Raycaster(new T.Vector3(C.HOUSE.x + x, y, C.HOUSE.z + z), new T.Vector3(0, way, 0)).intersectObject(alone.house, true)[0]?.point.y ?? NaN);
+          return from - under;
+        },
+        inside = Math.min(...[[0.4, -0.75], [0.99, -0.42], [1.6, -0.05]].map(([x, z]) => thick(x, z))),
+        edge = Math.max(thick(0.17, -0.42), thick(1.81, -0.42));
+      assert(inside > 0.12 && edge > 0.045 && edge < 0.07, `The awning over the zoo house's terrace is ${inside.toFixed(3)} deep under its cloth and ${edge.toFixed(3)} thick at its edge.`);
+    }
     cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
     // The stiff blades, ichu and agave, are not drawn as foliage: its pattern's bump turns the light round on a
     // leaf that stands steep and narrow, and they were patched near black from behind.
