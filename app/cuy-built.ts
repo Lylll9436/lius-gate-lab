@@ -247,7 +247,8 @@ export function createCuyBuilt(ctx: TownContext) {
    */
   function* gate(p0: Pen): Steps {
     const [x, z] = C.onAxis(C.ARRIVAL.gate),
-      f = p0.lit(flameLight).at(x, groundAt(x, z) - 0.02, z, C.AXIS),
+      // (Lit where it stands before its own middle: nothing behind that sees a lamp.)
+      f = p0.lit((x, y, z, n) => (C.offAxis(x, z)[0] < C.ARRIVAL.gate ? [0, 0, POOL_EDGE, -1] : flameLight(x, y, z, n))).at(x, groundAt(x, z) - 0.02, z, C.AXIS),
       H = 1.86,
       rows = 5,
       inner = (y: number) => 0.78 - 0.13 * (y / H),
@@ -733,8 +734,9 @@ export function createCuyBuilt(ctx: TownContext) {
         face(b, f, e);
       });
       if (atGate) {
-        // (Its last edge is the boards' own, as high as they are: it lights none of them.)
-        const rows = [gate - 0.45, front, deck0 + 0.004].map((t, i) => [0.01 - kerb, kerb - 0.01].map((s): V3 => {
+        // (Its last edge is the boards' own, as high as they are: it lights none of them. Its sides end short of the kerb's
+        // nose: over that they lit the sand below a second time, a broken line of bright points along the kerb.)
+        const rows = [gate - 0.45, front, deck0 + 0.004].map((t, i) => [0.03 - kerb, kerb - 0.03].map((s): V3 => {
           const [x, z] = C.onAxis(t, s);
           return [x, i < 2 ? groundAt(...C.onAxis(t)) : JETTY_HEAD, z];
         }));
