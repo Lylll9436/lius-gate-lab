@@ -257,10 +257,12 @@ export function createCuyBuilt(ctx: TownContext) {
       half = 0.24,
       top = 2.68;
     tube(p, [[0, -0.3, 0], [0, 2.82, 0]], [0.064, 0.05], 7, pole);
-    turned(p.at(0, 2.8, 0), [[0.05, 0], [0.085, 0.04], [0.085, 0.09], [0.04, 0.14], [0, 0.15]], 8, tone(W.mustard));
+    turned(p.at(0, 2.8, 0), [[0.05, 0], [0.085, 0.04], [0.085, 0.09], [0.04, 0.14], [0, 0.15]], 10, tone(W.mustard));
     tube(p, [[-half - 0.04, top + 0.03, 0.085], [half + 0.04, top + 0.03, 0.085]], 0.038, 6, tone(W.timber), { caps: true });
     const bands: [string, number][] = [[W.crimson, 0.32], [W.cream, 0.13], [W.teal, 0.26], [W.cream, 0.13], [W.mustard, 0.24], [W.crimson, 0.24]],
-      fold = (y: number, u: number) => 0.095 + 0.03 * sin(y * 3.1 + seed) * (0.4 + u) + 0.018 * cos(u * 4 + seed);
+      fold = (y: number, u: number) => 0.095 + 0.03 * sin(y * 3.1 + seed) * (0.4 + u) + 0.018 * cos(u * 4 + seed),
+      // Where the cloth is drawn: flat from its middle to either hem.
+      hang = (x: number, y: number) => fold(y, 0) + (fold(y, x < 0 ? -1 : 1) - fold(y, 0)) * abs(x / half);
     // (Its top edge in two halves, as the cloth under it folds.)
     for (const u of [-1, 0]) p.face([[u * half, top, fold(top, u) - 0.035], [(u + 1) * half, top, fold(top, u + 1) - 0.035], [(u + 1) * half, top, fold(top, u + 1) + 0.035], [u * half, top, fold(top, u) + 0.035]], [0, 1, 0], tone(W.crimson));
     let y = top;
@@ -275,14 +277,16 @@ export function createCuyBuilt(ctx: TownContext) {
       for (const s of [-1, 1]) p.face([[s * half, y0, fold(y0, s) + 0.035], [s * half, y1, fold(y1, s) + 0.035], [s * half, y1, fold(y1, s) - 0.035], [s * half, y0, fold(y0, s) - 0.035]], [s, 0, 0], shade(c, 0.86));
       y = y0;
     }
-    // A stepped figure in cream over the first broad band, on both sides.
-    for (const s of [1, -1]) for (const [w, k] of [[0.3, 0], [0.18, 1], [0.06, 2]]) {
-      const [y0, y1] = [top - 0.3 + k * 0.06, top - 0.24 + k * 0.06];
-      p.face([[-w / 2, y0, fold(y0, 0) + s * 0.041], [w / 2, y0, fold(y0, 0) + s * 0.041], [w / 2, y1, fold(y1, 0) + s * 0.041], [-w / 2, y1, fold(y1, 0) + s * 0.041]], [0, 0, s], tone(W.cream));
+    // A stepped figure in cream over the first broad band, on both sides: in halves, each flat over its own half of the cloth (and just clear of its fold).
+    const foot = top - bands[0][1],
+      lie = (x: number, yy: number) => hang(x, foot) + ((hang(x, top) - hang(x, foot)) * (yy - foot)) / (top - foot);
+    for (const s of [1, -1]) for (const [w, k] of [[0.15, 0], [0.09, 1], [0.03, 2]]) for (const [a, b] of [[-w, 0], [0, w]]) {
+      const [y0, y1] = [top - 0.29 + k * 0.06, top - 0.23 + k * 0.06];
+      p.face([[a, y0], [b, y0], [b, y1], [a, y1]].map(([x, yy]): V3 => [x, yy, lie(x, yy) + s * 0.044]), [0, 0, s], tone(W.cream));
     }
     for (let k = 0; k < 5; k++) {
       const x = ((k + 0.5) / 5 - 0.5) * 2 * half;
-      frustum(p.at(x, y - 0.1, fold(y, x / half)), 0, 0.066, 0.066, 0.1, 0.08, 0.07, tone(W.cream, 0.92));
+      frustum(p.at(x, y - 0.1, hang(x, y)), 0, 0.066, 0.066, 0.108, 0.079, 0.05, tone(W.cream, 0.92));
     }
   }
   /** Low dry-stone walls from the gate along the turf's edge, either side: the zoo's front. */
@@ -331,19 +335,19 @@ export function createCuyBuilt(ctx: TownContext) {
       const [p0, p1] = [line[i], line[i + 1]],
         mix = (k: number) => p0[k] + (p1[k] - p0[k]) * t,
         [cx, y, z] = [mix(0), mix(1), mix(2)],
-        // (Proud enough that no corner of a bundle comes through between two of its own.)
-        r = (radii[i] + (radii[i + 1] - radii[i]) * t) * 1.06 + 0.012,
+        // (Just proud enough that no corner of a bundle comes through between two of its own.)
+        r = (radii[i] + (radii[i + 1] - radii[i]) * t) * 1.035 + 0.005,
         long = hypot(p1[1] - p0[1], p1[2] - p0[2]),
         // The bundles' own way there: a cord lies square to it.
         [ay, az] = [(p1[1] - p0[1]) / long, (p1[2] - p0[2]) / long],
         // Round the right bundle from below to above, over the hollow, and round the left one.
-        ring = Array.from({ length: 10 }, (_, k) => {
-          const w = ((k % 5) / 4 - 0.5) * PI + (k < 5 ? 0 : PI);
-          return { p: [(k < 5 ? cx : -cx) + r * cos(w), y + r * sin(w) * az, z - r * sin(w) * ay] as V3, n: [cos(w), sin(w) * az, -sin(w) * ay] as V3 };
+        ring = Array.from({ length: 14 }, (_, k) => {
+          const w = ((k % 7) / 6 - 0.5) * PI + (k < 7 ? 0 : PI);
+          return { p: [(k < 7 ? cx : -cx) + r * cos(w), y + r * sin(w) * az, z - r * sin(w) * ay] as V3, n: [cos(w), sin(w) * az, -sin(w) * ay] as V3 };
         }),
         on = ([qx, qy, qz]: V3, u: number): V3 => [qx, qy + u * ay, qz + u * az];
       ring.forEach((q, k) => {
-        const n = ring[(k + 1) % 10];
+        const n = ring[(k + 1) % 14];
         p.face([on(q.p, -0.032), on(n.p, -0.032), on(n.p, 0.032), on(q.p, 0.032)], [q.n, n.n, n.n, q.n], cord);
       });
     }
@@ -521,7 +525,7 @@ export function createCuyBuilt(ctx: TownContext) {
       tube(f.grain(0, k * 1.9), [P(k, R + 0.14, H + 0.05), P(k, R * 0.92, H + 0.34), P(k, R * 0.68, H + 0.59), P(k, 0.36, H + 0.78)], 0.05, 5, tone('#c09a6e', 0.95 + 0.1 * hash(k)), { caps: true });
     }
     // The eye: a ring the ribs come up to.
-    tube(f.grain(0), Array.from({ length: 13 }, (_, k): V3 => [0.4 * cos((k / 6) * PI), H + 0.79, 0.4 * sin((k / 6) * PI)]), 0.058, 5, tone(W.timber, 1.06), { up: [0, 1, 0] });
+    tube(f.grain(0), Array.from({ length: 21 }, (_, k): V3 => [0.4 * cos((k / 10) * PI), H + 0.79, 0.4 * sin((k / 10) * PI)]), 0.058, 5, tone(W.timber, 1.06), { up: [0, 1, 0] });
     // The perching tree: a bleached trunk with five smooth boughs.
     const pale = (k: number) => (i: number) => tone('#d8ccb0', 0.86 + 0.05 * i + 0.06 * hash(k * 3.3 + i));
     tube(f.grain(0, 4), [[0, -0.1, 0], [0.05, 0.5, -0.03], [-0.03, 1.0, 0.03], [0.04, 1.55, 0]], [0.165, 0.115, 0.1, 0.075], 8, pale(0));
@@ -529,8 +533,8 @@ export function createCuyBuilt(ctx: TownContext) {
     boughs.forEach(([bx, by, bz], k) => tube(f.grain(0, k * 2.7), [[0, 0.72 + 0.16 * k, 0], [bx * 0.5, by - 0.34, bz * 0.5], [bx * 0.86, by - 0.09, bz * 0.86], [bx, by, bz]], [0.076, 0.062, 0.048, 0.04], 6, pale(k + 1), { caps: true }));
     const bath = m.at(0.62, 0, 0.58),
       water = tone(palette.poolEdge);
-    turned(bath, [[0.2, -0.04], [0.17, 0.06], [0.34, 0.17], [0.35, 0.215, true], [0.28, 0.215, true], [0.27, 0.16]], 14, tone(W.stoneLight));
-    turned(bath, [[0.285, 0.188], [0, 0.19]], 12, water);
+    turned(bath, [[0.2, -0.04], [0.17, 0.06], [0.34, 0.17], [0.35, 0.215, true], [0.28, 0.215, true], [0.27, 0.16]], 16, tone(W.stoneLight));
+    turned(bath, [[0.285, 0.188], [0, 0.19]], 16, water);
     const spots: V3[] = [[0.8, 1.68, 0.28], P(2.62, R * 0.93, H + 0.125), P(3.7, R * 0.93, H + 0.125), P(0.4, R * 0.93, H + 0.125), P(1.5, R * 0.93, H + 0.125)];
     return spots.map((s) => {
       const [sx, sy, sz] = f.place(s);
@@ -562,7 +566,7 @@ export function createCuyBuilt(ctx: TownContext) {
       tube(p, [[-0.64, 0.31, s * 0.15], [-0.2, 0.22, s * 0.13], [0.4, 0.13, s * 0.07]], 0.036, 5, timber, { caps: true });
       tube(p, [[-0.2, 0.22, s * 0.14], [-0.25, 0, s * 0.17]], 0.036, 5, tone(W.timberDark));
     }
-    turned(p.at(0.4, 0.13, -0.04, 0, PI / 2), [[0, -0.014], [0.05, -0.012], [0.055, 0.004], [0.13, 0.004, true], [0.13, 0.076, true], [0.055, 0.076], [0.05, 0.092], [0, 0.094]], 12, ['#9a8f80', '#9a8f80', W.charcoal, W.charcoal, W.charcoal, W.charcoal, '#9a8f80', '#9a8f80'].map((hex) => tone(hex)));
+    turned(p.at(0.4, 0.13, -0.04, 0, PI / 2), [[0, -0.014], [0.05, -0.012], [0.055, 0.004], [0.13, 0.004, true], [0.13, 0.076, true], [0.055, 0.076], [0.05, 0.092], [0, 0.094]], 18, ['#9a8f80', '#9a8f80', W.charcoal, W.charcoal, W.charcoal, W.charcoal, '#9a8f80', '#9a8f80'].map((hex) => tone(hex)));
     // A heap of cut greens: long leaves standing in the middle, arching out over the rim all round.
     for (let k = 0; k < 14; k++) {
       const a = k * 2.39996 + 0.4,

@@ -456,7 +456,7 @@ function fitted(s: Sheet, stops: Stop[], o: Wall) {
         ];
       return o.free
         ? [...rim, at(-o.back - swell + chamfer + 0.012 * q, yt - 0.026 * q, -0.34, 0.94, 1.07), at(-o.back - swell + 0.03 * q, yt - chamfer - 0.02 * q, -0.92, 0.39, 0.96), at(-o.back, yb, -0.95, -0.3, 0.52)]
-        : [...rim, at(-o.back + 0.03 + 0.012 * q, yt - 0.026 * q, -0.3, 0.95, 1.03), at(-o.back, min(yt - 0.08, p.rear - 0.04), -0.93, 0.36, 0.82)];
+        : [...rim, at(-o.back + 0.03 + 0.012 * q, yt - 0.026 * q, -0.55, 0.83, 1.03), at(-o.back, min(yt - 0.08, p.rear - 0.04), -1, 0, 0.82)];
     };
     const rows = [section(0, -1), section(inset, 0), section(1 - inset, 0), section(1, 1)];
     s.skin(rows);
@@ -487,9 +487,9 @@ function fitted(s: Sheet, stops: Stop[], o: Wall) {
           m = min(0.036, 0.2 * long),
           [tx, tz] = [(tr.x - tl.x) / long, (tr.z - tl.z) / long],
           corner = (p: Joint, e: -1 | 1, v: -1 | 1, whole: boolean) => {
-            // (The lowest course goes on into the ground.)
+            // (The lowest course goes on into the ground, its dark lower edge with it; every upper edge goes up behind the stone over it: their joints lie on different chords of the wall's bend, and the ground behind showed between them as a light hair.)
             const under = p.top - down - tall,
-              y = (v > 0 ? p.top - down : under - p.foot < 0.07 ? min(under, p.foot - 0.03) : under) - (whole ? v * 0.032 : 0),
+              y = (v > 0 ? p.top - down + (whole ? 0 : 0.018) : under - p.foot < 0.07 ? min(under, p.foot - 0.05) : under) - (whole ? v * 0.032 : 0),
               out = base + (whole ? side * bulge : 0),
               lean = whole ? 0.26 : 1.3;
             return s.at(p.x + p.nx * out - tx * e * (whole ? m : 0), y, p.z + p.nz * out - tz * e * (whole ? m : 0), p.nx * side + tx * e * lean, v * lean * 0.8, p.nz * side + tz * e * lean, tone, k * (whole ? 0.97 + 0.05 * v : 0.56) * light(y, p.foot));
@@ -737,18 +737,18 @@ export function createCuyLand(ctx: TownContext) {
     level(grass, 1, [[6.34, 1], [6.95, 1], [7.44, 0.97], [7.66, 0.74], [7.84, 0.62]], 16, puna);
     yield;
 
-    /* the crest walk: two rows of broad flags between flush kerbs, each flag a shade of its own, their joints a hand's width of the bed */
+    /* the crest walk: two rows of broad flags between flush kerbs, each flag a shade of its own, their joints a hand's width of the bed (the kerbs' stones lie close: in an open joint the dark foot of the wall behind them would show) */
     const F = C.FLOOR,
       joint = 0.016,
       [sett, kerb] = [rgb(L.sett), rgb(L.settDark)],
-      flag = (r0: number, r1: number, n: number, shift: number, c: RGB, spread: number, up: number) => {
+      flag = (r0: number, r1: number, n: number, shift: number, c: RGB, spread: number, up: number, gap = joint) => {
         const lo = [bank(-1, r0), bank(-1, r1)],
           hi = [bank(1, r0), bank(1, r1)],
           at = (e: number, i: number) => lo[e] + ((hi[e] - lo[e]) * max(0, min(n, i + shift))) / n;
         for (let i = shift ? -1 : 0; i < n; i++) {
           const k = 1 - spread / 2 + spread * hash(i * 7.31 + r0 * 13.7),
             q = ([[0, r0, i, 1], [1, r1, i, 1], [1, r1, i + 1, -1], [0, r0, i + 1, -1]] as const).map(([e, r, j, in_]) => {
-              const [x, z] = C.polar(at(e, j) + (in_ * joint) / r, r),
+              const [x, z] = C.polar(at(e, j) + (in_ * gap) / r, r),
                 h = C.terrace(2, x, z);
               return stone.at(x, h + up, z, ...slope(C.hill, x, z, h), c, k * (r > 8.85 ? 1 - 0.24 * step(C.terrace(3, x, z) - h, 0, 0.25) : 1));
             });
@@ -757,10 +757,10 @@ export function createCuyLand(ctx: TownContext) {
       };
     // (Under them one dark bed, so their joints are joints.)
     level(stone, 2, [[7.75, 1], [9.02, 1]], 24, () => mix(kerb, sett, 0.3));
-    flag(7.76, 7.95, 24, 0, kerb, 0.08, F.setts[1] + 0.004);
+    flag(7.76, 7.95, 24, 0, kerb, 0.12, F.setts[1] + 0.004, 0);
     flag(7.95 + joint, 8.38 - joint, 22, 0, sett, 0.085, F.setts[0]);
     flag(8.38 + joint, 8.79 - joint, 22, 0.5, sett, 0.085, F.setts[1]);
-    flag(8.79, 9.0, 24, 0, kerb, 0.08, F.setts[1] + 0.004);
+    flag(8.79, 9.0, 24, 0, kerb, 0.12, F.setts[1] + 0.004, 0);
     yield;
 
     /* the meadow */

@@ -47,18 +47,18 @@ export function createCuyTown(ctx: TownContext) {
     p.face(still(trapezoid(w, h)).map(([a, b]): V3 => [a, b, 0.004]), [0, 0, 1], [tone('#6d4e39'), tone('#6d4e39'), tone('#4a3427'), tone('#4a3427')]);
     if (open) block(p.at(open * (w / 2 + 0.005), 0, 0.045, open * -0.5), open > 0 ? 0 : -0.13, open > 0 ? 0.13 : 0, 0.005, h * 0.93, -0.03, 0.03, joinery, { bevel: 0.012, hide: 'd' });
   }
-  /** A window in a painted frame, a bar across it, a box of flowers under it (`flowers`, their colour). */
-  function light(g: T.Object3D, f: Pen, x: number, y: number, w: number, h: number, joinery: RGB, o: { flowers?: RGB; seed?: number; group?: string } = {}) {
+  /** A window in a painted frame, a bar across it, a box of flowers under it (`flowers`, their colour; `box`, where the box ends either side of the window's middle). */
+  function light(g: T.Object3D, f: Pen, x: number, y: number, w: number, h: number, joinery: RGB, o: { flowers?: RGB; box?: P2; seed?: number; group?: string } = {}) {
     const p = f.at(x, y, 0),
       hole = trapezoid(w, h, 0, 0.04);
     frame(p, trapezoid(w, h, 0.04, 0.04), hole, 0, 0.045, joinery, { bevel: 0.012 });
     pane(g, material, p, hole, 0.012, { group: o.group });
     block(p, -0.015, 0.015, 0, h, 0.01, 0.035, joinery, { bevel: 0, hide: 'udb' });
     if (!o.flowers) return;
-    const b = w / 2 + 0.06;
-    block(p, -b, b, -0.115, -0.045, 0, 0.1, tone(W.timberDark), { bevel: 0, hide: 'bdu' });
+    const [a, b] = o.box ?? [-w / 2 - 0.06, w / 2 + 0.06];
+    block(p, a, b, -0.115, -0.056, 0, 0.1, tone(W.timberDark), { bevel: 0, hide: 'bdu' });
     // A low bank of leaves with the flowers in it, lumpy, spilling a little over the box's front.
-    cloth(p, 7, 2, (u, v) => [(u - 0.5) * 2 * (b + 0.004), -0.05 + 0.055 * Math.sin(PI * (0.12 + 0.76 * v)) * (0.8 + 0.5 * hash(Math.round(u * 7) * 3.1 + (o.seed ?? 0))) - 0.03 * (1 - v), 0.116 - 0.112 * v], (u, v) => (hash(Math.round(u * 7) * 5.3 + Math.round(v * 2) * 9.1 + (o.seed ?? 0)) < 0.5 ? o.flowers! : tone(W.leaf, 1.05 - 0.25 * v)));
+    cloth(p, 7, 2, (u, v) => [a - 0.004 + (b - a + 0.008) * u, -0.05 + 0.055 * Math.sin(PI * (0.12 + 0.76 * v)) * (0.8 + 0.5 * hash(Math.round(u * 7) * 3.1 + (o.seed ?? 0))) - 0.03 * (1 - v), 0.116 - 0.112 * v], (u, v) => (hash(Math.round(u * 7) * 5.3 + Math.round(v * 2) * 9.1 + (o.seed ?? 0)) < 0.5 ? o.flowers! : tone(W.leaf, 1.05 - 0.25 * v)));
   }
   /** Two slopes of clay tiles or of thatch over a house w by d, its walls' top at `y`, rising `rise` to a ridge along x. */
   function roofOver(p: Pen, straw: Pen, w: number, d: number, y: number, rise: number, kind: 'tile' | 'thatch', gable: RGB, seed: number) {
@@ -98,11 +98,14 @@ export function createCuyTown(ctx: TownContext) {
       joinery = tone([W.blue, W.teal, W.crimson][s.door]),
       f = p.at(0, 0, d / 2),
       side = i % 2 ? -1 : 1,
-      flowers = tone([W.crimson, W.mustard, '#c98a86'][i % 3]);
+      flowers = tone([W.crimson, W.mustard, '#c98a86'][i % 3]),
+      // The box under the window ends where the open door's leaf comes round to.
+      leaf = 0.435 * w - 0.264,
+      box: P2 = side > 0 ? [-0.155, leaf] : [-leaf, 0.155];
     frustum(p, -0.07, w + 0.1, d + 0.1, M.foot, w + 0.07, d + 0.07, tone(W.stone[i % 3]), { top: true, foot: 0.8 });
     walls(p, w, d, M.foot, eaves, adobe);
     way(f, side * w * 0.2, M.foot, ...M.door, joinery, -side);
-    light(g, f, -side * w * 0.235, 0.215, 0.19, tall ? 0.13 : 0.17, joinery, { flowers, seed: i });
+    light(g, f, -side * w * 0.235, 0.215, 0.19, tall ? 0.13 : 0.17, joinery, { flowers, box, seed: i });
     if (tall) {
       // The upper storey: a timber balcony on two brackets, its rail in the house's colour, a way onto it and a window.
       const y = 0.385,
@@ -177,8 +180,8 @@ export function createCuyTown(ctx: TownContext) {
   function fountain(p: Pen) {
     const pale = tone(W.stoneLight),
       water = tone(palette.poolEdge);
-    turned(p, [[0.285, -0.05], [0.268, 0.135, true], [0.2, 0.135, true], [0.195, 0.07]], 14, [tone(W.stone[0], 0.75), tone(W.stone[1]), pale, tone(W.stone[0], 0.7)]);
-    turned(p, [[0.2, 0.098], [0, 0.104]], 12, water);
+    turned(p, [[0.285, -0.05], [0.268, 0.135, true], [0.2, 0.135, true], [0.195, 0.07]], 20, [tone(W.stone[0], 0.75), tone(W.stone[1]), pale, tone(W.stone[0], 0.7)]);
+    turned(p, [[0.2, 0.098], [0, 0.104]], 20, water);
     turned(p, [[0.07, 0.09], [0.036, 0.18], [0.115, 0.235], [0.12, 0.262, true], [0.09, 0.262]], 8, pale);
     turned(p, [[0.1, 0.254], [0.045, 0.264], [0.034, 0.3], [0, 0.322]], 8, [water, water, shade(water, 1.1), shade(water, 1.15)]);
   }

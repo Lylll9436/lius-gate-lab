@@ -671,10 +671,9 @@ function curlAt(x: number, y: number, z: number, seed: number) {
 /**
  * A body through rings, its surface swelling into the animal's own field of soft curls when it is
  * `wool` (so neighbouring parts read as one coat). `x` is its middle's place across. Closed at an end
- * whose ring has no width; open at one that has, and at its first the wool may hang over what is under
- * it in soft points (`lip`, how far).
+ * whose ring has no width; open at one that has.
  */
-function through(out: Soup, m: T.Matrix4 | null, rings: Ring[], cols: number, tone: (r: number, c: number, into: T.Color) => unknown, o: { wool?: Wool; x?: number; lip?: number } = {}) {
+function through(out: Soup, m: T.Matrix4 | null, rings: Ring[], cols: number, tone: (r: number, c: number, into: T.Color) => unknown, o: { wool?: Wool; x?: number } = {}) {
   const R = rings.length - 1, w = o.wool, curls: number[] = [],
     shut = (r: number) => rings[r][3] === 0;
   // Wound outward from its own middle line, ring by ring: a bent body's outside is not away from any one point.
@@ -689,11 +688,6 @@ function through(out: Soup, m: T.Matrix4 | null, rings: Ring[], cols: number, to
     const q = w && !shut(r) ? sstep(curlAt(v.x / w.pitch, v.y / w.pitch, v.z / w.pitch, w.seed), 0.3, 0.98) : 0.5;
     curls[r * cols + c] = q;
     if (w && !shut(r)) set(w.amp * (q - 0.5));
-    if (o.lip && !r) {
-      const l = o.lip * hash(c * 7 + (w?.seed ?? 0));
-      v.y -= l * Math.sin(run);
-      v.z -= l * Math.cos(run);
-    }
   }, (r, c, into) => {
     tone(r, c, into);
     if (w) into.multiplyScalar(mix(0.62, 1.1, curls[r * cols + c]));
@@ -739,18 +733,17 @@ const ALPACA = {
 };
 /** Where an alpaca's head sits on its neck, standing and grazing: the pivot its head turns about. */
 export const ALPACA_HEAD: Record<'standing' | 'grazing', { at: V3; pitch: number }> = { standing: { at: [0, 1.0, 0.345], pitch: 0.1 }, grazing: { at: [0, 0.2, 0.562], pitch: 1.02 } };
-/** The trunk, from the rump to under the shoulders' wool; and the neck, from that wool's hem (it lies over the trunk like a cape) up to the head. */
-const TRUNK: Ring[] = [[0.575, -0.425, 0, 0, 0, 0], [0.575, -0.385, 0, 0.1, 0.1, 0.11], [0.562, -0.32, 0, 0.158, 0.153, 0.157], [0.553, -0.235, 0, 0.186, 0.177, 0.18], [0.55, -0.14, 0, 0.194, 0.18, 0.19], [0.55, -0.045, 0, 0.19, 0.172, 0.19], [0.553, 0.05, 0.03, 0.178, 0.16, 0.184]],
+/** The trunk, from the rump to the shoulders; and the neck, on from them up to the head: one coat. */
+const TRUNK: Ring[] = [[0.575, -0.425, 0, 0, 0, 0], [0.575, -0.385, 0, 0.1, 0.1, 0.11], [0.562, -0.32, 0, 0.158, 0.153, 0.157], [0.553, -0.235, 0, 0.186, 0.177, 0.18], [0.55, -0.14, 0, 0.194, 0.18, 0.19], [0.55, -0.045, 0, 0.192, 0.174, 0.195], [0.554, 0.035, 0.04, 0.193, 0.172, 0.202]],
   NECK: Record<'standing' | 'grazing', Ring[]> = {
-    standing: [[0.555, 0.02, 0.05, 0.2, 0.177, 0.206], [0.566, 0.112, 0.18, 0.194, 0.17, 0.203], [0.612, 0.192, 0.6, 0.168, 0.143, 0.178], [0.685, 0.242, 1.02, 0.138, 0.119, 0.142], [0.765, 0.276, 1.2, 0.114, 0.102, 0.114], [0.845, 0.302, 1.28, 0.1, 0.092, 0.099], [0.925, 0.322, 1.34, 0.09, 0.084, 0.09], [1.0, 0.338, 1.36, 0.066, 0.06, 0.064]],
-    grazing: [[0.555, 0.02, 0.04, 0.2, 0.176, 0.206], [0.564, 0.112, 0.04, 0.192, 0.165, 0.2], [0.562, 0.19, -0.1, 0.17, 0.149, 0.177], [0.55, 0.285, -0.38, 0.138, 0.125, 0.14], [0.495, 0.375, -0.75, 0.113, 0.107, 0.112], [0.42, 0.45, -0.98, 0.099, 0.095, 0.098], [0.335, 0.505, -1.1, 0.09, 0.086, 0.089], [0.245, 0.545, -1.16, 0.066, 0.064, 0.066]],
+    standing: [[0.566, 0.112, 0.18, 0.194, 0.17, 0.203], [0.612, 0.192, 0.6, 0.168, 0.143, 0.178], [0.685, 0.242, 1.02, 0.138, 0.119, 0.142], [0.765, 0.276, 1.2, 0.114, 0.102, 0.114], [0.845, 0.302, 1.28, 0.1, 0.092, 0.099], [0.925, 0.322, 1.34, 0.09, 0.084, 0.09], [1.0, 0.338, 1.36, 0.066, 0.06, 0.064]],
+    grazing: [[0.564, 0.112, 0.04, 0.192, 0.165, 0.2], [0.562, 0.19, -0.1, 0.17, 0.149, 0.177], [0.55, 0.285, -0.38, 0.138, 0.125, 0.14], [0.495, 0.375, -0.75, 0.113, 0.107, 0.112], [0.42, 0.45, -0.98, 0.099, 0.095, 0.098], [0.335, 0.505, -1.1, 0.09, 0.086, 0.089], [0.245, 0.545, -1.16, 0.066, 0.064, 0.066]],
   };
 const LEGS = [[-0.094, 0.14], [0.094, 0.14], [-0.1, -0.25], [0.1, -0.25]] as const;
 function alpacaBody(out: Soup, tone: AlpacaTone, grazing: boolean, seed: number) {
   const A = ALPACA[tone], wool = lin(A.wool), W: Wool = { pitch: 0.17, amp: 0.036, seed: seed * 7 + 1 }, down = -Math.PI / 2,
     plain = (_r: number, _c: number, into: T.Color) => into.copy(wool);
-  through(out, null, TRUNK, 16, (r, _c, into) => into.copy(wool).multiplyScalar(r > 5 ? 0.62 : r > 4 ? 0.9 : 1), { wool: W });
-  through(out, null, NECK[grazing ? 'grazing' : 'standing'], 14, plain, { wool: { ...W, amp: 0.02 }, lip: 0.045 });
+  through(out, null, [...TRUNK, ...NECK[grazing ? 'grazing' : 'standing']], 16, plain, { wool: { ...W, amp: 0.028 } });
   through(out, null, [[0.61, -0.4, -1.1, 0.035, 0.03, 0.03], [0.55, -0.432, -1.35, 0.052, 0.045, 0.045], [0.475, -0.448, -1.5, 0.036, 0.034, 0.034], [0.445, -0.45, -1.5, 0, 0, 0]], 6, plain, { wool: { pitch: 0.09, amp: 0.02, seed: seed * 7 + 2 } });
   // Legs: full woolly breeches to the knee, slim and clean below, on dark two-toed feet.
   for (const [x, z] of LEGS) {
