@@ -717,9 +717,11 @@ export function* buildTownInSteps(options: TownOptions = {}) {
     tropicLand,
     tropic,
     later,
-    // SDE4's plan and height as built (town-sde4's Sde4Build; none yet if it is built later), and the
-    // garden's and Filip's groups.
-    tropicSde4: sde4!,
+    // SDE4's plan and height as built (town-sde4's Sde4Build; none until it is, if it is built later), and
+    // the garden's and Filip's groups.
+    get tropicSde4() {
+      return sde4;
+    },
     tropicGarden: tropicGardenGroup,
     filip: filipGroup,
     models,

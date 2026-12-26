@@ -1178,6 +1178,7 @@ let stepReport;
     [phased.animated.length, phased.lamps.length, phased.clocks.length, new Set(phased.models.keys())],
     'Built with its islands later, the town has other moving parts, lamps, clocks or models.',
   );
+  assert.deepEqual(town.tropicSde4, phased.tropicSde4, 'Built with its islands later, the town hands back another plan or height of SDE4, or none.');
   stepReport = `or in ${steps.length} steps, the longest ${steps[slowest].paced.toFixed(1)} ms at the limits' pace, its neighbour islands after it, the same ${compared} meshes vertex by vertex`;
 }
 // The visitor's pan limit holds the target within PAN.lift of the subject's ground, sliding it along
