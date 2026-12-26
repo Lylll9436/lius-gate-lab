@@ -831,7 +831,8 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
   }
   // And however often the town is held they stay in step with their keeper: each clock falls behind by its own settling at every Pause.
   const his = model.animated.find((e) => e.object.name === 'matias'),
-    k = D.acts.findIndex((acts) => acts.at(-1).kind === 'go'),
+    // (The first that sets off to be fed again: he is on his way too all that while.)
+    k = D.acts.reduce((a, acts, i) => (acts.at(-1).t0 < D.acts[a].at(-1).t0 ? i : a), 0),
     at = from + D.acts[k].at(-1).t0 + 3,
     behind = [his, entries[k]].map(({ object, update }) => {
       // Its way with no Pause, and where on it it is after ten.

@@ -30,6 +30,9 @@ import { timeSteps } from './pace.mjs';
 // - his looks: at each cuy that pulls at his greens as it does (leaning them to it, up to half a radian to either
 //   side), past his camera down at their square, up from his strings at least three times; and at every turn
 //   on the spot his head is ahead of his feet;
+// - his greens: he takes them out of the barrow, his hand over its tub; each pull takes one leaf of them, the
+//   one before the nose that pulls, till there is half of them or less; the rest he lays on the grass, and there
+//   it lies, a cuy's nose at it, until it is eaten up;
 // - from the island's own file view he is in sight at his three activities, and never long out of it on his ways;
 // - the cuys keep off him (once the herd is on the island);
 // - batched by the town he moves as he does here, his greens, his camera and his strap with him.
@@ -73,6 +76,7 @@ assert(own, 'Matias is not in the town.');
 const isle = own.parent.getWorldPosition(new T.Vector3()),
   H = 14,
   corners = [],
+  greens = [],
   ofMesh = [],
   meshNames = [],
   /** The animals that stay: a mesh by itself, for their small doings, and in his way like all the rest. */
@@ -88,12 +92,14 @@ town.traverse((m) => {
   const s = g.boundingSphere.clone().applyMatrix4(m.matrixWorld);
   if (Math.hypot(s.center.x - isle.x, s.center.z - isle.z) - s.radius > H) return;
   const n = g.index ? g.index.count : q.count,
+    colour = g.getAttribute('color'),
     at = [0, 0, 0].map(() => new T.Vector3());
   let used = false;
   for (let i = 0; i < n; i += 3) {
     at.forEach((p, k) => p.fromBufferAttribute(q, g.index ? g.index.getX(i + k) : i + k).applyMatrix4(m.matrixWorld).sub(isle));
     if (at.every((p) => Math.hypot(p.x, p.z) > H - 0.5) || at.every((p) => p.y < -0.35)) continue;
     for (const p of at) corners.push(p.x, p.y, p.z);
+    greens.push(colour && [0, 1, 2].map((k) => (g.index ? g.index.getX(i + k) : i + k)).every((c) => colour.getY(c) > 1.1 * colour.getX(c) && colour.getY(c) > 1.5 * colour.getZ(c)));
     ofMesh.push(meshNames.length);
     used = true;
   }
@@ -197,6 +203,8 @@ assert(animated.length === 1 && entry.object === him && him.name === 'matias' &&
 }
 
 /* ---- his day ---- */
+/** He has the greens in his hand: from when it closes on them in the barrow until it opens over the grass. */
+const holdsGreens = (day) => day.greens > 0.48 && day.laid < 0.42;
 const alike = (a, b, at = '') => {
   for (const key of Object.keys(a)) {
     const [p, q] = [a[key], b[key]];
@@ -321,18 +329,19 @@ const soles = joints.knees.map((knee) => {
     assert(m.part <= (walks ? 0.044 : 0.036), `${when} Matias's ${m.of} moves ${f3(m.part)} in a sixtieth of a second.`);
     assert(m.leg <= (walks ? 0.075 + 0.15 * steep : 0.036), `${when} a leg of Matias's moves ${f3(m.leg)} in a sixtieth of a second.`);
     if (before) {
-      let pop = 0;
+      let pop = 0,
+        of = 0;
       for (let k = 0; k < delta.length; k += 3) {
         const d = Math.hypot(delta[k] - before[k], delta[k + 1] - before[k + 1], delta[k + 2] - before[k + 2]);
-        if (d > pop) pop = d;
+        if (d > pop) [pop, of] = [d, k];
       }
-      assert(pop <= (walks ? 0.026 + 0.08 * steep : 0.02), `${when} a part of Matias pops (its motion ${f3(pop)} off the frame before's).`);
+      assert(pop <= (walks ? 0.026 + 0.08 * steep : 0.02), `${when} Matias's ${meshes[who[of / 3]].parent.name} pops (its motion ${f3(pop)} off the frame before's).`);
       most.pop = Math.max(most.pop, pop);
     }
     const turn = Math.abs(plan.angleDiff(day.heading, prev.heading)) / frame;
     assert(turn <= 2.5, `${when} Matias turns ${f3(turn)} a second.`);
     // Out of its reach his arm would go straight: whatever he holds or takes hold of.
-    for (const [k, on] of [[0, day.greens > 0.35 || day.film > 0.6 || day.bass > 0.95], [1, day.kneel > 0.95 || day.bass > 0.26]])
+    for (const [k, on] of [[0, holdsGreens(day) || day.film > 0.6 || day.bass > 0.95], [1, day.kneel > 0.95 || day.bass > 0.26]])
       if (on) {
         const reach = R.figureHand(joints, k).distanceTo(joints.arms[k].position);
         assert(reach < 0.2145, `${when} Matias's ${k ? 'left' : 'right'} arm goes straight (${f3(reach)}).`);
@@ -475,6 +484,8 @@ const soles = joints.knees.map((knee) => {
       const [across, ahead] = onBench(tris[o + k], tris[o + k + 2]);
       return Math.abs(across) < 0.9 && Math.abs(ahead + 0.035) < 0.24 && tris[o + k + 1] < seat.top + 0.03;
     }),
+    /** Or a leaf of the heap in his barrow, which he puts his hand in. */
+    heap = (o) => greens[o / 9] && [0, 3, 6].every((k) => Math.hypot(tris[o + k] - C.KEEPER.barrow.at[0], tris[o + k + 2] - C.KEEPER.barrow.at[1]) < 0.62),
     leaves = new Map(),
     /** A leaf in his way is the planting's: told at the end, once a plant. */
     leaf = (at, d, t, what) => {
@@ -525,7 +536,7 @@ const soles = joints.knees.map((knee) => {
       v.set(now.at[k], now.at[k + 1], now.at[k + 2]);
       // (A boot goes over a step as near as it likes: his soles are measured against the floor drawn, above.)
       const boot = joints.knees.includes(m.parent) ? 0.1 : 0.06,
-        near = nearest(v, 0.06, (q, o) => ground(q, boot) || (seated && bench(o)));
+        near = nearest(v, 0.06, (q, o) => ground(q, boot) || (seated && bench(o)) || (day.greens > 0 && day.greens < 1 && heap(o)));
       if (!near) continue;
       if (near.of.leaf) {
         if (near.d < 0.02) leaf(near.at, near.d, t, `his ${m.parent.name}`);
@@ -546,7 +557,7 @@ const soles = joints.knees.map((knee) => {
     most = { greens: 0, camera: 0 };
   for (let t = 0; t < P; t += 0.05) {
     const day = D.day(t),
-      held = [...(day.greens > 0.35 ? ['greens'] : []), ...(day.film > 0.66 ? ['camera'] : [])];
+      held = [...(holdsGreens(day) ? ['greens'] : []), ...(day.film > 0.66 ? ['camera'] : [])];
     if (!held.length) continue;
     entry.update(t, 0, 0);
     parent.updateMatrixWorld(true);
@@ -769,6 +780,88 @@ const soles = joints.knees.map((knee) => {
   }
   assert(ups >= 3, `Matias looks up from his strings ${ups} times in ${(to - from).toFixed(0)} s.`);
   said.push(`at his turns his head is ${f3(least)} ahead of his feet, and he looks up from his strings ${ups} times`);
+}
+
+/* ---- what becomes of his greens ---- */
+if (names.includes('cuy-herd')) {
+  const { herdDay, HERD } = await load('cuy-herd'),
+    { STIRS, PULL, GREENS_GO } = await load('cuy-feeding'),
+    herd = herdDay(F.MATIAS_DAY),
+    mesh = props.greens.children.find((c) => c.isMesh),
+    { row } = props.greens.userData,
+    tips = Array.from({ length: L.LEAVES }, (_, k) => row.indexOf(k * 8 + 7)),
+    /** Each leaf's tip and its root at a time, in the island; how long it is; and which way it points from his hand. */
+    leaves = (t) => {
+      entry.update(t, 0, 0);
+      parent.updateMatrixWorld(true);
+      const q = mesh.geometry.attributes.position,
+        root = props.greens.localToWorld(new T.Vector3());
+      return tips.map((c) => {
+        const tip = props.greens.localToWorld(new T.Vector3().fromBufferAttribute(q, c));
+        return { long: tip.distanceTo(root), way: Math.atan2(tip.x - root.x, tip.z - root.z) };
+      });
+    },
+    noses = (t) => HERD.map((c, k) => {
+      const m = herd.day(k, t);
+      return [m.x + 0.25 * c.scale * Math.sin(m.heading + m.look), m.z + 0.25 * c.scale * Math.cos(m.heading + m.look)];
+    }),
+    sum = (list) => list.reduce((n, l) => n + l.long, 0);
+  // Out of the barrow: his hand over its tub when they first show.
+  {
+    let t = P - 20;
+    for (; t < P; t += frame) {
+      entry.update(t, 0, 0);
+      if (props.greens.visible) break;
+    }
+    parent.updateMatrixWorld(true);
+    const { at: [bx, bz], ry } = C.KEEPER.barrow,
+      h = R.figureHand(joints, 0).applyMatrix4(him.matrixWorld),
+      [along, across] = [(h.x - bx) * Math.cos(ry) - (h.z - bz) * Math.sin(ry), (h.x - bx) * Math.sin(ry) + (h.z - bz) * Math.cos(ry)],
+      over = h.y - floor(h.x, h.z);
+    assert(Math.abs(along) < 0.31 && Math.abs(across) < 0.18 && over > 0.4 && over < 0.52, `At ${f3(t)} s the greens are in Matias's hand, and it is ${f3(along)} along his barrow and ${f3(across)} across it, ${f3(over)} up.`);
+    said.push(`he takes his greens out of the barrow, his hand ${f3(Math.min(0.33 - Math.abs(along), 0.2 - Math.abs(across)))} inside its rim`);
+  }
+  // Eaten: a leaf a pull.
+  const from = F.MATIAS_DAY.feed[0],
+    whole = sum(leaves(from)),
+    taken = new Set();
+  for (const { k, t } of STIRS.filter((s) => 'pull' in s)) {
+    const [before, after] = [leaves(from + t + 0.55 * PULL), leaves(from + t + 0.85 * PULL)],
+      gone = before.map((l, i) => i).filter((i) => before[i].long - after[i].long > 0.08),
+      root = props.greens.localToWorld(new T.Vector3()),
+      nose = noses(from + t + 0.5 * PULL)[k],
+      off = gone.length === 1 ? Math.abs(plan.angleDiff(before[gone[0]].way, Math.atan2(nose[0] - root.x, nose[1] - root.z))) : 9;
+    assert(off < 0.45 && !taken.has(gone[0]), `Cuy ${k} pulls at his greens ${f3(t)} s into the feeding, and ${gone.length === 1 ? `the leaf that goes is ${f3(off)} round from its nose` : `${gone.length} leaves go`}.`);
+    taken.add(gone[0]);
+  }
+  const left = sum(leaves(from + GREENS_GO.laid[0])) / whole;
+  assert(left < 0.55, `When he lays them down there is ${f3(left)} of his greens left.`);
+  // The rest: on the grass from when he has let go of it, before their noses, until it is gone.
+  const lies = props.greens.position.clone();
+  let far = 0,
+    down = 0,
+    was = null;
+  for (let t = from + GREENS_GO.laid[1]; t < from + GREENS_GO.rest[1] - 0.1; t += 0.2) {
+    const now = leaves(t),
+      q = mesh.geometry.attributes.position,
+      at = props.greens.localToWorld(lies.set(0, 0, 0.06)).clone();
+    let low = Infinity;
+    for (let c = 0; c < q.count; c++) {
+      if (props.greens.userData.piece[c] === L.PIECES.greens.fist) continue;
+      props.greens.localToWorld(v.fromBufferAttribute(q, c));
+      low = Math.min(low, v.y - floor(v.x, v.z));
+    }
+    assert(props.greens.visible && Math.abs(low) < 0.025 && (!was || Math.hypot(at.x - was.x, at.z - was.z) < 1e-6), `At ${f3(t)} s the rest of his greens is ${f3(low)} over the grass, or moves.`);
+    down = Math.max(down, Math.abs(low));
+    if (t > from + GREENS_GO.rest[0]) far = Math.max(far, Math.min(...noses(t).map(([x, z]) => Math.hypot(x - at.x, z - at.z))));
+    was = at;
+    assert(sum(now) <= left * whole + 1e-6, `At ${f3(t)} s there is more of his greens than he laid down.`);
+  }
+  assert(far < 0.16, `The rest of his greens is eaten with the nearest nose ${f3(far)} from it.`);
+  entry.update(from + GREENS_GO.rest[1] + 0.1, 0, 0);
+  assert(!props.greens.visible, 'His greens are never eaten up.');
+  said.push(`each pull takes one leaf, till there is ${f3(left)} of them; the rest lies on the grass (${f3(down)} off it), a nose within ${f3(far)} of it until it is gone`);
+  entry.update(0, 0, 0);
 }
 
 /* ---- the cuys, and how the town has him ---- */

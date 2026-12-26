@@ -685,7 +685,7 @@ export function createCuyBuilt(ctx: TownContext) {
     const climbing = createSheet(),
       perch = pergola(w, t, climbing);
     yield;
-    barrow(l, 4.35, -1.45, 0.5);
+    barrow(l, ...C.KEEPER.barrow.at, C.KEEPER.barrow.ry);
     yield;
     lamps(g, l);
     yield;

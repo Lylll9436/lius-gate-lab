@@ -1,11 +1,13 @@
 import * as T from 'three';
-import { FEED, leanAt, lookAt, tugAt } from './cuy-feeding';
+import { FEED, GREENS_GO, leafAt, leanAt, lookAt, stemsAt, tugAt } from './cuy-feeding';
 import { groundAt } from './cuy-land';
 import * as C from './cuy-plan';
 import {
   BASS,
+  bitten,
   CAMERA,
   createMatiasSteps,
+  LEAVES,
   MATIAS_HOLDS,
   MATIAS_PLAYS,
   MATIAS_PLUCK,
@@ -39,7 +41,8 @@ import { finish, type Steps, type TownContext } from './town-shared';
  * Everything is in the island's own frame (its origin the island's middle, +x east, +z south, y up), read
  * from the plan (cuy-plan.ts: KEEPER, LOOP, PLAZA, SIERRA, TOWN) and never pinned by hand. His props have a
  * place of their own whenever he does not hold them: the bass lies on the bench, the camera goes in his
- * waistcoat (its stick slid in), the greens come from its back pocket.
+ * waistcoat (its stick slid in), the greens come out of his barrow, and what is left of them lies on the
+ * grass until the cuys have eaten it.
  */
 const S = MATIAS_SCALE;
 const { PI, sin, cos, hypot, abs, max, min, atan2, floor: whole } = Math;
@@ -459,11 +462,39 @@ const place = (p: readonly number[], q: T.Quaternion): Place => ({ p: v3(p), q }
 const inHand = (hand: V3, q: T.Quaternion, hold: Hold): Place => ({ p: v3(hand).sub(v3(palmOf(hold)).applyQuaternion(q)), q });
 /** As far as an arm goes (the rig's units): its bones are 0.215 in all. */
 const LONGEST = 0.2138;
-/** The greens held out to the cuys, kneeling, and carried before him as he walks up with them; and at his back pocket, his hand behind his right hip. */
+/**
+ * The greens held out to the cuys, kneeling; carried before him; and at the end what is left of them, held down
+ * over the grass (`low`: how far over where it comes to lie) with its leaves on it, before he lets it go.
+ */
 const GREENS = {
   offer: { ...place([-0.046, 0.432, 0.206], aim([0, 0, 1], [0.13, -0.5, 1], [0, 1, 0], [0, 1, 0.3])), bend: [-0.9, -0.2, -0.3] as V3 },
   carry: { ...inHand([-0.108, 0.45, 0.122], aim([0, 0, 1], [0.12, 0.62, 0.8], [0, 1, 0], [0, 0.8, -0.6]), MATIAS_HOLDS.greens), bend: [-0.9, -0.55, -0.25] as V3 },
-  pocket: { ...inHand([-0.158, 0.424, -0.092], aim([0, 0, 1], [0.1, 0.9, -0.5], [0, 1, 0], [0.2, 0.5, 0.85]), MATIAS_HOLDS.greens), bend: [-0.75, 0.1, -0.7] as V3 },
+  low: { over: 0.16, tip: 0.8, bend: [-0.9, -0.1, -0.2] as V3 },
+};
+/**
+ * How he takes them out of the barrow, `p` of the way through it: his hand down among the leaves over its rim
+ * (`heap`: how far ahead of him and to his left as he stands before it, and how high over the ground), he
+ * leaning over (`over`: ahead and round); his fingers close; and he draws a bunch out of the heap (`open`: how
+ * much of it is out), up and back to him on an arc (`arc`).
+ */
+const GATHER = {
+  heap: [0.38, -0.03, 0.43] as V3,
+  over: [0.7, 0.3] as [number, number],
+  bend: [-0.8, 0.5, -0.4] as V3,
+  arc: 0.13,
+  down: (p: number) => smooth(p, 0, 0.38),
+  close: (p: number) => smooth(p, 0.36, 0.48),
+  draw: (p: number) => smooth(p, 0.48, 1),
+  open: (p: number) => smooth(p, 0.47, 0.74),
+};
+/** How he lays the rest of them on the grass, `p` of the way through it: down with it, leaning over (`over`); his fingers open; it falls the last of the way; and his hand comes back. (`thick`: from the grass to the middle of its stems, lying there.) */
+const LAYING = {
+  over: 0.58,
+  thick: 0.046,
+  down: (p: number) => smooth(p, 0, 0.42),
+  open: (p: number) => smooth(p, 0.42, 0.53),
+  fall: (p: number) => smooth(p, 0.49, 0.68),
+  back: (p: number) => smooth(p, 0.54, 1),
 };
 /** How far they draw the greens after them with a tug (MatiasMoment's `tug`), out and down, and how far he leans after (so his arm keeps its bend). */
 const TUG = { out: 0.018, down: 0.006, lean: 0.06 };
@@ -547,9 +578,9 @@ function put(g: T.Object3D, at: Place) {
   g.position.copy(at.p);
   g.quaternion.copy(at.q);
 }
-/** The fingers of a hold, `closed` of the way round it: they close out of his palm. */
+/** The fingers of a hold, `closed` of the way round it: they close out of his palm, where they are `least` of themselves (or nothing, if the thing goes on without them). */
 const PALMS = { greens: v3(palmOf(MATIAS_HOLDS.greens)), camera: v3(palmOf(MATIAS_HOLDS.camera)), neck: v3(palmOf(MATIAS_HOLDS.neck)), pluck: v3(MATIAS_PLUCK) };
-const closing = (p: T.Vector3, palm: T.Vector3, closed: number) => (closed < 1 ? p.sub(palm).multiplyScalar(mix(0.45, 1, closed)).add(palm) : p);
+const closing = (p: T.Vector3, palm: T.Vector3, closed: number, least = 0.45) => (closed < 1 ? p.sub(palm).multiplyScalar(mix(least, 1, closed)).add(palm) : p);
 
 /**
  * One moment of his day: where he is, and everything that moves of him, each a number that goes from one act
@@ -559,8 +590,9 @@ const closing = (p: T.Vector3, palm: T.Vector3, closed: number) => (closed < 1 ?
  *   tips from foot to foot, `pace` how much of a full stride he goes at, `slope` how steeply his way goes up;
  * - `kneel`, `sit`: how far down on his knee, and up on the bench;
  * - `look` and `nod`: which way he looks, off the way he faces (to his left) and down from level;
- * - `greens` (from his pocket, 0, to carried before him, 1), `offer` (to held out, kneeling), `leaves` how much
- *   of the bundle there is, `turn` how far round he leans it, `nudge` how he shakes it and `tug` how it is pulled at;
+ * - `greens` (from in his barrow, 0, to carried before him, 1), `offer` (to held out, kneeling), `turn` how far
+ *   round he leans them, `nudge` how he shakes them and `tug` how they are pulled at; `eaten` how long the cuys
+ *   have been at them (seconds: cuy-feeding says what is left), and `laid` (to what is left lying on the grass, 1);
  * - `film` (from in his waistcoat, 0, to held up, 1), `pan` how he turns with it;
  * - `bass` (from lying on the bench, 0, to in his hands, 1), `strap` how far it is over his shoulder and round
  *   him, `beat` where he is in his tune and `play` how much he plays.
@@ -582,7 +614,8 @@ type MatiasMoment = {
   nod: number;
   greens: number;
   offer: number;
-  leaves: number;
+  eaten: number;
+  laid: number;
   turn: number;
   nudge: number;
   tug: number;
@@ -595,7 +628,7 @@ type MatiasMoment = {
 };
 /** Where he is in his day: at one of his three activities, or walking between. */
 type MatiasStation = 'feed' | 'film' | 'play' | 'walk';
-const MOVING = ['x', 'z', 'swing', 'tip', 'pace', 'slope', 'kneel', 'sit', 'look', 'nod', 'greens', 'offer', 'leaves', 'turn', 'nudge', 'tug', 'film', 'pan', 'bass', 'strap', 'beat', 'play'] as const;
+const MOVING = ['x', 'z', 'swing', 'tip', 'pace', 'slope', 'kneel', 'sit', 'look', 'nod', 'greens', 'offer', 'eaten', 'laid', 'turn', 'nudge', 'tug', 'film', 'pan', 'bass', 'strap', 'beat', 'play'] as const;
 
 /** His tune: its `tempo` (beats a minute), the places his left hand goes up the neck (one a bar of four beats: how far from NECK.from to NECK.to), how far the strings go under his fingers, his foot's tap (his left; the right half as far, off the beat), and his shoulders' nod and sway. */
 const MATIAS_TUNE = { tempo: C.ZOO_TEMPO, bars: [0.75, 0.75, 0.2, 0.45, 0.75, 1, 0.2, 0.5], pluck: 0.013, foot: 0.3, nod: 0.04, sway: 0.05 };
@@ -612,12 +645,12 @@ function fretting(beat: number) {
   return mix(on(bar), on(bar + 1), smoothstep((beat / 4 - bar - 0.75) / 0.25));
 }
 /**
- * What a pose needs of the island: the floor's heights where he stands before he kneels and where he kneels
- * (`knees`) and where he stands before the bench (`stood`); his seated root's height over that (`seated`, the
+ * What a pose needs of the island: where his hand takes the greens out of the barrow (`heap`) and where he lays
+ * the rest of them (`rest`); the floor's heights where he stands before he kneels and where he kneels (`knees`) and where he stands before the bench (`stood`); his seated root's height over that (`seated`, the
  * rig's units); and the bass on the bench, in the island (`bassAt`) and as he sees it, standing before the
  * bench and facing east (`lying`, the rig's units).
  */
-type MatiasPlaces = { knees: [number, number]; stood: number; seated: number; bassAt: Place; lying: Place };
+type MatiasPlaces = { heap: Place; rest: Place; knees: [number, number]; stood: number; seated: number; bassAt: Place; lying: Place };
 /**
  * Pose him for a moment `m`, from nothing else: every joint and prop any pose moves is set on each call.
  * Returns his root's height in the island: his soles say how high it is.
@@ -655,11 +688,19 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
     yaw = -0.06 * m.swing;
     roll = 0.018 * m.tip;
   }
-  // His trunk: down to the cuys, up with the camera, over the bench for his bass and back into his tune.
+  // His trunk: over the barrow for the greens, down to the cuys, up with the camera, over the bench for his bass and back into his tune.
+  if (m.greens > 0 && m.greens < 1) {
+    const over = GATHER.down(m.greens) * (1 - smooth(m.greens, 0.5, 0.94));
+    pitch += GATHER.over[0] * over;
+    yaw += GATHER.over[1] * over;
+    out = [0, 0, 0.02 * over];
+    // (His left arm hangs as he leans.)
+    j.arms[1].rotation.x -= 0.85 * GATHER.over[0] * over;
+  }
   const onKnee = smooth(m.kneel, 0.3, 1),
     lifted = TAKE.lift(m.bass);
   if (m.kneel > 0) {
-    pitch = mix(0, mix(0.14, 0.2, m.offer) + 0.012 * m.nudge + TUG.lean * m.tug, onKnee) + 0.22 * sin(PI * smooth(m.kneel, 0, 1)) * (1 - onKnee);
+    pitch = mix(0, mix(0.14, 0.2, m.offer) + 0.012 * m.nudge + TUG.lean * m.tug + LAYING.over * LAYING.down(m.laid) * (1 - LAYING.back(m.laid)), onKnee) + 0.22 * sin(PI * smooth(m.kneel, 0, 1)) * (1 - onKnee);
     yaw = m.turn * m.offer;
     out = mixV(out, [0.012, -0.004, 0.044], onKnee);
   }
@@ -682,22 +723,39 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
   const N = GAZE;
   j.head.quaternion.setFromEuler(euler.set(T.MathUtils.clamp(m.nod - pitch + beat, -N.up, N.down) + 1.3 * beat, T.MathUtils.clamp(m.look - yaw, -N.turn, N.turn), -0.5 * roll, 'YXZ'));
   if (m.kneel > 0) toward(j, 1, a1.set(...mixV(ON_KNEE.hand, ON_KNEE.back, smooth(yaw, 0.05, 0.5))), ON_KNEE.bend, smooth(m.kneel, 0.45, 0.95));
-  // The greens: out of his back pocket (they open in his hand as it comes round), carried, held out.
+  // The greens: out of the barrow (they grow out of the heap as he draws them from it), carried, held out; and the rest on the grass.
   if (m.greens > 0) {
     const G = GREENS,
-      round = smooth(m.greens, 0.36, 1),
-      carried = between(onTrunk(j, G.pocket), onTrunk(j, G.carry), round),
+      here = (p: Place) => seenFrom(p, m.x, y, m.z, m.heading),
+      drawn = GATHER.draw(m.greens),
+      carried = drawn < 1 ? between(here(places.heap), onTrunk(j, G.carry), drawn) : onTrunk(j, G.carry),
       offered = turned(G.offer, m.turn);
-    // (Round his hip, wide of it, not through him.)
-    carried.p.x -= 0.05 * sin(PI * round);
+    carried.p.y += GATHER.arc * sin(PI * drawn);
     offered.p.add(a1.set(0, 0, TUG.out * m.tug).applyQuaternion(offered.q)).y += 0.01 * m.nudge - TUG.down * m.tug;
-    const at = between(carried, offered, m.offer);
-    toward(j, 0, pointOf(at, palmOf(MATIAS_HOLDS.greens)), mixV(mixV(G.pocket.bend, G.carry.bend, round), G.offer.bend, m.offer), smooth(m.greens, 0, 0.32));
-    if (m.greens > 0.33) {
+    const stems = stemsAt(m.eaten);
+    let at = between(carried, offered, m.offer),
+      bend = mixV(mixV(GATHER.bend, G.carry.bend, drawn), G.offer.bend, m.offer),
+      holding = GATHER.down(m.greens);
+    if (m.laid > 0) {
+      const lies = here(places.rest);
+      lies.p.y += LAYING.thick * stems;
+      const low: Place = { p: lies.p.clone(), q: lies.q.clone().multiply(new T.Quaternion().setFromAxisAngle(a1.set(1, 0, 0), G.low.tip)) };
+      low.p.y += G.low.over;
+      at = between(at, low, LAYING.down(m.laid));
+      bend = mixV(bend, G.low.bend, LAYING.down(m.laid));
+      holding = 1 - LAYING.back(m.laid);
+      if (holding > 0) toward(j, 0, pointOf(at, palmOf(MATIAS_HOLDS.greens)), bend, holding);
+      at = between(at, lies, LAYING.fall(m.laid));
+    } else toward(j, 0, pointOf(at, palmOf(MATIAS_HOLDS.greens)), bend, holding);
+    const closed = GATHER.close(m.greens) * (1 - LAYING.open(m.laid)),
+      open = max(1e-3, GATHER.open(m.greens));
+    if (GATHER.close(m.greens) > 0) {
       put(props.greens, at);
-      const open = max(1e-3, smooth(m.greens, 0.36, 0.95) * m.leaves),
-        closed = smooth(m.greens, 0.33, 0.45);
-      movePieces(props.greens, [open, closed], (p, piece) => (piece === PIECES.greens.fist ? closing(p, PALMS.greens, closed) : p.multiplyScalar(open)));
+      const left = Array.from({ length: LEAVES }, (_, k) => leafAt(k, m.eaten));
+      movePieces(props.greens, [open, closed, stems, ...left], (p, piece, row) => {
+        if (piece === PIECES.greens.fist) return closing(p, PALMS.greens, closed, m.laid ? 0 : undefined);
+        return bitten(p, row, (k) => left[k]).multiplyScalar(open * stems);
+      });
     }
   }
   // The camera: out of his waistcoat, up, and its stick drawn out.
@@ -772,17 +830,18 @@ function takeBass({ joints: j, props }: MatiasFigure, m: MatiasMoment, lying: Pl
 const MATIAS_GAIT: DayGait = { speed: 0.8, stride: 2 * MATIAS_WALK.step * S, ease: 1.0, turn: 1.15, minTurn: 0.55 };
 const MATIAS_PACE: DayGait = { ...MATIAS_GAIT, speed: 0.22, stride: 2 * 0.155 * S, ease: 0.9 };
 /**
- * His acts' seconds. `feed` kneeling with the greens, `kneel` down or up; `out` the greens or the camera from his
- * pocket (as he walks) and `away` back into it; `stop` standing over the square, filming; `take` his bass from
+ * His acts' seconds. `gather` at the barrow, taking the greens out of it (from `soon` before he stands there);
+ * `feed` kneeling with them, `kneel` down or up; `out` the camera from his pocket (as he walks) and `away` back into it; `stop` standing over the square, filming; `take` his bass from
  * the bench (turning to sit) or back onto it; `sit` up onto the bench or down; `play` his tune, `ease` how
  * long he takes into it and out.
  */
-const MATIAS_TIMES = { feed: FEED, kneel: 1.7, out: 2.6, away: 1.9, stop: 7, take: 2.4, sit: 1.4, play: 41, ease: 1.2 };
+const MATIAS_TIMES = { gather: 2, soon: 0.3, feed: FEED, kneel: 1.7, out: 2.6, away: 1.9, stop: 7, take: 2.4, sit: 1.4, play: 39, ease: 1.2 };
 /** Where he puts a boot down: its middle, the way it points (its heading, and its sine and cosine), and the floor there: its height and its slope along the boot. */
 type Print = { x: number; z: number; to: number; s: number; c: number; h: number; g: number };
 /** One stretch of his day, from `t0` to `t1` seconds into it, at a station. */
 type MatiasAct = { t0: number; t1: number; station: MatiasStation } & (
   | { kind: 'feed' }
+  | { kind: 'gather'; x: number; z: number; heading: number }
   | { kind: 'kneel'; up: boolean }
   | { kind: 'turn'; x: number; z: number; from: number; to: number }
   | { kind: 'walk'; line: XZ[]; length: number; walked: number; gait?: DayGait; way: Way; prints: Print[]; treads: Treads }
@@ -829,7 +888,9 @@ function matiasDayOf(site: MatiasSite) {
   add(M.take, { kind: 'take', station: 'play', up: false });
   now.heading = east;
   days.walk(ways.home);
-  const home = now.t;
+  const home = now.t,
+    facing = now.heading;
+  add(M.gather, { kind: 'gather', station: 'feed', x: up[0], z: up[1], heading: facing });
   days.turnTo(...up, feed.heading, 'feed');
   add(M.kneel, { kind: 'kneel', station: 'feed', up: false });
   const period = now.t,
@@ -841,9 +902,17 @@ function matiasDayOf(site: MatiasSite) {
       Object.assign(a, { way: wayOf(a.line), prints: [], treads: treadsOf(a, max(2, Math.round((2 * a.length) / (a.gait ?? G).stride))) });
     }
   const times = { feed: [0, M.feed] as [number, number], film: [filming, filmed] as [number, number], play: [playing, played] as [number, number] },
-    // His props' own times: the greens out as he comes up the meadow, away once he is up; the camera out before he films, away after.
-    greens = { from: home - M.out - 0.4, to: home - 0.4, away: M.feed + M.kneel * 0.25 },
+    // His props' own times: the greens out of the barrow as he comes to it, and there until they are eaten; the camera out before he films, away after.
+    greens = { from: home - M.soon, to: home + M.gather, gone: GREENS_GO.rest[1] },
     film = { from: filming - M.out - 0.4, to: filming - 0.4, away: filmed + 0.25 };
+
+  /* The greens: in the barrow, their leaves pointing on into the heap; and the rest of them on the grass to the left of his knee, before the cuys, lying on its twine. */
+  const [ahead, left, high] = GATHER.heap,
+    into = at(...up, facing, ahead * S, left * S),
+    heapHold = inHand([0, 0, 0], new T.Quaternion().setFromAxisAngle(Y, facing).multiply(aim([0, 0, 1], [0.05, -0.05, 1], [0, 1, 0], [0, 1, 0])), MATIAS_HOLDS.greens),
+    laidAt = at(feed.x, feed.z, feed.heading, 0.34 * S, 0.075 * S),
+    heap: Place = { p: new T.Vector3(into[0], floor(...up) + high * S, into[1]).addScaledVector(heapHold.p, S), q: heapHold.q },
+    rest: Place = { p: new T.Vector3(laidAt[0], floor(...laidAt), laidAt[1]), q: new T.Quaternion().setFromAxisAngle(Y, feed.heading + 0.62) };
 
   /* The bass on the bench: its back on the wood, its neck to the west, face up. */
   const lies = at(seat.x, seat.z, seat.heading, LYING.z * S, LYING.x * S),
@@ -852,7 +921,7 @@ function matiasDayOf(site: MatiasSite) {
       p: new T.Vector3(lies[0], seat.top + (BASS.thick / 2) * S, lies[1]),
       q: new T.Quaternion().setFromAxisAngle(Y, seat.heading).multiply(new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(-1, 0, 0), new T.Vector3(0, 0, 1), Y))),
     },
-    places: MatiasPlaces = { knees: [floor(...up), floor(feed.x, feed.z)], stood, seated: (seat.top - stood) / S + THIGH_R - HIP, bassAt, lying: seenFrom(bassAt, before[0], stood, before[1], east) };
+    places: MatiasPlaces = { heap, rest, knees: [floor(...up), floor(feed.x, feed.z)], stood, seated: (seat.top - stood) / S + THIGH_R - HIP, bassAt, lying: seenFrom(bassAt, before[0], stood, before[1], east) };
 
   /* The ground under his boots: where each is put down, worked out once, when he comes to it. */
   const far = 0.8 * SHOE[2] * S,
@@ -961,7 +1030,7 @@ function matiasDayOf(site: MatiasSite) {
     if (act.kind === 'turn') return mix(act.from, act.to, smoothstep(share));
     if (act.kind === 'walk') return along(act.way, walkProgress(act.length, into, act.gait ?? G).along).heading;
     if (act.kind === 'take') return mix(east, seat.heading, TAKE.lift(act.up ? share : 1 - share));
-    return act.kind === 'stop' ? act.heading : act.kind === 'sit' || act.kind === 'play' ? seat.heading : feed.heading;
+    return act.kind === 'stop' || act.kind === 'gather' ? act.heading : act.kind === 'sit' || act.kind === 'play' ? seat.heading : feed.heading;
   };
   /** Which way it is from him to a place, off the way he faces. */
   const wayTo = (x: number, z: number, heading: number, [px, pz]: XZ) => angleDiff(atan2(px - x, pz - z), heading);
@@ -987,7 +1056,7 @@ function matiasDayOf(site: MatiasSite) {
       act = acts.find((a) => tt < a.t1) ?? acts[acts.length - 1],
       into = tt - act.t0,
       share = into / (act.t1 - act.t0),
-      m: MatiasMoment = { station: act.station, x: up[0], z: up[1], heading: feed.heading, legs: [[0, 0, 0], [0, 0, 0]], ground: [[0, 0, 0], [0, 0, 0]], swing: 0, tip: 0, pace: 0, slope: 0, kneel: 0, sit: 0, look: 0, nod: GAZE.level, greens: 0, offer: 0, leaves: 1, turn: 0, nudge: 0, tug: 0, film: 0, pan: 0, bass: 0, strap: 0, beat: 0, play: 0 },
+      m: MatiasMoment = { station: act.station, x: up[0], z: up[1], heading: feed.heading, legs: [[0, 0, 0], [0, 0, 0]], ground: [[0, 0, 0], [0, 0, 0]], swing: 0, tip: 0, pace: 0, slope: 0, kneel: 0, sit: 0, look: 0, nod: GAZE.level, greens: 0, offer: 0, eaten: 0, laid: 0, turn: 0, nudge: 0, tug: 0, film: 0, pan: 0, bass: 0, strap: 0, beat: 0, play: 0 },
       /** Turning on the spot from one heading to another, `p` of the way, stepping round. */
       turning = (from: number, to: number, p: number) => {
         const n = max(2, Math.ceil(abs(to - from) / 0.6)),
@@ -1002,12 +1071,12 @@ function matiasDayOf(site: MatiasSite) {
       };
     switch (act.kind) {
       case 'feed':
-        Object.assign(m, { x: feed.x, z: feed.z, kneel: 1, greens: 1, offer: 1, ...feeding(into), leaves: 1 - 0.16 * smoothstep(into / M.feed) });
+        Object.assign(m, { x: feed.x, z: feed.z, kneel: 1, offer: 1, ...feeding(into) });
         break;
       case 'kneel': {
         const p = act.up ? 1 - share : share;
         [m.x, m.z] = kneelAt(p);
-        Object.assign(m, { kneel: p, offer: smoothstep((p - 0.45) / 0.55), nod: mix(GAZE.level, downTo(lookAt(0).off), smoothstep((p - 0.2) / 0.8)) });
+        Object.assign(m, { kneel: p, offer: smoothstep((p - 0.45) / 0.55), turn: act.up ? leanAt(M.feed) : 0, nod: mix(GAZE.level, downTo(lookAt(0).off), smoothstep((p - 0.2) / 0.8)) });
         break;
       }
       case 'turn':
@@ -1020,6 +1089,7 @@ function matiasDayOf(site: MatiasSite) {
         break;
       }
       case 'stop':
+      case 'gather':
         Object.assign(m, { x: act.x, z: act.z, heading: act.heading });
         break;
       case 'take': {
@@ -1043,11 +1113,12 @@ function matiasDayOf(site: MatiasSite) {
         break;
       }
     }
-    if (act.kind === 'stop') m.ground = stand(m.x, m.z, m.heading);
+    if (act.kind === 'stop' || act.kind === 'gather') m.ground = stand(m.x, m.z, m.heading);
     // The greens and the camera, whatever his legs are doing.
-    if (tt >= greens.from) m.greens = min(1, (tt - greens.from) / (greens.to - greens.from));
-    else if (tt < M.feed) m.greens = 1;
-    else if (tt < greens.away + M.away) [m.greens, m.leaves] = [1 - max(0, tt - greens.away) / M.away, 0.84];
+    if (tt >= greens.from) {
+      m.greens = min(1, (tt - greens.from) / (greens.to - greens.from));
+      m.nod = mix(m.nod, 0.62, GATHER.down(m.greens) * (1 - smooth(m.greens, 0.62, 1)));
+    } else if (tt < greens.gone) Object.assign(m, { greens: 1, eaten: tt, laid: T.MathUtils.clamp((tt - GREENS_GO.laid[0]) / (GREENS_GO.laid[1] - GREENS_GO.laid[0]), 0, 1) });
     if (tt > film.from && tt < film.away + M.away) {
       m.film = min(1, (tt - film.from) / (film.to - film.from), 1 - (tt - film.away) / M.away);
       const t = tt - filming;
@@ -1072,7 +1143,7 @@ function matiasDayOf(site: MatiasSite) {
   const stillAt = (time: number): MatiasMoment => {
     const m = day(time),
       nearer = (v: number) => (v < 0.5 ? 0 : 1);
-    Object.assign(m, { legs: [[0, 0, 0], [0, 0, 0]], swing: 0, tip: 0, pace: 0, slope: 0, nudge: 0, play: 0, greens: nearer(m.greens), film: nearer(m.film) });
+    Object.assign(m, { legs: [[0, 0, 0], [0, 0, 0]], swing: 0, tip: 0, pace: 0, slope: 0, nudge: 0, play: 0, greens: nearer(m.greens), laid: nearer(m.laid), film: nearer(m.film) });
     if (m.kneel > 0 && m.kneel < 1) {
       m.kneel = nearer(m.kneel);
       m.offer = min(m.kneel, m.greens);

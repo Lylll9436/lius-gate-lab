@@ -275,7 +275,7 @@ const LINE = {
   up: 1.0,
   home: [0, 1.15, 2.1, 2.95, 5.05, 6.25, 7.5, 11.3],
   back: [-2.05, -3.2, -5.6, -6.6, -7.75],
-  there: [-5.0, -5.6, -2.9],
+  there: [-7.0, -7.6, -2.9],
   halt: { home: [3, 1, 0.7], back: [2, 1, 0.7] },
   // (None keeps to the middle of the boards: how far out or in one takes the corners, and how far it sways from side to side.)
   wide: 0.06,

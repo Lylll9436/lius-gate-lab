@@ -112,7 +112,9 @@ function shownOnly(geometry: T.BufferGeometry, hidden: (x: number, y: number, z:
     [a, b, c].forEach((v, k) => v.fromBufferAttribute(p, i + k));
     if (![a, b, c].every((v) => hidden(v.x, v.y, v.z)) && b.sub(a).cross(c.sub(a)).lengthSq() > 1e-18) keep.push(i, i + 1, i + 2);
   }
-  const g = new T.BufferGeometry();
+  const g = new T.BufferGeometry(),
+    along = geometry.userData.along as Uint8Array | undefined;
+  if (along) g.userData.along = Uint8Array.from(keep, (i) => along[i]);
   for (const name of ['position', 'normal', 'color']) {
     const from = geometry.getAttribute(name),
       out = new Float32Array(keep.length * 3);
@@ -899,9 +901,10 @@ function fingers(h: Hold) {
     m = [band(0.35, 3.75, [0.036, 0.038, 0.037, 0.034, 0.027], 0, 0.42, 6), band(-0.4, -2.35, [0.021, 0.022, 0.019], 0.012, 0.72, 3)];
   return joined(m);
 }
-/** Painted, un-indexed geometries as one. */
+/** Painted, un-indexed geometries as one (their corners' rows too, if any has them). */
 function joined(list: T.BufferGeometry[]) {
   const g = new T.BufferGeometry();
+  if (list.some((p) => p.userData.along)) g.userData.along = Uint8Array.from(list.flatMap((p) => Array.from((p.userData.along as Uint8Array | undefined) ?? new Uint8Array(p.getAttribute('position').count))));
   for (const name of ['position', 'normal', 'color']) {
     const out = new Float32Array(list.reduce((n, p) => n + p.getAttribute(name).count * 3, 0));
     let k = 0;
@@ -951,6 +954,33 @@ function bassPieces() {
     ...[[-0.062, -0.085], [-0.022, -0.078]].map(([x, y]) => paint(peg(0.0145, 0.02).rotateX(Math.PI / 2).translate(x, y, h + 0.002), L.metal)),
   ];
 }
+/** The greens' blades: each its bearing across (radians), its rise, its length, how far its tip droops, its half-width, its green; and how far along it its rows of corners are, the last its tip. */
+const BLADES: readonly (readonly [turn: number, rise: number, long: number, droop: number, wide: number, green: number])[] = [
+  [0.02, 0.2, 0.4, 0.13, 0.036, 0],
+  [-0.26, 0.12, 0.38, 0.12, 0.035, 1],
+  [0.3, 0.13, 0.37, 0.11, 0.035, 1],
+  [-0.13, 0.03, 0.36, 0.07, 0.036, 2],
+  [0.16, 0.02, 0.35, 0.06, 0.036, 2],
+  [-0.48, 0.05, 0.32, 0.09, 0.034, 0],
+  [0.52, 0.06, 0.31, 0.09, 0.034, 3],
+  [-0.04, -0.12, 0.31, 0.02, 0.034, 0],
+];
+const BLADE_ROWS = [0.05, 0.27, 0.48, 0.67, 0.84, 0.95, 1];
+export const LEAVES = BLADES.length;
+/** The middle of blade `k`, `u` of the way along it. */
+function bladeAt(k: number, u: number, into = new T.Vector3()) {
+  const [turn, rise, long, droop] = BLADES[k],
+    out = -0.02 + (long + 0.02) * u;
+  return into.set(Math.sin(turn) * out, rise * long * u * 1.6 - droop * u ** 2.4 * 1.5, Math.cos(turn) * out);
+}
+const [b0, b1] = [new T.Vector3(), new T.Vector3()];
+/** A corner of the greens with their blades bitten off, `left(k)` of each one's length still there (`row`: whose corner it is, movePieces'): it goes back along its blade, as wide as it was. */
+export function bitten(p: T.Vector3, row: number, left: (k: number) => number) {
+  if (!row) return p;
+  const k = (row - 1) >> 3,
+    u = BLADE_ROWS[(row - 1) & 7];
+  return p.add(bladeAt(k, u * left(k), b0)).sub(bladeAt(k, u, b1));
+}
 /**
  * The greens: long blades from the stems in his hand, each a leaf with a fold down its middle, widest
  * past its middle and running out to a soft point, arching over at the ends; darker ones behind, tied
@@ -958,40 +988,36 @@ function bassPieces() {
  */
 function greensPieces() {
   const L = MATIAS_LOOK,
-    m = mesher(),
-    // Each blade: its bearing across (radians), its rise, its length, how far its tip droops, its half-width, its green.
-    blades: [number, number, number, number, number, number][] = [
-      [0.02, 0.2, 0.4, 0.13, 0.036, 0], [-0.26, 0.12, 0.38, 0.12, 0.035, 1], [0.3, 0.13, 0.37, 0.11, 0.035, 1], [-0.13, 0.03, 0.36, 0.07, 0.036, 2],
-      [0.16, 0.02, 0.35, 0.06, 0.036, 2], [-0.48, 0.05, 0.32, 0.09, 0.034, 0], [0.52, 0.06, 0.31, 0.09, 0.034, 3], [-0.04, -0.12, 0.31, 0.02, 0.034, 0],
-    ];
-  for (const [turn, rise, long, droop, wide, green] of blades) {
+    m = mesher();
+  for (const [blade, [turn, , , , wide, green]] of BLADES.entries()) {
     const n = 6,
       leaf = tint(L.leaf[green]),
       stem = tint(L.stem),
-      out = new T.Vector3(Math.sin(turn), 0, Math.cos(turn)),
       side = new T.Vector3(Math.cos(turn), 0, -Math.sin(turn)),
       up = new T.Vector3(0, 1, 0),
-      line = (u: number) => out.clone().multiplyScalar(-0.02 + (long + 0.02) * u).setY(rise * long * u * 1.6 - droop * u ** 2.4 * 1.5),
+      line = (u: number) => bladeAt(blade, u),
       // Its section: the two edges, the fold's ridge over them and the under side, a shade deeper.
       rows = Array.from({ length: n }, (_, i) => {
-        const u = [0.05, 0.27, 0.48, 0.67, 0.84, 0.95][i],
+        const u = BLADE_ROWS[i],
           p = line(u),
           t = line(u + 0.01).sub(p).normalize(),
           rise1 = up.clone().addScaledVector(t, -up.dot(t)).normalize(),
           w = wide * (u < 0.62 ? T.MathUtils.lerp(0.42, 1, smooth(u, 0.02, 0.62)) : Math.sqrt(1 - ((u - 0.62) / 0.38) ** 2) ** 0.9),
           c = stem.clone().lerp(leaf, smooth(u, 0.08, 0.34)),
-          at = (k: number, lift: number, face: number, lean: number, tone: number): Corner => ({ p: p.clone().addScaledVector(side, k * w).addScaledVector(rise1, lift), n: rise1.clone().multiplyScalar(face).addScaledVector(side, lean).normalize(), c: c.clone().multiplyScalar(tone) });
+          at = (k: number, lift: number, face: number, lean: number, tone: number): Corner => ({ p: p.clone().addScaledVector(side, k * w).addScaledVector(rise1, lift), n: rise1.clone().multiplyScalar(face).addScaledVector(side, lean).normalize(), c: c.clone().multiplyScalar(tone), row: blade * 8 + i + 1 });
         return { w, top: [at(-1, 0.011, 1, 0.28, 0.98), at(0, 0.0075, 1, 0, 1.12), at(1, 0.011, 1, -0.28, 0.98)], low: [at(-1, 0.011, -1, -0.3, 0.78), at(0, -0.0085, -1, 0, 0.72), at(1, 0.011, -1, 0.3, 0.78)] };
       }),
       end = line(1),
-      tip = (face: number, tone: number): Corner => ({ p: end, n: new T.Vector3(0, face, 0), c: leaf.clone().multiplyScalar(tone) });
+      tip = (face: number, tone: number): Corner => ({ p: end, n: new T.Vector3(0, face, 0), c: leaf.clone().multiplyScalar(tone), row: blade * 8 + n + 1 });
     for (const [face, tone] of [['top', 1], ['low', 0.76]] as const) {
       for (let i = 0; i + 1 < n; i++) for (let j = 0; j < 2; j++) m.quad(rows[i][face][j], rows[i][face][j + 1], rows[i + 1][face][j + 1], rows[i + 1][face][j]);
       for (let j = 0; j < 2; j++) m.tri(rows[n - 1][face][j], rows[n - 1][face][j + 1], tip(face === 'top' ? 1 : -1, tone));
     }
   }
+  const blades = m.geometry();
+  blades.userData.along = m.rows();
   return [
-    m.geometry(),
+    blades,
     paint(lathe([[0, -0.055], [0.028, -0.055], [0.036, -0.044], [0.036, 0.02], [0.03, 0.05]], 8).rotateX(Math.PI / 2), L.stem, [-0.04, 0.04, 0.9, 1.03]),
     paint(lathe([[0.034, 0.042], [0.0465, 0.049], [0.0465, 0.061], [0.034, 0.068]], 9).rotateX(Math.PI / 2), L.twine),
   ];

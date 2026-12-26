@@ -1,4 +1,5 @@
 import { mix, smooth } from './figure-rig';
+import { hash } from './town-shared';
 
 /*
  * What goes on round the keeper's hand while he feeds the cuys, laid down once, one thing after another, and
@@ -80,7 +81,8 @@ const LOOKS: readonly (readonly [t: number, ...at: Round])[] = [
   [26.9, 27, 0.8],
   [29.3, 44, 1.0],
   [30.2, 54, 0.8],
-  [33.0, 0, 0.95],
+  [32.7, 28, 0.42],
+  [33.6, 0, 0.95],
 ];
 
 const RAD = Math.PI / 180;
@@ -92,11 +94,11 @@ const roundOf = (k: number, t: number): Round => {
 };
 /** The pulls, one after another: when, and how far round he leans the greens for it (he turns no farther than half a radian either way: a cuy at his side stretches for them). */
 const PULLS = STIRS.filter((s) => 'pull' in s).map(({ k, t }) => ({ t, lean: Math.max(-0.5, Math.min(0.5, roundOf(k, t)[0] * RAD)) }));
-/** How far round he holds the greens at `t` (radians, to his left): to each that pulls at them, in time for it; straight ahead as he kneels down and as he gets up. */
+/** How far round he holds the greens at `t` (radians, to his left): straight ahead as he kneels down; then to each that pulls at them, in time for it. (He lays the rest where the last one had its leaf, and turns back as he gets up.) */
 export function leanAt(t: number) {
   let lean = 0;
   for (const p of PULLS) lean = mix(lean, p.lean, smooth(t, Math.max(0, p.t - 1.5), p.t - 0.1));
-  return lean * (1 - smooth(t, FEED - 0.9, FEED));
+  return lean;
 }
 /** How he is tugged at (as `tugging`), and which way he looks (radians, to his left) and how far off: from one to the next in under half a second. */
 export const tugAt = (t: number) => PULLS.reduce((n, p) => n + (t > p.t && t < p.t + PULL ? tugging(t - p.t) : 0), 0);
@@ -110,7 +112,22 @@ export function lookAt(t: number) {
   }
   return { way, off };
 }
-/** How many leaves have been pulled off at `t`, each coming off as its pull ends. */
-export const pulledAt = (t: number) => PULLS.reduce((n, p) => n + smooth(t, p.t + 0.62 * PULL, p.t + 0.78 * PULL), 0);
-/** How many there are to pull. */
-export const PULLED = PULLS.length;
+/**
+ * What becomes of the greens. His bunch's eight leaves (cuy-figure-look's, by number) in the order they go, each
+ * the one before the nose that pulls: a pull leaves a `stub` of it, and the last, which nobody pulls, they nibble
+ * down like the rest of it meanwhile. When the last has had its leaf he lays what is left on the grass (`laid`:
+ * from when to when), and they eat that too while he goes his way (`rest`: the leaves, and then the stems).
+ */
+const TAKEN = [0, 2, 3, 1, 4, 7, 6, 5];
+export const GREENS_GO = { stub: [0.36, 0.52], nibbled: 0.2, laid: [32.6, 34.2], rest: [36.4, 44.6] } as const;
+/** How much there is of one of the greens' leaves (its length) at `t`; and of the stems that held them. */
+export function leafAt(leaf: number, t: number) {
+  const G = GREENS_GO,
+    n = TAKEN.indexOf(leaf),
+    pull = PULLS[n],
+    off = pull ? smooth(t, pull.t + 0.62 * PULL, pull.t + 0.78 * PULL) : smooth(t, 6, G.laid[0]),
+    each = (G.rest[1] - G.rest[0] - 1.6) / TAKEN.length,
+    from = G.rest[0] + each * n;
+  return mix(1 - G.nibbled * Math.min(1, t / FEED), mix(G.stub[0], G.stub[1], hash(leaf * 2.3 + 1)), off) * (1 - smooth(t, from, from + 1.4 * each));
+}
+export const stemsAt = (t: number) => 1 - smooth(t, GREENS_GO.rest[1] - 1.6, GREENS_GO.rest[1]);
