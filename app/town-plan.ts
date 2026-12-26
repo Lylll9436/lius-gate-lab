@@ -63,9 +63,12 @@ export const mounds = [
 export function terrainHeight(x: number, z: number) {
   let y = 0;
   for (const m of mounds) {
+    // (Nothing outside the mound's square, where most of the town is: batch() asks this of every vertex.)
+    if (Math.abs(x - m.x) >= m.r || Math.abs(z - m.z) >= m.r) continue;
     const d = Math.hypot(x - m.x, z - m.z) / m.r;
     if (d < 1) y += m.h * (1 - d * d) ** 2;
   }
+  if (y === 0) return y;
   // Cut a flat pad under each cottage so its plinth sits level (cottages is only read at call time).
   for (const c of cottages) {
     const d = Math.hypot(x - c.x, z - c.z);

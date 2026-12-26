@@ -57,7 +57,7 @@ const load = (name) => import(pathToFileURL(path.join(output, name + '.mjs')).hr
 const { buildings } = await load('city-data');
 const { districts } = await load('city-districts');
 const plan = await load('town-plan');
-const { buildCityModel, pairMovingParts, followMovingParts, addHitBoxes, pickTarget } = await load('city-scene');
+const { buildCityModel, pairMovingParts, followMovingParts, addHitBoxes, pickTarget, homeTagPins } = await load('city-scene');
 const { fitStudy } = await load('city-inspection');
 const { createStreetLighting } = await load('city-lighting');
 const { createIslandWater } = await load('city-water');
@@ -677,10 +677,36 @@ for (let i = 0; i < 400; i++) {
         assert(plan.distanceToSegment([pose.x, pose.z], part.p, part.q ?? part.p) >= 3, `The boat comes within 3 of the ${part.name}.`);
   }
 }
+/**
+ * A geometry with its triangles' corners written out one after another, three a triangle, as plain
+ * numbers (itself when they already run so: with no index, or with one that names its vertices in
+ * order). batch() merges the town into indexed meshes whose vertices are welded and packed
+ * (town-batch's notes), so a check that walks triangles, or counts, averages over or samples a share
+ * of their corners, reads them here; one that reads every vertex, in any order, reads the mesh's own
+ * attributes through getX to getW, which give the plain values back.
+ */
+const written = new WeakMap();
+function byCorner(geometry) {
+  const { index } = geometry;
+  if (!index || (index.count === geometry.attributes.position.count && index.array.every((v, i) => v === i))) return geometry;
+  if (!written.has(geometry)) {
+    const out = new T.BufferGeometry();
+    for (const [name, a] of Object.entries(geometry.attributes)) {
+      // (Normals and colours are packed four wide; three of the four are theirs.)
+      const size = name === 'normal' || name === 'color' ? 3 : a.itemSize,
+        read = ['getX', 'getY', 'getZ', 'getW'].slice(0, size),
+        values = new Float32Array(index.count * size);
+      for (let i = 0; i < index.count; i++) read.forEach((get, c) => (values[i * size + c] = a[get](index.getX(i))));
+      out.setAttribute(name, new T.BufferAttribute(values, size));
+    }
+    written.set(geometry, out);
+  }
+  return written.get(geometry);
+}
 const warnings = [];
 const originalWarn = console.warn,
   originalError = console.error;
-// A glass geometry without aWindow makes mergeGeometries log an error and drop its whole group.
+// (Nothing the build does may warn: three warns of a bad attribute, a missing index and the like.)
 console.warn = console.error = (...args) => warnings.push(args.join(' '));
 const start = performance.now();
 const model = buildCityModel();
@@ -766,6 +792,182 @@ const varyings = (src) => new Set([...src.matchAll(/varying\s+\w+\s+(\w+)\s*;/g)
     }
   });
   assert(netVertices > 50, 'The drying net is missing from the no-shadow cloth.');
+}
+// The merged meshes' vertex data (town-batch's notes: every vertex once, each value in the bytes it
+// needs). With every corner of every triangle a vertex of its own, all in floats, the town handed the GPU
+// 110.7 MB; it keeps under 45. Each merged mesh is indexed, in 16 bits unless it holds more than 65,535
+// vertices, and draws all it holds; its normals are 4 x Int16, its colours 4 half floats (the last 1), and
+// no attribute is a size the browser would have to repack; it has a uv just where its material reads one
+// (readsUV), and it knows its bounds already.
+{
+  const { SURFACE_UV_KINDS, readsUV, surfacePattern } = await load('city-materials'),
+    coursed = new Set([...SURFACE_UV_KINDS].map(surfacePattern)),
+    seen = new Set();
+  let bytes = 0,
+    merged = 0,
+    solid;
+  city.traverse((o) => {
+    if (!o.isMesh || seen.has(o.geometry)) return;
+    seen.add(o.geometry);
+    const { index, attributes, boundingSphere } = o.geometry,
+      { position, normal, color, uv, aBake } = attributes,
+      kind = o.material.userData.surfaceKind,
+      name = `${o.parent.name || o.parent.parent?.name || 'a part'}'s ${o.material.name}`;
+    for (const a of [...Object.values(attributes), ...(index ? [index] : [])]) bytes += a.array.byteLength;
+    if (!aBake) return;
+    merged++;
+    assert(index && index.array instanceof (position.count <= 65535 ? Uint16Array : Uint32Array), `${name} is not indexed, or in more bytes than its ${position.count} vertices need.`);
+    const used = new Uint8Array(position.count);
+    for (const v of index.array) used[v] = 1;
+    assert(index.array.every((v) => v < position.count) && used.every((u) => u), `${name} names vertices it does not have, or has some it never draws.`);
+    assert(position.array instanceof Float32Array && normal.array instanceof Int16Array && normal.itemSize === 4 && normal.normalized && color.isFloat16BufferAttribute && color.itemSize === 4, `${name}'s vertices are not in the merged meshes' form.`);
+    for (let i = 0; i < color.count; i += 11) assert(color.getW(i) === 1, `${name} has a vertex that is not opaque.`);
+    for (const [key, a] of Object.entries(attributes)) assert(a.count === position.count && (a.itemSize * a.array.BYTES_PER_ELEMENT) % 4 === 0, `${name}'s ${key} is not one value a vertex, or not a multiple of four bytes wide.`);
+    // (Brick and ashlar batch with plain stone, which reads no uv.)
+    const reads = kind === 'stone' ? Array.from({ length: aBake.count }, (_, i) => Math.round(aBake.getW(i) * 255)).some((n) => coursed.has(n)) : readsUV(kind, o.material);
+    assert.equal(!!uv, reads, `${name} ${uv ? 'carries a uv nothing reads' : 'has no uv, and its material reads one'}.`);
+    const own = boundingSphere?.clone();
+    o.geometry.computeBoundingSphere();
+    assert(own && own.equals(o.geometry.boundingSphere), `${name} does not know its bounds, or knows them wrong.`);
+    if (o.material.customProgramCacheKey?.() === 'lius-bake-solid') solid ??= o.material;
+  });
+  assert(merged > 200 && bytes < 45 * 1024 ** 2, `The town's vertex data is ${(bytes / 1024 ** 2).toFixed(1)} MB, in ${merged} merged meshes.`);
+  // The kinds named as reading a uv are the ones whose pattern does: a mesh of any other has none, and
+  // a pattern that began to read it there would find one place for every vertex.
+  const text = patchedShader(solid).fragmentShader,
+    branches = new Map();
+  for (const part of text.slice(text.indexOf('if(look==1)'), text.indexOf('diffuseColor.rgb=col')).split(/(?:else )?if\(look==/).slice(1)) {
+    const [own, rest] = part.split('else{');
+    branches.set(parseInt(own, 10), own);
+    if (rest) branches.set(10, rest);
+  }
+  for (const kind of ['stone', 'brick', 'ashlar', 'slate', 'copper', 'pantile', 'wood', 'bark', 'iron', 'brass', 'enamel', 'foliage', 'fabric', 'paint']) {
+    const n = surfacePattern(kind);
+    assert(!n || branches.has(n), `The bake shader has no pattern ${n} (${kind}).`);
+    assert.equal(!!n && /\bf?q\b/.test(branches.get(n)), SURFACE_UV_KINDS.has(kind), `The ${kind} pattern ${SURFACE_UV_KINDS.has(kind) ? 'reads no uv, though named as one that does' : 'reads a uv, and its meshes have none (SURFACE_UV_KINDS)'}.`);
+  }
+}
+// A merged mesh's raycast passes over the blocks of its triangles that a ray goes by (town-batch's
+// MergedMesh): what it finds is what three's own finds, hit for hit, on each of them, from the view's
+// side, from above, level along an axis and from close by; and so once its vertices have moved.
+{
+  const ray = new T.Raycaster(),
+    from = new T.Vector3(),
+    way = new T.Vector3();
+  let found = 0,
+    large;
+  const same = (o) => {
+      const own = [],
+        plain = [];
+      o.raycast(ray, own);
+      T.Mesh.prototype.raycast.call(o, ray, plain);
+      assert.deepEqual(own.map((h) => [h.distance, h.faceIndex, ...h.point]), plain.map((h) => [h.distance, h.faceIndex, ...h.point]), `A ray through ${o.parent?.name || 'a part'}'s ${o.material.name} finds other hits than three's own raycast.`);
+      found += plain.length;
+    },
+    // Through the middle of the triangle whose corners start at i, `far` off along each way.
+    through = (o, i) => {
+      const { index, attributes } = o.geometry;
+      for (const [x, y, z, far] of [[-1, -1.3, -1, 90], [0, -1, 0, 90], [1, 0, 0, 90], [0.3, -0.4, -0.86, 2]]) {
+        from.set(0, 0, 0);
+        for (let c = 0; c < 3; c++) from.add(way.fromBufferAttribute(attributes.position, index.getX(i + c)));
+        from.divideScalar(3).applyMatrix4(o.matrixWorld);
+        way.set(x, y, z).normalize();
+        ray.set(from.addScaledVector(way, -far), way);
+        same(o);
+      }
+    };
+  city.updateMatrixWorld(true);
+  city.traverse((o) => {
+    if (!o.isMesh || !o.geometry.attributes.aBake) return;
+    through(o, 3 * Math.floor(o.geometry.index.count * 0.21));
+    if (!large || o.geometry.index.count > large.geometry.index.count) large = o;
+  });
+  assert(found > 1500, `Rays through the merged meshes find only ${found} hits.`);
+  const moved = large.clone();
+  moved.geometry = large.geometry.clone();
+  moved.updateMatrixWorld(true);
+  through(moved, 0);
+  moved.geometry.translate(0, 7, 0);
+  through(moved, 0);
+}
+// The People chapter's name tags stand 0.3 over the middle of their homes' chimney pots: the mean of the
+// highest corners of the home's triangles, however its merged meshes hold them (by vertex, a tag stood
+// up to 0.0075 off, a pixel on some screens).
+for (const id of plan.chapterSubjects.people) {
+  const { root: home } = models.get(id),
+    { anchor, pots } = homeTagPins(home),
+    top = new T.Box3().setFromObject(home).max.y,
+    middle = new T.Vector3(),
+    corner = new T.Vector3();
+  let count = 0;
+  home.traverse((o) => {
+    if (!o.isMesh) return;
+    const p = byCorner(o.geometry).getAttribute('position');
+    for (let i = 0; i < p.count; i++)
+      if (corner.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).y > top - 0.01) {
+        middle.add(corner);
+        count++;
+      }
+  });
+  middle.divideScalar(count).setY(top + 0.3);
+  assert(count > 5 && pots.distanceTo(middle) < 1e-9 && anchor.distanceTo(home.getWorldPosition(corner).setY(top + 0.3)) < 1e-9, `The name tag over ${id} stands ${pots.distanceTo(middle).toFixed(4)} off its chimney pots.`);
+}
+assert(/\.\.\.homeTagPins\(root\)/.test(await fs.readFile(path.join(root, 'app/city-scene.ts'), 'utf8')), 'The name tags are not pinned by homeTagPins.');
+// batchSteps() is batch() in short steps, for a page that is being looked at: taken a step at a time,
+// two builds of the same places in turn (a step of one, a step or two of the other), it merges the archive
+// and a home into the same meshes, to the last bit, with the same night lights in their panes; and what
+// it merges stands as it was till the last step, which swaps it whole.
+{
+  const { createBatch } = await load('town-batch'),
+    { createKit } = await load('town-kit'),
+    { createNature } = await load('town-nature'),
+    { createProps } = await load('town-props'),
+    { createHomes } = await load('town-homes'),
+    { createBuildings } = await load('town-buildings'),
+    { createCityMaterials } = await load('city-materials'),
+    { finish } = await load('town-shared'),
+    places = ['city-archive', 'yunlong-liu'],
+    raise = () => {
+      const library = createCityMaterials(),
+        ctx = { library, material: library.material, season: 'summer', land: new T.Group(), lamps: [], clocks: [], animated: [] },
+        kit = createKit(ctx),
+        nature = createNature(ctx, kit),
+        shells = places.map(() => new T.Group());
+      finish(createBuildings(ctx, kit, nature, createProps(ctx, kit)).buildArchiveSteps(shells[0], plan.sites[places[0]]));
+      finish(createHomes(ctx, kit, nature).buildTerraceSteps(shells[1], plan.sites[places[1]], buildings.find((b) => b.id === places[1]).variant ?? 'villa', 1));
+      // (And a ball of 12,500 loose triangles in each, too much for one step to weld.)
+      for (const g of shells) g.add(new T.Mesh(new T.IcosahedronGeometry(0.4, 24), library.material('#c4a878', 'stone')));
+      return { shells, ...createBatch(ctx) };
+    },
+    [whole, one, two] = [raise(), raise(), raise()],
+    options = (id) => ({ windows: id === 'city-archive' ? 'civic' : 'home', place: id });
+  whole.shells.forEach((g, i) => whole.batch(g, options(places[i])));
+  for (const [i, id] of places.entries()) {
+    const running = [one, two].map((b) => ({ g: b.shells[i], steps: b.batchSteps(b.shells[i], options(id)), before: b.shells[i].children.slice(), pauses: 0, done: false }));
+    for (let turn = 0; running.some((r) => !r.done); turn++) {
+      const r = running[turn % 3 ? 1 : 0];
+      if (r.done) continue;
+      r.done = !!r.steps.next().done;
+      if (r.done) continue;
+      r.pauses++;
+      assert(r.g.children.length === r.before.length && r.g.children.every((o, k) => o === r.before[k]), `Batched in steps, ${id} changes before its last step.`);
+    }
+    for (const r of running) assert(r.pauses >= 15, `Batched in steps, ${id} pauses only ${r.pauses} times.`);
+  }
+  const bytesOf = (a) => Buffer.from(a.array.buffer, a.array.byteOffset, a.array.byteLength);
+  for (const [i, id] of places.entries()) {
+    const [a, b, c] = [whole, one, two].map(({ shells }) => shells[i].children.filter((o) => o.isMesh));
+    assert(a.length > 5 && a.length === b.length && a.length === c.length, `Batched in steps, ${id} is ${b.length} meshes, not ${a.length}.`);
+    a.forEach((m, k) => {
+      for (const n of [b[k], c[k]]) {
+        assert(m.material.name === n.material.name && m.castShadow === n.castShadow && bytesOf(m.geometry.index).equals(bytesOf(n.geometry.index)), `Batched in steps, a mesh of ${id} is another.`);
+        assert.deepEqual(Object.keys(m.geometry.attributes), Object.keys(n.geometry.attributes));
+        for (const [key, at] of Object.entries(m.geometry.attributes)) assert(bytesOf(at).equals(bytesOf(n.geometry.attributes[key])), `Batched in steps, ${id}'s ${m.material.name} has another ${key}.`);
+      }
+    });
+  }
+  assert(whole.windows.length > 10, 'The archive and the home have no panes to light.');
+  for (const { windows: panes } of [one, two]) assert.deepEqual(panes.map((p) => p.light), whole.windows.map((p) => p.light), 'Batched in steps, the panes take other lights.');
 }
 // Timed builds. Timed once by the wall clock, a build fails on a busy machine (or a slower one, as a
 // CI runner may be) with no change in its code. So a build timed here runs three times, and each
@@ -1045,9 +1247,9 @@ for (const [id, m] of models) {
       capped = 0;
     for (const o of shell.children) {
       if (!o.isMesh) continue;
-      const p = o.geometry.attributes.position,
+      const { position: p, normal, aBake } = byCorner(o.geometry).attributes,
         kind = o.material.userData.surfaceKind;
-      tris += (o.geometry.index?.count ?? p.count) / 3;
+      tris += p.count / 3;
       for (let i = 0; i < p.count; i++) {
         v.fromBufferAttribute(p, i);
         if (v.z > d / 2 + 0.45) assert(v.y < 3.12, `${id}: the bay stands through the eave at ${v.toArray().join(', ')}`);
@@ -1060,8 +1262,8 @@ for (const [id, m] of models) {
           if (tri.min.x < -0.03) assert(!door.some((b) => b.intersectsBox(tri)), `${id}: a bay frame touches the doorpiece at ${tri.min.toArray().join(', ')}`);
         }
         if (kind !== 'stone') continue;
-        n.fromBufferAttribute(o.geometry.attributes.normal, i);
-        const eave = o.geometry.attributes.aBake.getY(i) * 4;
+        n.fromBufferAttribute(normal, i);
+        const eave = aBake.getY(i) * 4;
         // The main wall's flat front keeps its bake: only the main cornice caps it (2.48 at y 0.54, 0.12 at 2.90).
         if (Math.abs(v.z - d / 2) < 2e-3 && n.z > 0.99 && Math.abs(Math.abs(v.x) - (w / 2 - 0.12)) < 2e-3) {
           walls++;
@@ -1181,7 +1383,7 @@ for (const [id, m] of models) {
 // the verge.
 {
   const triangles = (o, toLocal) => {
-    const p = o.geometry.attributes.position,
+    const p = byCorner(o.geometry).attributes.position,
       m = toLocal.clone().multiply(o.matrixWorld),
       out = [];
     for (let i = 0; i < p.count; i += 3) out.push(new T.Box3().setFromPoints([0, 1, 2].map((j) => new T.Vector3().fromBufferAttribute(p, i + j).applyMatrix4(m))));
@@ -1273,7 +1475,7 @@ for (const [id, m] of models) {
         solid = shell.children.filter((o) => o.isMesh),
         z = -(d / 2 + WASHING.back),
         H = WASHING.height,
-        cloth = washing.children[0].geometry.attributes.position,
+        cloth = byCorner(washing.children[0].geometry).attributes.position,
         points = [
           ...[-1, 1].flatMap((s) => [0.2, 0.8, H + 0.07].map((y) => new T.Vector3(s * WASHING.half, y, z).applyMatrix4(shell.matrixWorld))),
           ...[-1, 1].flatMap((s) => [-1, 1].map((e) => new T.Vector3(s * WASHING.half, H, z + e * (WASHING.spread + 0.06)).applyMatrix4(shell.matrixWorld))),
@@ -1305,7 +1507,7 @@ for (const [id, m] of models) {
     v = new T.Vector3();
   for (const o of studio.children) {
     if (!o.isMesh || o.material.userData.surfaceKind !== 'paint') continue;
-    const p = o.geometry.attributes.position;
+    const p = byCorner(o.geometry).attributes.position;
     for (let i = 0; i < p.count; i += 3) {
       const b = new T.Box3();
       for (let j = 0; j < 3; j++) b.expandByPoint(v.fromBufferAttribute(p, i + j).applyMatrix4(toShell.clone().multiply(o.matrixWorld)));
@@ -1326,7 +1528,7 @@ for (const [id, m] of models) {
     assert(xs.length >= 3, 'The studio’s mullions are missing.');
     for (let i = 1; i < xs.length; i++) assert(xs[i] - xs[i - 1] >= 0.18, `Studio mullions ${xs[i - 1]} and ${xs[i]} are too close to stay calm far off.`);
   }
-  const glass = studio.children.filter((o) => o.isMesh && o.material.userData.surfaceKind === 'glass' && o.geometry.attributes.position.count >= 24);
+  const glass = studio.children.filter((o) => o.isMesh && o.material.userData.surfaceKind === 'glass' && byCorner(o.geometry).attributes.position.count >= 24);
   assert(glass.length >= 1, 'The studio has no glass box.');
   const lit = model.windows.filter((w) => w.place === 'research-studio' && Math.abs(w.light[0] - 0.8) < 0.01);
   assert(lit.length >= 1, 'The studio’s glass box is no longer lit late at 0.8.');
@@ -1500,10 +1702,11 @@ for (const [x, z] of [
     AR = plan.AIRPORT_ROAD,
     { shell: hall, root: hallRoot } = models.get('airport'),
     v = new T.Vector3(),
+    // (Once for each corner of a triangle, so the counts and the shares below do not hang on how a mesh shares its vertices.)
     each = (group, visit) =>
       group.traverse((o) => {
         if (!o.isMesh) return;
-        const p = o.geometry.attributes.position;
+        const p = byCorner(o.geometry).attributes.position;
         for (let i = 0; i < p.count; i++) visit(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld), o);
       });
   // The deck: a signed distance (negative on it) whose outlines lie on their level, at least 13.5
@@ -1620,7 +1823,7 @@ for (const [x, z] of [
     hall.traverse((o) => o.isMesh && o.material.userData.surfaceKind === 'glass' && o.material.emissive.getHex() === glow.getHex() && rows.push(o));
     assert.equal(rows.length, 1, 'The board\'s rows are not a glass of their own glow.');
     assert(glow.b < 0.25 * glow.r && glow.g > 0.3 * glow.r && glow.g < 0.8 * glow.r, 'The board\'s rows do not glow amber.');
-    const g = rows[0].geometry,
+    const g = byCorner(rows[0].geometry),
       p = g.attributes.position,
       n = g.attributes.normal,
       c = g.attributes.color,
@@ -1642,7 +1845,7 @@ for (const [x, z] of [
     assert(Math.abs(area - 3 * 1.7 * 0.16) < 1e-3, `The board's rows cover ${area.toFixed(3)}, not three whole strips.`);
     assert(tone / p.count < 0.08, `The board's tiles are not dark by day (${(tone / p.count).toFixed(3)}).`);
     // At night the joints dim the rows' glow as well (glowShade): 15-20% under the tiles' middles on
-    // a third of the vertices (each tile's two outer edges), so the rows read as blank lit tiles,
+    // a third of the corners (each tile's two outer edges), so the rows read as blank lit tiles,
     // not three solid amber bars.
     const lit = g.attributes.aWindow,
       levels = Array.from({ length: lit.count }, (_, i) => lit.getX(i)),
@@ -1752,7 +1955,7 @@ for (const [x, z] of [
       windsock.updateMatrixWorld(true);
       sockEntry.object.traverse((o) => {
         if (!o.isMesh) return;
-        const pos = o.geometry.attributes.position;
+        const pos = byCorner(o.geometry).attributes.position;
         for (let i = 0; i < pos.count; i++) {
           const p = new T.Vector3().fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
           assert(within(p, sockBox), `The windsock's sock sways out of its pointer box at t=${t.toFixed(2)} (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}).`);
@@ -2388,8 +2591,9 @@ assert.deepEqual(phased.windows.map((p) => [p.place, p.light]), panes.map((p) =>
     count++;
     tris += (o.geometry.index?.count ?? p.count) / 3;
     for (let i = 0; i < p.count; i++) bounds.expandByPoint(v.fromBufferAttribute(p, i).applyMatrix4(m));
-    // Batched meshes are unindexed: every three positions are a triangle.
-    if (kind === 'iron') for (let i = 0; i < p.count; i += 3) iron.push([0, 1, 2].map((j) => new T.Vector3().fromBufferAttribute(p, i + j).applyMatrix4(m)));
+    if (kind !== 'iron') return;
+    const q = byCorner(o.geometry).attributes.position;
+    for (let i = 0; i < q.count; i += 3) iron.push([0, 1, 2].map((j) => new T.Vector3().fromBufferAttribute(q, i + j).applyMatrix4(m)));
   });
   const show = (b) => [b.min, b.max].map((c) => c.toArray().map((n) => n.toFixed(3)).join(' ')).join(' to ');
   // The old bounds: the cornice at -x, the last north light's bars at +x, the gables' overhang
@@ -3074,8 +3278,7 @@ for (const e of herdParts) assert(e.object.children.length >= 1 && e.object.chil
       byte = (v) => Math.round(v * 255),
       seen = { cabin: 0, cockpit: 0 };
     assert.equal(glass.length, 1, 'The plane\'s glass is not one mesh.');
-    const pos = glass[0].geometry.attributes.position,
-      light = glass[0].geometry.attributes.aWindow;
+    const { position: pos, aWindow: light } = byCorner(glass[0].geometry).attributes;
     for (let i = 0; i < pos.count; i++) {
       const level = Math.round(light.getX(i) * 255),
         z = pos.getZ(i);
@@ -3088,7 +3291,7 @@ for (const e of herdParts) assert(e.object.children.length >= 1 && e.object.chil
         assert(z < G.cockpit[0] - 1e-3, `The cabin's light reaches the cockpit's glazing at ${z.toFixed(2)}.`);
       }
     }
-    assert(seen.cabin > 100 && seen.cockpit > 50, `The plane's glass has ${seen.cabin} cabin and ${seen.cockpit} cockpit vertices.`);
+    assert(seen.cabin > 100 && seen.cockpit > 50, `The plane's glass has ${seen.cabin} cabin and ${seen.cockpit} cockpit corners.`);
   }
   assert(!plane.userData.followsDrift && !model.animated.some((e) => e.object === plane), 'The plane follows the drift or the animated list.');
   for (let o = plane; o; o = o.parent) assert(!o.userData.buildingId && !o.userData.placeId, 'The plane answers the pointer.');
@@ -3574,7 +3777,7 @@ for (const e of herdParts) assert(e.object.children.length >= 1 && e.object.chil
     sock.updateWorldMatrix(true, true);
     box.setFromObject(sock);
     assert(sock.visible && box.min.y > plan.AIRPORT.deck + 1.2 && box.max.y < 2.5 && box.max.x > W.x + 0.5, `The windsock's sock does not stream east in the air at t=${t.toFixed(2)}.`);
-    const pos = mesh.geometry.attributes.position,
+    const pos = byCorner(mesh.geometry).attributes.position,
       p = new T.Vector3();
     for (let i = 0; i < pos.count; i += 7) {
       p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
@@ -4394,8 +4597,7 @@ const atRest = (p, level) => [0, p.light[0], 0.8].some((v) => Math.abs(level - v
     }
   }
   for (const o of paving) {
-    const uv = o.geometry.getAttribute('uv'),
-      pos = o.geometry.getAttribute('position');
+    const { uv, position: pos } = byCorner(o.geometry).attributes;
     for (let i = 0; i < uv.count; i++) {
       if (uv.getX(i) < 500) continue;
       tactile++;
@@ -4505,11 +4707,8 @@ const atRest = (p, level) => [0, p.light[0], 0.8].some((v) => Math.abs(level - v
     // bevel's corner, where the normal turns within a triangle, fades its pattern out instead).
     let slopes = 0;
     for (const o of shell.children) {
-      const bake = o.isMesh && o.geometry.getAttribute('aBake');
-      if (!bake) continue;
-      const p = o.geometry.getAttribute('position'),
-        nn = o.geometry.getAttribute('normal'),
-        uv = o.geometry.getAttribute('uv');
+      if (!o.isMesh || !o.geometry.getAttribute('aBake')) continue;
+      const { aBake: bake, position: p, normal: nn, uv } = byCorner(o.geometry).attributes;
       for (let i = 0; i + 2 < p.count; i += 3) {
         if (Math.round(bake.getW(i) * 255) !== 4 || n.fromBufferAttribute(nn, i).y < 0.3 || n.y > 0.95) continue;
         if ([1, 2].some((k) => v.fromBufferAttribute(nn, i + k).dot(n) < 0.999)) continue;
@@ -4527,7 +4726,7 @@ const atRest = (p, level) => [0, p.light[0], 0.8].some((v) => Math.abs(level - v
   footAndHead('The hall', faceOf(models.get('town-hall').shell, 2, 2.3), 0.62, 4.68); // the walls rise to 4.8 under the parapet
   let gate = 0;
   models.get('lius-gate').shell.traverse((o) => {
-    const bake = o.isMesh && o.geometry.getAttribute('aBake');
+    const bake = o.isMesh && byCorner(o.geometry).getAttribute('aBake');
     if (bake) for (let i = 0; i < bake.count; i++) gate += Math.round(bake.getW(i) * 255) === 2;
   });
   assert(gate >= 100, 'The gate is not ashlar.');
@@ -7421,9 +7620,9 @@ let tropicGardenWalks = '';
     if (!o.isMesh) return;
     meshes++;
     tris += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
-    const p = o.geometry.attributes.position,
+    const p = byCorner(o.geometry).attributes.position,
       m = toShell.clone().multiply(o.matrixWorld),
-      stone = o.material.userData.surfaceKind === 'stone' && !o.geometry.index;
+      stone = o.material.userData.surfaceKind === 'stone';
     for (let i = 0; i < p.count; i++) outline.expandByPoint(v.fromBufferAttribute(p, i).applyMatrix4(m));
     if (!stone) return;
     for (let i = 0; i + 2 < p.count; i += 3) {
@@ -7995,10 +8194,11 @@ let skyReport = '';
     sky = model.sky,
     deg = Math.PI / 180,
     v = new T.Vector3(),
+    // (Once for each corner of a triangle, so the counts and the shares below do not hang on how a mesh shares its vertices.)
     each = (group, visit) =>
       group.traverse((o) => {
         if (!o.isMesh) return;
-        const p = o.geometry.attributes.position;
+        const p = byCorner(o.geometry).attributes.position;
         for (let i = 0; i < p.count; i++) visit(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld), o, i);
       }),
     trianglesOf = (o) => (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3,
@@ -8269,8 +8469,7 @@ let skyReport = '';
   {
     // The lawn: on the dome, out to SKY_LAWN.edge under the coping, mown in stripes each one flat
     // colour (no texture to shimmer), alternately the lawn's two greens, 0.5 wide or more.
-    const p = lawn.geometry.attributes.position,
-      c = lawn.geometry.attributes.color,
+    const { position: p, color: c } = byCorner(lawn.geometry).attributes,
       stripes = new Map(),
       tones = new Set();
     let reach = 0;
@@ -8353,8 +8552,7 @@ let skyReport = '';
     // Smooth, never faceted: wherever triangles meet at a point they share one normal there (a
     // faceted mesh has one a face), each a unit long and close to its faces' own. Sculpted on a grid
     // no finer than 0.2 (chunky: nothing under about half a unit survives it).
-    const p = undersides[0].geometry.attributes.position,
-      n = undersides[0].geometry.attributes.normal,
+    const { position: p, normal: n, color: colour } = byCorner(undersides[0].geometry).attributes,
       seen = new Map(),
       a = new T.Vector3(),
       b = new T.Vector3(),
@@ -8467,8 +8665,7 @@ let skyReport = '';
     // underside reads as brown earth and grey rock, never as a hole): faces turned straight down are
     // that much brighter than the same beds' near-vertical ones.
     {
-      const colour = undersides[0].geometry.attributes.color,
-        bands = { top: [], mid: [], low: [], seam: [] },
+      const bands = { top: [], mid: [], low: [], seam: [] },
         mean = (list) => list.reduce((s, c) => s.add(c), new T.Color(0, 0, 0)).multiplyScalar(1 / list.length),
         grey = (c) => (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b)) / Math.max(c.r, c.g, c.b),
         under = (ny) => T.MathUtils.smoothstep(-ny, -0.1, 0.8),
@@ -9028,9 +9225,7 @@ let skyReport = '';
     // The beds, level all round (read through the bounce and the mottle, which the rock's builder lays on).
     {
       const { noise3 } = await load('town-sculpt'),
-        colour = rockMesh.geometry.attributes.color,
-        q = rockMesh.geometry.attributes.position,
-        nn = rockMesh.geometry.attributes.normal,
+        { color: colour, position: q, normal: nn } = byCorner(rockMesh.geometry).attributes,
         B = SKY_ROCK.bounce,
         c = new T.Color(),
         grey = (k) => (Math.max(k.r, k.g, k.b) - Math.min(k.r, k.g, k.b)) / Math.max(k.r, k.g, k.b),
@@ -9084,7 +9279,7 @@ let skyReport = '';
       const pools = sky.land.children.filter((o) => o.isMesh && o.geometry.getAttribute('aWash')),
         [pool] = pools;
       assert(pools.length === 1 && !pool.castShadow && pool.material.vertexColors && pool.material.customProgramCacheKey() === 'lius-bake-solid' && !pool.material.transparent && pool.material.opacity === 1, 'The lamps\' pools are not one opaque mesh on the solids\' program, casting nothing.');
-      /** The batched ground of a kind (one mesh): under(x, z) gives each of its triangles there, its height, colour and uv at the point. */
+      /** The batched ground of a kind (one mesh): under(x, z) gives each of its triangles there, its height, colour and uv (0 where the kind's shader reads none, and the mesh has none) at the point. */
       const groundOf = (kind) => {
         const meshes = sky.land.children.filter((o) => o.isMesh && o.material.userData.surfaceKind === kind);
         assert.equal(meshes.length, 1, `The sky island's ${kind} is not one batched mesh.`);
@@ -9097,7 +9292,7 @@ let skyReport = '';
         for (let t = 0; t < (index?.count ?? position.count); t += 3) {
           const corners = [0, 1, 2].map((k) => {
               const i = index ? index.getX(t + k) : t + k;
-              return { p: new T.Vector3().fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld), c: new T.Color().fromBufferAttribute(color, i), uv: new T.Vector2().fromBufferAttribute(uv, i) };
+              return { p: new T.Vector3().fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld), c: new T.Color().fromBufferAttribute(color, i), uv: uv ? new T.Vector2().fromBufferAttribute(uv, i) : new T.Vector2() };
             }),
             xs = corners.map((v) => v.p.x),
             zs = corners.map((v) => v.p.z);
@@ -9755,7 +9950,7 @@ let skyReport = '';
     // clears her legs.
     {
       const tris = [],
-        q = gravel.geometry.attributes.position;
+        q = byCorner(gravel.geometry).attributes.position;
       for (let t = 0; t < q.count; t += 3) tris.push([0, 1, 2].map((j) => [q.getX(t + j), q.getZ(t + j)]));
       const onPath = (x, z) =>
           tris.some(([a, b, c]) => {
@@ -9863,12 +10058,12 @@ let skyReport = '';
           for (let p = o; p && p !== her; p = p.parent) if (!p.visible) return false;
           return true;
         },
-        /** Every point of what shows of a group of hers (in the world); `own`, of its own meshes only (a leg's thigh, not its knee's shin). */
-        visit = (group, fn, own = false) =>
+        /** Every point of what shows of a group of hers (in the world); `own`, of its own meshes only (a leg's thigh, not its knee's shin); `corners`, once for each corner of a triangle there. */
+        visit = (group, fn, own = false, corners = false) =>
           (own ? group.children : [group]).forEach((top) =>
             top.traverse((o) => {
               if (!o.isMesh || !shows(o) || (own && o !== top)) return;
-              const q = o.geometry.attributes.position;
+              const q = (corners ? byCorner(o.geometry) : o.geometry).attributes.position;
               for (let i = 0; i < q.count; i++) fn(v.fromBufferAttribute(q, i).applyMatrix4(o.matrixWorld), o);
             }),
           ),
@@ -9929,7 +10124,7 @@ let skyReport = '';
       assert(Math.abs(GA.stride - ALISON.stride) < 1e-12, 'Her walk\'s stride is not lane F\'s.');
       // Through it, in steps of a twentieth of a second (alisonDay alone).
       const gtris = [],
-        gq = gravel.geometry.attributes.position;
+        gq = byCorner(gravel.geometry).attributes.position;
       for (let t = 0; t < gq.count; t += 3) gtris.push([0, 1, 2].map((j) => [gq.getX(t + j), gq.getZ(t + j)]));
       const onGravel = (x, z) =>
         gtris.some(([a, b, c]) => {
@@ -10270,7 +10465,7 @@ let skyReport = '';
               for (const g of list)
                 for (const m of g.children)
                   if (m.isMesh) {
-                    const q = m.geometry.attributes.position;
+                    const q = byCorner(m.geometry).attributes.position;
                     for (let i = 0; i < q.count; i += 7) out[k].push(shows(m) ? new T.Vector3().fromBufferAttribute(q, i).applyMatrix4(m.matrixWorld) : null);
                   }
             }
@@ -10401,7 +10596,7 @@ let skyReport = '';
             her.updateMatrixWorld(true);
             const pts = [];
             for (const m of parts) {
-              const q = m.geometry.attributes.position;
+              const q = byCorner(m.geometry).attributes.position;
               for (let i = 0; i < q.count; i += 7) pts.push(shows(m) ? new T.Vector3().fromBufferAttribute(q, i).applyMatrix4(m.matrixWorld) : null);
             }
             return { root: her.position.clone(), pts };
@@ -10413,9 +10608,9 @@ let skyReport = '';
               at = -1;
             for (const m of parts) {
               if (m.parent === held.water) at = n;
-              n += Math.ceil(m.geometry.attributes.position.count / 7);
+              n += Math.ceil(byCorner(m.geometry).attributes.position.count / 7);
             }
-            return [at, at + Math.ceil(held.water.children.find((m) => m.isMesh).geometry.attributes.position.count / 7)];
+            return [at, at + Math.ceil(byCorner(held.water.children.find((m) => m.isMesh).geometry).attributes.position.count / 7)];
           })(),
           moved = (a, b) => {
             let most = 0;
@@ -10452,7 +10647,8 @@ let skyReport = '';
                   n = 0;
                 visit(k, (p) => (lo = Math.min(lo, p.y)));
                 const c = new T.Vector3();
-                visit(k, (p) => p.y < lo + 0.012 && (c.add(p), n++));
+                // (The middle of its sole, over the corners of the triangles there.)
+                visit(k, (p) => p.y < lo + 0.012 && (c.add(p), n++), false, true);
                 return c.divideScalar(n);
               }),
               d = a.sub(b),
@@ -11328,10 +11524,11 @@ let tropicReport = '';
     hall = models.get('tropic-island'),
     foam = model.land.getObjectByName('tide-foam'),
     v = new T.Vector3(),
+    // (Once for each corner of a triangle, so the counts and the shares below do not hang on how a mesh shares its vertices.)
     each = (group, visit) =>
       group.traverse((o) => {
         if (!o.isMesh) return;
-        const p = o.geometry.attributes.position;
+        const p = byCorner(o.geometry).attributes.position;
         for (let i = 0; i < p.count; i++) visit(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld), o, i);
       }),
     trianglesOf = (o) => (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3,

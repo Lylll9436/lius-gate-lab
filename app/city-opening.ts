@@ -5,7 +5,7 @@ import type { createCityInk } from './city-ink';
 import { createStreetLighting } from './city-lighting';
 import { createCityMaterials, type SurfaceKind } from './city-materials';
 import { createIslandWater } from './city-water';
-import { createBatchSteps } from './town-batch-steps';
+import { createBatch } from './town-batch';
 import { nextTask } from './next-task';
 import * as plan from './town-plan';
 import { WATER, type Steps, type TownContext } from './town-shared';
@@ -377,7 +377,7 @@ export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: n
     houses.add(house);
     yield;
   }
-  yield* createBatchSteps(ctx).batchSteps(houses, { contact: 'none' });
+  yield* createBatch(ctx).batchSteps(houses, { contact: 'none' });
   // What the town leaves out of its batches: a clock's glass and iron hands; and in copies of the
   // library's, which leave its patches behind, a lamp's glass and the surf (alpha on its vertices).
   const lampGlass = library.material('#ffffff', 'glass').clone(),

@@ -15,7 +15,7 @@ import {
   type TownContext,
 } from './town-shared';
 import { createKit } from './town-kit';
-import { createBatchSteps } from './town-batch-steps';
+import { createBatch } from './town-batch';
 import { createNature } from './town-nature';
 import { createProps } from './town-props';
 import { addAirportShallows, buildGroundMasksSteps, createGround } from './town-ground';
@@ -84,8 +84,8 @@ export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
  * - town-movers.ts: the balloon, the tram, the boat and the bicycle;
  * - town-country.ts: the Highland herd and its paddock, the sheep, the standing stones and the
  *   ducks on the gate's pool;
- * - town-batch.ts: batch(), which merges each group by surface family and bakes contact and
- *   eave shade into it.
+ * - town-batch.ts: batchSteps() (batch() at once), which merges each group by surface family, bakes
+ *   contact and eave shade into it and packs its vertices.
  * Each module's create* factory takes the build's TownContext (and the kit, planting or props
  * it uses) and returns its builders. All factories run before the terrain and make no material
  * or object themselves except the props' one shared lantern glass, so everything keeps its
@@ -217,7 +217,7 @@ export function* buildTownInSteps(options: TownOptions = {}) {
   const { buildGateSteps, buildHallSteps, buildStudioSteps, buildArchiveSteps } = createBuildings(ctx, kit, nature, props);
   const { hotAirBalloon, buildTramSteps, buildBoatSteps, buildPlaneSteps, bicycle } = createMovers(ctx, kit);
   const { highlandPaddockSteps, blackfaceSheep, standingStoneRingSteps, pondDucks } = createCountry(ctx, kit);
-  const { batchSteps, windows } = createBatchSteps(ctx);
+  const { batchSteps, windows } = createBatch(ctx);
   yield;
   /**
    * A figure batched part by part (the body, each hip and knee, each arm, and each prop a figure
