@@ -3304,6 +3304,8 @@ export async function createCity(
     // Shadows refresh every other frame: moving things still get moving shadows,
     // and the costliest pass runs half as often. A turned key light refreshes at once.
     frameIndex++;
+    // (With this frame the town is on screen: the code of the island that waits for it sets out.)
+    if (frameIndex === 1) sendForCode();
     renderer.shadowMap.needsUpdate = shadowDirty || (paused ? frameIndex % 30 === 0 : frameIndex % 2 === 0);
     shadowDirty = false;
     // Governor: sustained slow frames step down the quality ladder; sustained cheap
@@ -3593,7 +3595,7 @@ export async function createCity(
   /* The first frame, made ready                                        */
   /* ---------------------------------------------------------------- */
   const islands = raiseIslands(),
-    // (The code that is not here yet sets out ahead of its island's turn: as the town comes on screen, or at once for a page that opens with them all.)
+    // (The code that is not here yet sets out ahead of its island's turn: with the town's first frame (step), or at once for a page that opens with them all.)
     sendForCode = () => {
       for (const { code } of model.later) code?.().catch(() => {});
     };
@@ -3647,7 +3649,6 @@ export async function createCity(
   if (renderer.getContext().isContextLost()) contextLost();
   setClocks();
   raf = requestAnimationFrame(frame);
-  sendForCode();
   inSlices(islands, { pause: () => breathe(visitorWaits), stop: () => disposed, spent: lend }).catch((error) => {
     console.error(error);
     gaveUp = true;

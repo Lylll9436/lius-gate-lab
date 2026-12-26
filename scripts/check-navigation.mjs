@@ -4802,6 +4802,13 @@ const laneD3 = {};
         const places = table.properties.map((p) => [p.name.text, p.initializer.getText(syntax)]);
         assert.deepEqual(places.map(([id]) => id), ids, 'The scene does not know the place of every island that is built later.');
         for (const [id, place] of places.slice(1)) assert.equal(place, `onTheSea('${id}')`, `The ${id} is looked for in another place than its own.`);
+        // (And the code that is not here yet sets out with the town's first frame, or as the page opens with them all: never before.)
+        const sent = [];
+        (function find(node) {
+          if (ts.isCallExpression(node) && node.expression.getText(syntax) === 'sendForCode') sent.push(node.parent.parent.getText(syntax));
+          ts.forEachChild(node, find);
+        })(syntax);
+        assert.deepEqual(sent, ['if (frameIndex === 1) sendForCode();', 'if (options.neighbours?.()) sendForCode();'], 'The code of an island that waits for the town is sent for at another time than with the first frame, or as a page opens with them all.');
         const unsent = () => assert.fail('The zoo is not begun: its code is not sent for.'),
           text = ts.transpileModule(code.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
           raise = (now) => {
