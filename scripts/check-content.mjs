@@ -2442,6 +2442,22 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
       has(rule('.is-explore.has-side .tour-control', ON_ITS_SIDE), 'width: var(--side)'),
     'The tour’s bar lies across the map on a tablet or on a phone on its side, over the island it has just framed (or on the side panel it heads).',
   );
+  // There the file's two buttons keep to one row, from a 640 px wide phone up: on two they left the text
+  // 70 px in the tour on the smallest. Their words, in English the longer, take 102.8 and 112.8 px (measured
+  // in Chrome, 13.5 px high); all else is read from the rules. Up to 800 px they go without their 15 px icons.
+  const SMALLER = '@media (max-width: 800px) and (max-height: 500px)',
+    foot = '.dossier-foot',
+    px = (r, what) => Number(r?.body.match(new RegExp(`(^|;)\\s*${what}: (?:0 )?([\\d.]+)px`))?.[2]),
+    [widest, share] = (rule('.city-stage.is-explore', ON_ITS_SIDE)?.body.match(/--side: min\(([\d.]+)px, ([\d.]+)vw\)/) ?? []).slice(1).map(Number),
+    edge = Number(rule(`.mode-explore ${foot}`, ON_ITS_SIDE)?.body.match(/padding: [\d.]+px ([\d.]+)px/)?.[1]),
+    row = (gap, button, icons) => 102.8 + 112.8 + px(gap, 'gap') + 4 * px(button, 'padding') + (icons ? 2 * (15 + px(rule(`${foot} button`), 'gap')) : 0),
+    wide = row(rule(foot), rule(`${foot} button`), true),
+    small = row(rule(`.mode-explore ${foot}`, SMALLER), rule(`.mode-explore ${foot} button`, SMALLER), !has(rule(`.mode-explore ${foot} svg`, SMALLER), 'display: none'));
+  for (const width of [640, 667, 720, 740, 780, 800, 801, 812, 844, 932]) {
+    const needs = width <= 800 ? small : wide,
+      room = Math.min(widest, (share / 100) * width) - 2 * (border + edge);
+    assert(needs <= room, `On a phone on its side, ${width} px wide, the file’s two buttons do not fit one row: ${needs.toFixed(1)} px of ${room.toFixed(1)}.`);
+  }
 }
 // The board's settle-flip (lab-content.tsx; the static render runs no effects, so its source): it
 // is settled by whatever ends its effect, so 中文 pressed mid-flip cannot leave every cell's flip on

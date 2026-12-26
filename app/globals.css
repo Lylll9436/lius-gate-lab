@@ -3013,6 +3013,19 @@ summary.board-row:hover {
     padding: 6px 8px;
   }
 }
+/* The smaller of these phones: the file's two buttons go without their icons, to keep to one row. In
+   English they took two, and in the tour the text was left with 70 px on the smallest. */
+@media (max-width: 800px) and (max-height: 500px) {
+  .mode-explore .dossier-foot {
+    gap: 2px;
+  }
+  .mode-explore .dossier-foot button {
+    padding: 0 8px;
+  }
+  .mode-explore .dossier-foot svg {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
