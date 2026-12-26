@@ -12987,7 +12987,7 @@ let cuyReport = '';
     // the aviary and the lamps. Each part is built on its own here, in its steps, none over 6 ms at the
     // limits' pace (each at its fastest of three runs), and together they are the town's to a triangle;
     // the keeper and the animals, whose steps check-matias and check-herd hold, are counted in the town.
-    const { createCuyHouse, TERRACE_POTS } = await load('cuy-house'),
+    const { createCuyHouse, terracePots } = await load('cuy-house'),
       { createCuyBuilt } = await load('cuy-built'),
       { createCuyTown } = await load('cuy-town'),
       { plantSteps } = await load('cuy-plants'),
@@ -13003,7 +13003,7 @@ let cuyReport = '';
         house: (ctx, g) => createCuyHouse(ctx).buildCuyHouseSteps(g),
         works: (ctx, g) => createCuyBuilt(ctx).cuyBuiltSteps(g),
         town: (ctx, g) => createCuyTown(ctx).cuyTownSteps(g),
-        planting: (ctx, g) => plantSteps(ctx, g, groundAt, TERRACE_POTS),
+        planting: (ctx, g) => plantSteps(ctx, g, groundAt, terracePots()),
       },
       own = {},
       longest = {};
@@ -13081,6 +13081,9 @@ let cuyReport = '';
     // near one along the water's edge, the thinner outer one half a unit off it. Every end fades to
     // nothing, inside a mouth or the pool's outlet, so no line crosses one; and the near one wobbles no
     // sharper than the town's own (as the tropic island's is held). The rule refuses a run cut off short.
+    // Both are round from close by: between nine corners in ten a straight piece stands under 0.0045 off the
+    // round line it stands for, on either edge (a pixel at the closest view; the tightest turns, in the
+    // mouths, are nearly faded out).
     const at = tide.geometry.attributes.position,
       alpha = tide.geometry.attributes.color,
       index = tide.geometry.index,
@@ -13124,6 +13127,18 @@ let cuyReport = '';
     }
     for (let i = 0; i < at.count; i++) assert(Math.abs(at.getY(i) - WATER - 0.006) < 1e-6 && (alpha.getW(i) < 0.05 || !(shore[cellAt(...local(i))] < P.beach && C.channels(...local(i)) < -0.45)), 'The cuy island\'s foam is off the water, or lies in its moat.');
     assert(off <= 0.16 && steepest <= town * 1.05, `The cuy island's tide line strays ${off.toFixed(2)} from the water's edge and wobbles ${steepest.toFixed(2)} a unit, the town's ${town.toFixed(2)}.`);
+    const flat = bands.map((band) =>
+      [0, 1].map((side) => {
+        const line = band.filter((i) => alpha.getW(i) > 0.05).map((i) => local(i + side)),
+          stand = line.slice(1, -1).map((q, k) => {
+            const [a, c] = [line[k], line[k + 2]],
+              [ux, uz, vx, vz] = [q[0] - a[0], q[1] - a[1], c[0] - q[0], c[1] - q[1]];
+            return (Math.abs(Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz)) * Math.min(Math.hypot(ux, uz), Math.hypot(vx, vz))) / 8;
+          });
+        return stand.sort((a, b) => a - b)[Math.floor(stand.length * 0.9)];
+      }),
+    );
+    assert(flat.flat().length === 12 && flat.flat().every((d) => d < 0.0045), `The cuy island's foam shows straight pieces, ${flat.map((d) => Math.max(...d).toFixed(4)).join(', ')} off the round line in its six bands.`);
     cuyReport += `, its tide line ${steepest.toFixed(2)} a unit at its steepest (the town's ${town.toFixed(2)})`;
   }
 

@@ -1,7 +1,7 @@
 import type * as T from 'three';
 import type { Steps, TownContext } from './town-shared';
 import { groundAt } from './cuy-land';
-import { TERRACE_POTS } from './cuy-house';
+import { terracePots } from './cuy-house';
 import { createCuyBuilt } from './cuy-built';
 import { createCuyTown } from './cuy-town';
 import { plantSteps } from './cuy-plants';
@@ -14,7 +14,7 @@ export function createCuyZoo(ctx: TownContext) {
   function* cuyZooSteps(g: T.Group, figures: T.Group): Steps<T.Group[]> {
     const perch = yield* createCuyBuilt(ctx).cuyBuiltSteps(g);
     yield* createCuyTown(ctx).cuyTownSteps(g);
-    yield* plantSteps(ctx, g, groundAt, TERRACE_POTS);
+    yield* plantSteps(ctx, g, groundAt, terracePots());
     const { root } = yield* placeMatiasSteps(ctx, figures);
     yield;
     yield* animalsSteps(ctx, g, perch, MATIAS_DAY);

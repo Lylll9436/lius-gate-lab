@@ -105,8 +105,8 @@ const CUY_HOUSE = {
   veranda: { reach: 0.74, head: 1.93, drop: 0.36 },
   stair: { x0: -1.52, x1: 0.56, x2: 1.13, n: 13, tread: 0.45, flank: 0.13 },
 };
-/** Where the house stands (the island's frame), and the ground it stands on. */
-const HOUSE_AT: V3 = [C.HOUSE.x, C.low(C.HOUSE.x + 1.6, C.HOUSE.z + 1.4) + 0.02, C.HOUSE.z];
+/** Where the house stands (the island's frame), and the ground it stands on (asked for as it is built: the ground's tables are not worked out as the page loads). */
+const houseAt = (): V3 => [C.HOUSE.x, C.low(C.HOUSE.x + 1.6, C.HOUSE.z + 1.4) + 0.02, C.HOUSE.z];
 /** The lantern by the front door: where it hangs out of the south wall, and how strong its light on that wall is at night. */
 const DOOR_LAMP = { x: -0.37, y: 1.49, out: 0.2, strength: 0.9 };
 /**
@@ -116,11 +116,14 @@ const DOOR_LAMP = { x: -0.37, y: 1.49, out: 0.2, strength: 0.9 };
  */
 const doorLight = (x: number, y: number) => [DOOR_LAMP.strength, 0.62 * (x - DOOR_LAMP.x), 0.75 * (DOOR_LAMP.y + 0.16 - y), -0.8];
 /** Where that light lies on the paving before the door (the island's frame). */
-export const DOOR_LIGHT = { x: HOUSE_AT[0] + DOOR_LAMP.x, z: HOUSE_AT[2] + CUY_HOUSE.wall.z + 0.42 };
+export const DOOR_LIGHT = { x: C.HOUSE.x + DOOR_LAMP.x, z: C.HOUSE.z + CUY_HOUSE.wall.z + 0.42 };
 /** The terrace's two pots, in the house's frame. */
 const POTS: P2[] = [[1.65, 1.09], [0.02, 1.09]];
 /** The terrace's pots (the island's frame), where the planting sets two agaves. */
-export const TERRACE_POTS = POTS.map(([x, z]) => ({ x: HOUSE_AT[0] + x, z: HOUSE_AT[2] + z, y: HOUSE_AT[1] + CUY_HOUSE.floor + 0.28 }));
+export function terracePots() {
+  const [hx, hy, hz] = houseAt();
+  return POTS.map(([x, z]) => ({ x: hx + x, z: hz + z, y: hy + CUY_HOUSE.floor + 0.28 }));
+}
 
 /**
  * The zoo's house: a low adobe block on a fitted stone base, its flat roof a terrace that looks into all
@@ -216,7 +219,7 @@ export function createCuyHouse(ctx: TownContext) {
   function* buildCuyHouseSteps(shell: T.Object3D): Steps {
     const g = new T.Group();
     g.name = 'cuy-house';
-    g.position.set(...HOUSE_AT);
+    g.position.set(...houseAt());
     const masonry = new Stock('paint'),
       roof = new Stock('paint'),
       veranda = new Stock('paint'),
