@@ -12833,7 +12833,7 @@ let cuyReport = '';
     // and near enough to a walk for their pools (1.15) to lie on it.
     const arrivalWalk = (x, z) => Math.abs((x - C.PLAZA.x) * Math.cos(C.AXIS) - (z - C.PLAZA.z) * Math.sin(C.AXIS)) - C.ARRIVAL.half,
       footOff = ([x, z], k) => {
-        const [c, s] = [0.15 * Math.cos(C.AXIS + k * 0.9), 0.15 * Math.sin(C.AXIS + k * 0.9)];
+        const [c, s] = [0.15 * Math.cos(C.lampTurn(k)), 0.15 * Math.sin(C.lampTurn(k))];
         return [C.costaWalk, C.sierraWalk, C.selvaWalk, arrivalWalk].map((walk) => {
           const at = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => walk(x + a * c + b * s, z - a * s + b * c)),
             [low, high] = [Math.min(...at), Math.max(...at)];
@@ -13554,6 +13554,49 @@ let cuyReport = '';
             }
       }
       assert(met > 4000 && !through, `The sea shines through the zoo's jetty between its boards' ends in ${through} places of ${met}.`);
+    }
+    // The way in is lit at night, on the sea's side: a pair of lamps by the jetty's head light both piers of the gate, the
+    // flags between them and the jetty's first boards, each of them once, for their pools lie on the flags and end at the
+    // boards, which have that light on themselves. (One lamp stood behind a pier: the jetty and the gate were left dark.)
+    {
+      const { wallWash } = await load('city-materials'),
+        A = C.ARRIVAL,
+        sea = [Math.sin(C.AXIS), Math.cos(C.AXIS)],
+        mean = (list) => list.reduce((sum, v) => sum + v, 0) / list.length,
+        /** The lamps' light on what `pick` takes of a mesh's corners: by how far down the gate's axis and across it they are, how high, and how far they look out to sea and up. */
+        lit = (name, pick) => {
+          const { position, normal, aWash: w } = alone.works.getObjectByName(name).geometry.attributes,
+            on = [];
+          for (let k = 0; k < position.count; k++) {
+            const [x, z] = [position.getX(k) - C.PLAZA.x, position.getZ(k) - C.PLAZA.z];
+            if (pick(x * sea[0] + z * sea[1], x * sea[1] - z * sea[0], position.getY(k), normal.getX(k) * sea[0] + normal.getZ(k) * sea[1], normal.getY(k))) on.push(w.getX(k) * wallWash(w.getY(k), w.getZ(k), -w.getW(k)));
+          }
+          assert(on.length > 20, `Of the zoo's ${name} ${on.length} corners were looked at.`);
+          return mean(on);
+        },
+        piers = [-1, 1].map((side) => lit('cuy-gate', (t, s, y, out) => out > 0.9 && t > A.gate && t < A.deck0 && s * side > 0.66 && s * side < 1.5 && y > 0.3 && y < 1.4)),
+        boards = lit('cuy-timber', (t, s, y, _out, up) => up > 0.9 && t > A.deck0 && t < A.deck0 + 0.6 && Math.abs(s) < A.half + 0.02 && y < 0.4),
+        pools = alone.works.getObjectByName('cuy-lamp-pools'),
+        look = new T.Raycaster(),
+        fall = (o, [x, z]) => {
+          look.set(new T.Vector3(x, 3, z), new T.Vector3(0, -1, 0));
+          return look.intersectObject(o, true);
+        },
+        flags = [];
+      for (let t = A.gate + 0.5; t < A.deck0 + 1.4; t += 0.045)
+        for (let s = -0.5; s <= 0.5; s += 0.1) {
+          const at = C.onAxis(t, s),
+            fans = fall(pools, at);
+          if (t < A.deck0 - 0.02) {
+            const floor = fall(land, [at[0] + P.x, at[1] + P.z]).find((h) => h.object !== tide).point.y;
+            flags.push(fans.reduce((sum, h) => sum + (h.point.y > floor + 0.003 ? 0.42 * wallWash(0, 0.08 + 0.77 * h.uv.length(), 1) : 0), 0));
+          } else if (t > A.deck0 + 0.02) {
+            const board = fall(alone.works.getObjectByName('cuy-timber'), at)[0];
+            assert(!board || fans.every((h) => h.point.y < board.point.y), `The zoo's gate lamps light the jetty's boards twice, ${(t - A.deck0).toFixed(2)} down them.`);
+          }
+        }
+      assert(Math.min(...piers) > 0.25 && Math.max(...piers) < 1.3 * Math.min(...piers) && boards > 0.1 && Math.min(...flags) > 0.03, `The zoo's way in lies dark at night: ${piers.map((v) => v.toFixed(2)).join(' and ')} on the gate's piers, ${boards.toFixed(2)} on the jetty's first boards, ${Math.min(...flags).toFixed(2)} on the darkest of the flags between.`);
+      cuyReport += `; its gate lit at night from the jetty's head (${piers.map((v) => v.toFixed(2)).join(' and ')} on its piers)`;
     }
     // What the cuys' stall sells beside its greens is a heap of small potatoes in Peru's colours, each a piece
     // of its own, not one round thing in a basket that might be a loaf, or a roast.

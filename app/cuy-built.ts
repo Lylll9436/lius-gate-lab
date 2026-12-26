@@ -12,7 +12,7 @@ import type { XZ } from './cuy-plan';
 /*
  * What visitors walk on, through and past on the zoo island: the jetty and its reed boats, the gate and
  * the low walls either side of it, the loop's two bridges and its boardwalk, the cuys' own bridge, the
- * walls and rails one leans on, two benches, the macaws' pergola, the keeper's barrow and five low lamps.
+ * walls and rails one leans on, two benches, the macaws' pergola, the keeper's barrow and six low lamps.
  */
 const W = CUY_WALLS;
 const { PI, abs, atan2, cos, hypot, max, min, sin } = Math;
@@ -37,16 +37,30 @@ function onLine(line: XZ[], t: number) {
 /* ------------------------------------------------------------------ */
 /** Where the wash's up scallop has faded out (city-materials' WASH_SHAPE, as town-tropic's POOL_EDGE). */
 const POOL_EDGE = 0.85;
-/** The lamps' pools: the tropic island's (TROPIC_LAMPS.pool), a little wider on open ground; the cuys' own pair of lanterns light a smaller one. They lie `lift` over the ground: over all that is laid on it, the kerbs and the sand's ripples too. */
-const ZOO_POOL = { r: 1.15, small: 0.72, strength: 0.42, lift: 0.045 };
+/** The lamps' pools: the tropic island's (TROPIC_LAMPS.pool), a little wider on open ground; the pair at the gate light the whole threshold between them and the jetty's first boards, the cuys' own pair of lanterns a smaller one. They lie `lift` over the ground: over all that is laid on it, the kerbs and the sand's ripples too. */
+const ZOO_POOL = { r: 1.15, gate: 1.4, small: 0.72, strength: 0.42, lift: 0.045 };
 /** Every pool: where it lies and how far it reaches (cuy-plan's LAMPS, the house's front door, and the foot of the cuys' ramp, where cuy-town stands its two lanterns). */
-const lights = (): [number, number, number][] => [...C.LAMPS.map(([x, z]): [number, number, number] => [x, z, ZOO_POOL.r]), [DOOR_LIGHT.x, DOOR_LIGHT.z, ZOO_POOL.r], [...C.polar(C.TOWN.ramp.phi, C.SIERRA.r1 - 0.92), ZOO_POOL.small]];
+const lights = (): [number, number, number][] => [...C.LAMPS.map(([x, z], k): [number, number, number] => [x, z, C.byTheGate(k) ? ZOO_POOL.gate : ZOO_POOL.r]), [DOOR_LIGHT.x, DOOR_LIGHT.z, ZOO_POOL.r], [...C.polar(C.TOWN.ramp.phi, C.SIERRA.r1 - 0.92), ZOO_POOL.small]];
 /** The nearest light's on a place of the ground, as batch()'s aWash has it. */
 const lampLight = (all = lights()) => (x: number, _y: number, z: number) => {
   let d = 1;
   for (const [lx, lz, r] of all) d = min(d, hypot(x - lx, z - lz) / r);
   return [ZOO_POOL.strength, 0, WASH_PEAK + (POOL_EDGE - WASH_PEAK) * d, -1];
 };
+/** The same lamps' light on what stands by them (the gate's piers): by how near its flame is, and how far a face is turned to it. */
+const flameLight = (x: number, y: number, z: number, [a, b, c]: V3) => {
+  let [s, u] = [0, POOL_EDGE];
+  for (const [lx, lz] of C.LAMPS) {
+    const [dx, dy, dz] = [lx - x, groundAt(lx, lz) + FLAME.up - y, lz - z],
+      d = hypot(dx, dy, dz);
+    if (d > FLAME.far) continue;
+    const on = min(1, 1.5 * max(0, (a * dx + b * dy + c * dz) / d));
+    if (on * (1 - d / FLAME.far) > s * (1 - (u - WASH_PEAK) / (POOL_EDGE - WASH_PEAK))) [s, u] = [on, WASH_PEAK + ((POOL_EDGE - WASH_PEAK) * d) / FLAME.far];
+  }
+  return [FLAME.strength * s, 0, u, -1];
+};
+/** The lamps' flames: how high over the ground, how far their light goes on what stands by them, and how strong it is. */
+const FLAME = { up: 0.69, far: 2.3, strength: 0.5 };
 /**
  * The sky's light on open ground as the page draws it (linear; red, green, blue): at night, by the sun as it goes down, and how it
  * falls from the one to the other (a power of what is left of the day). The lamps' light on the ground is worked out as a share of it.
@@ -224,7 +238,7 @@ export function createCuyBuilt(ctx: TownContext) {
    */
   function* gate(p0: Pen): Steps {
     const [x, z] = C.onAxis(C.ARRIVAL.gate),
-      f = p0.at(x, groundAt(x, z) - 0.02, z, C.AXIS),
+      f = p0.lit(flameLight).at(x, groundAt(x, z) - 0.02, z, C.AXIS),
       H = 1.86,
       rows = 5,
       inner = (y: number) => 0.78 - 0.13 * (y / H),
@@ -340,7 +354,7 @@ export function createCuyBuilt(ctx: TownContext) {
     const A = C.ARRIVAL,
       [a, b] = [C.onAxis(A.deck0), C.onAxis(A.deck1)],
       walk = (t: number) => 0.24 + 0.06 * min(1, t * 3);
-    boards(timber, [a, b], A.half, walk, { pitch: 0.235, thick: 0.1, tones: [W.timber, '#a87d55', '#b98e64'], seed: 3, lids: [0, 0.33, 1] });
+    boards(timber.lit(lampLight()), [a, b], A.half, walk, { pitch: 0.235, thick: 0.1, tones: [W.timber, '#a87d55', '#b98e64'], seed: 3, lids: [0, 0.33, 1] });
     const long = A.deck1 - A.deck0,
       [mx, mz] = C.onAxis((A.deck0 + A.deck1) / 2),
       at = [mx, 0, mz, C.AXIS] as const,
@@ -638,23 +652,33 @@ export function createCuyBuilt(ctx: TownContext) {
   /** The lamps (cuy-plan's LAMPS): a stone foot, a short timber post and a small hipped lantern of clay and glass. */
   function lamps(g: T.Object3D, p: Pen) {
     C.LAMPS.forEach(([x, z], k) => {
-      const q = p.at(x, groundAt(x, z), z, C.AXIS + k * 0.9);
+      const q = p.at(x, groundAt(x, z), z, C.lampTurn(k));
       frustum(q, -0.12, 0.3, 0.3, 0.13, 0.22, 0.22, tone(W.stoneLight), { top: true, foot: 0.82 });
       block(q, -0.058, 0.058, 0.13, 0.5, -0.058, 0.058, tone(W.timberDark), { bevel: 0.016, hide: 'ud' });
       lantern(g, material, q.at(0, 0.5, 0), 1.25);
     });
   }
-  /** The lamps' pools on the ground at night: round each lamp a fan a hair over the ground, on into the foot of a wall that stands in it and as far as the edge of a terrace, that lights what is under it. By day it is not drawn at all. */
+  /**
+   * The lamps' pools on the ground at night: round each lamp a fan a hair over the ground, on into the foot of a wall that stands in it and as far as the edge of a terrace, that lights what is under it. By day it is not drawn at all.
+   * The pair at the gate stand where the sand falls away from the path: their fans lie a little higher, their middle corners nearer the lamp; and they end along the jetty's first boards (a corner more on each of its own), which have the light on themselves.
+   */
   function* pools(g: T.Object3D): Steps {
     const [pos, uv, n]: [number[], number[], number] = [[], [], 16],
-      wide = 1 / cos(PI / n);
+      wide = 1 / cos(PI / n),
+      { deck0, deck1, half } = C.ARRIVAL,
+      deck = C.box(...C.onAxis((deck0 + deck1) / 2), 2 * half, deck1 - deck0, C.AXIS),
+      heads = [C.onAxis(deck0, -half), C.onAxis(deck0, half)];
     for (const [lx, lz, reach] of lights()) {
-      const spokes = Array.from({ length: n }, (_, k) => {
-        const [dx, dz] = [sin((k / n) * 2 * PI), cos((k / n) * 2 * PI)];
+      const atGate = reach > ZOO_POOL.r,
+        [mid, lift] = atGate ? [0.3, 0.06] : [0.45, ZOO_POOL.lift],
+        ways = Array.from({ length: n }, (_, k) => (k / n) * 2 * PI);
+      if (atGate) ways.push(...heads.map(([x, z]) => (atan2(x - lx, z - lz) + 2 * PI) % (2 * PI)));
+      const spokes = ways.sort((a, b) => a - b).map((way) => {
+        const [dx, dz] = [sin(way), cos(way)];
         let y = groundAt(lx, lz),
           out = 0;
         // (By a hand's breadth at a time: up a wall's foot the fan goes on level, and the wall hides the rest of it; at an edge it ends.)
-        const at = [0];
+        const at = [y];
         for (let r = 0.1; r < wide * reach + 0.05; r += 0.1) {
           const h = groundAt(lx + dx * r, lz + dz * r);
           if (h < y - 0.1) break;
@@ -662,10 +686,11 @@ export function createCuyBuilt(ctx: TownContext) {
           at.push(y);
           out = r;
         }
-        const last = min(out, wide * reach);
-        return [0.45, 1].map((f): V3 => [lx + dx * last * f, at[Math.round((last * f) / 0.1)] + ZOO_POOL.lift, lz + dz * last * f]);
+        let last = min(out, wide * reach);
+        while (deck(lx + dx * last, lz + dz * last) < 0) last -= 0.01;
+        return [mid, 1].map((f): V3 => [lx + dx * last * f, at[Math.round((last * f) / 0.1)] + lift, lz + dz * last * f]);
       });
-      const middle: V3 = [lx, groundAt(lx, lz) + ZOO_POOL.lift, lz],
+      const middle: V3 = [lx, groundAt(lx, lz) + lift, lz],
         face = (...corners: V3[]) => {
           for (const [x, y, z] of corners) {
             pos.push(x, y, z);
@@ -673,7 +698,7 @@ export function createCuyBuilt(ctx: TownContext) {
           }
         };
       spokes.forEach(([a, b], k) => {
-        const [c, d] = spokes[(k + 1) % n];
+        const [c, d] = spokes[(k + 1) % spokes.length];
         face(middle, a, c);
         face(a, b, d);
         face(a, d, c);
@@ -708,7 +733,7 @@ export function createCuyBuilt(ctx: TownContext) {
       [t, l, w] = [tall.pen(), low.pen(), timber.pen()];
     yield* gate(t);
     yield;
-    wings(l);
+    wings(l.lit(flameLight));
     yield;
     jetty(w, t);
     yield;
