@@ -12667,8 +12667,11 @@ let cuyReport = '';
     // and the eight cuys more that the prototype had.
     const share = { ...zoo, planting: CAPS.planting + 1, ground: 0 };
     assert(sum(share) < ALL.triangles && over(share, meshes).join() === 'planting' && over(zoo, ALL.meshes + 1).join() === 'meshes' && over({ ...zoo, animals: zoo.animals + 8 * 760 }, meshes).includes('animals'), 'The zoo\'s budget does not refuse a part over its share, a mesh too many, or the prototype\'s herd.');
-    // Batched by surface like the town: nothing two-sided, see-through or cut out but its glass.
-    for (const g of parts.slice(1)) g.traverse((o) => assert(!o.isMesh || o.material.userData.surfaceKind === 'glass' || (o.material.side !== T.DoubleSide && !o.material.transparent && !patchedShader(o.material).fragmentShader.includes('discard')), `${o.material?.name} on the zoo is two-sided, see-through or cuts holes.`));
+    // Batched by surface like the town: nothing two-sided, see-through or cut out but its glass, and the
+    // lamps' light on the ground, one mesh that only multiplies what is drawn there.
+    const [light, ...more] = parts.slice(1).flatMap((g) => g.getObjectsByProperty('name', 'cuy-lamp-pools'));
+    assert(light?.parent.name === 'cuy-night' && !more.length && light.parent.userData.keepSeparate && !light.castShadow && light.material.blending === T.CustomBlending && light.material.blendSrc === T.DstColorFactor && light.material.blendDst === T.OneFactor && light.material.blendSrcAlpha === T.ZeroFactor && light.material.blendDstAlpha === T.OneFactor && !light.material.depthWrite, 'The zoo\'s lamps light its ground otherwise than by one mesh that multiplies it and leaves its alpha.');
+    for (const g of parts.slice(1)) g.traverse((o) => assert(!o.isMesh || o === light || o.material.userData.surfaceKind === 'glass' || (o.material.side !== T.DoubleSide && !o.material.transparent && !patchedShader(o.material).fragmentShader.includes('discard')), `${o.material?.name} on the zoo is two-sided, see-through or cuts holes.`));
     cuyReport += `; the zoo on it ${sum(zoo)} triangles in all in ${meshes} meshes (built ${zoo.built}: the house ${own.house}, the cuys' town ${own.town}, the gate, bridges and the rest ${own.works}; planting ${zoo.planting}, animals ${zoo.animals}, their keeper ${zoo.keeper}), built in steps of at most ${Math.max(...Object.values(longest)).toFixed(1)} ms`;
   }
 

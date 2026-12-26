@@ -26,9 +26,9 @@ const PLANT_LOOK = {
   shadeLeaf: '#447844', shadeLeaf2: '#4c8049', shadeTop: '#7ba65e', shadeUnder: '#213e26', shadeBark: '#8a7c68',
   cecropiaBark: '#c2b8a4', cecropiaRing: '#968a76', cecropiaLeaf: '#73a254', cecropiaLit: '#aac87c', cecropiaUnder: '#a9b79a', cecropiaDeep: '#47713a',
   leaf: '#42773f', leafLit: '#78a654', leafFoot: '#223f26', paddle: '#5f9046', paddleLit: '#a3bf62', bract: '#b9604c', bractTip: '#d9a857',
-  totora: '#7f9c55', totoraTip: '#cbc67c', totoraHead: '#a9794c',
+  totora: '#7f9c55', totoraTip: '#cbc67c', totoraHead: '#87603f',
   cushion: '#8bab58', cushion2: '#98b664', cushionLit: '#c3d389', cushionUnder: '#55703c', cushionBloom: '#efe0d6', cushionBloom2: '#d99a92',
-  amancay: '#dba41c', amancayHeart: '#f4cf58', nolana: '#9a89c4', nolanaHeart: '#e4dcee', lomaLeaf: '#87a34f', lomaFoot: '#5f7a3a',
+  amancay: '#e3cf3f', amancayHeart: '#a9922b', nolana: '#9a89c4', nolanaHeart: '#e4dcee', lomaLeaf: '#87a34f', lomaFoot: '#5f7a3a',
 };
 type Name = keyof typeof PLANT_LOOK;
 const P = (name: Name) => toneOf(PLANT_LOOK[name]);
@@ -522,7 +522,7 @@ export function totora(S: Sheet, s: Spot, y: number) {
     if (i % 5 !== 1) continue;
     const from: V3 = [x + c * lean * 0.8, y + tall * 0.9, z + q * lean * 0.8],
       foot = blend(P('totoraHead'), P('ichuFoot'), 0.3, 0.9 * f),
-      end = blend(P('totoraHead'), P('totoraTip'), 0.35, f);
+      end = blend(P('totoraHead'), P('totoraTip'), 0.18, f);
     for (let j = 0; j < 3; j++) spike(S, from, a + (j - 1) * 0.4, -0.75 - 0.45 * h(8 + j), (0.14 + 0.06 * h(13 + j)) * k, 0.04, foot, end, (p) => unit([c * 0.7 + p[0] - from[0], 0.5, q * 0.7 + p[2] - from[2]]), true);
   }
 }
@@ -558,8 +558,10 @@ export function loma(S: Sheet, i: number, ground: Ground) {
   const blooms = h(4) < 0.12 ? 0 : h(4) < 0.6 ? 1 : 2;
   for (let j = 0; j < blooms; j++) {
     const a = h(20 + j) * TAU,
-      d = 0.05 + 0.08 * j;
-    flower(S, [x + Math.cos(a) * d, y + (lilac ? 0.09 : 0.15 + 0.06 * h(22 + j)) * k, z + Math.sin(a) * d], (lilac ? 0.115 : 0.15) * k, lilac ? 5 : 6, P(lilac ? 'nolana' : 'amancay'), P(lilac ? 'nolanaHeart' : 'amancayHeart'), i + j, [Math.cos(a) * 0.25, 1, Math.sin(a) * 0.25]);
+      d = 0.05 + 0.08 * j,
+      up = (lilac ? 0.09 : 0.15 + 0.06 * h(22 + j)) * k;
+    if (!lilac) spike(S, [x, y, z], a, Math.atan2(up, d), Math.hypot(up, d), 0.014, P('lomaFoot'), P('lomaLeaf'), () => [0, 1, 0], true);
+    flower(S, [x + Math.cos(a) * d, y + up, z + Math.sin(a) * d], (lilac ? 0.115 : 0.15) * k, lilac ? 5 : 6, P(lilac ? 'nolana' : 'amancay'), P(lilac ? 'nolanaHeart' : 'amancayHeart'), i + j, [Math.cos(a) * 0.25, 1, Math.sin(a) * 0.25]);
   }
 }
 

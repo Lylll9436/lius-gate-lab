@@ -63,7 +63,7 @@ function matiasFloor(x: number, z: number) {
     { phi, r } = C.toPolar(x, z),
     // A layer's lift at `d` outside its edge.
     laid = (lift: number, d: number) => (d <= 0 ? lift : d >= STEP ? 0 : lift * (1 - smoothstep(d / STEP))),
-    paved = min(C.plaza(x, z), C.forecourt(x, z), C.arrival(x, z)),
+    paved = C.paving(x, z),
     // (Where flags lie at two heights his boots are on both: their mean.)
     mean = (a: number, b: number) => (a + b) / 2;
   let y = ground + laid(mean(F.flags, F.ring), paved);

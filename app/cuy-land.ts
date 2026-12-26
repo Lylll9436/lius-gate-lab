@@ -221,6 +221,36 @@ function follow(field: Field, from: XZ, o: { way?: 1 | -1; stride?: number; bend
 }
 /** A field's edge both ways from a point, each as far as `stop` lets it. */
 const followBoth = (field: Field, from: XZ, o: Parameters<typeof follow>[2]) => [...follow(field, from, { ...o, way: -1 }).reverse(), ...follow(field, from, { ...o, way: 1 }).slice(1)];
+/** The smooth curve through a line's stops (each knows the way it looks), `n` parts from one to the next. */
+const curved = (line: Stop[], n: number): Stop[] =>
+  line.flatMap((a, i) => {
+    const b = line[i + 1];
+    if (!b) return [a];
+    const l = hypot(b.x - a.x, b.z - a.z);
+    return Array.from({ length: n }, (_, k): Stop => {
+      const f = k / n,
+        g = 1 - f,
+        [p, q, u, v] = [g * g * (1 + 2 * f), f * f * (3 - 2 * f), f * g * g * l, -f * f * g * l],
+        [nx, nz] = [a.nx * g + b.nx * f, a.nz * g + b.nz * f],
+        m = hypot(nx, nz) || 1;
+      return { x: p * a.x + q * b.x - u * a.nz - v * b.nz, z: p * a.z + q * b.z + u * a.nx + v * b.nx, nx: nx / m, nz: nz / m };
+    });
+  });
+/** The stops of a fine line that hold its shape: one wherever it has turned by `bend` since the last, or gone `stride` on. */
+function telling(line: Stop[], bend: number, stride: number): number[] {
+  const out = [0];
+  let [turned, gone] = [0, 0];
+  for (let i = 1; i + 1 < line.length; i++) {
+    const [a, b, c] = [line[i - 1], line[i], line[i + 1]],
+      [ux, uz, vx, vz] = [b.x - a.x, b.z - a.z, c.x - b.x, c.z - b.z];
+    turned += abs(Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz));
+    gone += hypot(ux, uz);
+    if (turned < bend && gone < stride) continue;
+    out.push(i);
+    [turned, gone] = [0, 0];
+  }
+  return [...out, line.length - 1];
+}
 /** An arc round the plaza's middle, looking back at it. */
 const arc = (r: number, a: number, b: number, bend = 0.07): Stop[] =>
   Array.from({ length: ceil(abs(b - a) / bend) + 1 }, (_, k, all = ceil(abs(b - a) / bend)) => {
@@ -631,7 +661,7 @@ export function createCuyLand(ctx: TownContext) {
         const k = C.coast(x, z);
         return k.inland < 0 ? min(h, shoreHeight(max(0, C.shoreWidth(x, z))) - 0.04 - 0.25 * step(k.shore, 2.5, 3.1)) : h;
       },
-      line = followBoth(C.pool, C.poolPoint(-0.45, -1.25), { stride: 0.55, bend: 0.24, stop: gone }),
+      line = followBoth(C.pool, C.poolPoint(-0.45, -1.25), { stride: 0.7, bend: 0.18, stop: gone }),
       desertTone = CUY_GROUND.desert,
       [damp, wet] = [rgb('#d6ba86'), rgb(palette.sandWet)],
       depths = [1.1, 0.8, 0.52, 0.27, 0.07, -0.1, -0.45];
@@ -707,8 +737,9 @@ export function createCuyLand(ctx: TownContext) {
     level(grass, 1, [[6.34, 1], [6.95, 1], [7.44, 0.97], [7.66, 0.74], [7.84, 0.62]], 16, puna);
     yield;
 
-    /* the crest walk: two rows of broad flags between flush kerbs, each flag a shade of its own */
+    /* the crest walk: two rows of broad flags between flush kerbs, each flag a shade of its own, their joints a hand's width of the bed */
     const F = C.FLOOR,
+      joint = 0.016,
       [sett, kerb] = [rgb(L.sett), rgb(L.settDark)],
       flag = (r0: number, r1: number, n: number, shift: number, c: RGB, spread: number, up: number) => {
         const lo = [bank(-1, r0), bank(-1, r1)],
@@ -716,8 +747,8 @@ export function createCuyLand(ctx: TownContext) {
           at = (e: number, i: number) => lo[e] + ((hi[e] - lo[e]) * max(0, min(n, i + shift))) / n;
         for (let i = shift ? -1 : 0; i < n; i++) {
           const k = 1 - spread / 2 + spread * hash(i * 7.31 + r0 * 13.7),
-            q = ([[0, r0, i], [1, r1, i], [1, r1, i + 1], [0, r0, i + 1]] as const).map(([e, r, j]) => {
-              const [x, z] = C.polar(at(e, j), r),
+            q = ([[0, r0, i, 1], [1, r1, i, 1], [1, r1, i + 1, -1], [0, r0, i + 1, -1]] as const).map(([e, r, j, in_]) => {
+              const [x, z] = C.polar(at(e, j) + (in_ * joint) / r, r),
                 h = C.terrace(2, x, z);
               return stone.at(x, h + up, z, ...slope(C.hill, x, z, h), c, k * (r > 8.85 ? 1 - 0.24 * step(C.terrace(3, x, z) - h, 0, 0.25) : 1));
             });
@@ -727,9 +758,9 @@ export function createCuyLand(ctx: TownContext) {
     // (Under them one dark bed, so their joints are joints.)
     level(stone, 2, [[7.75, 1], [9.02, 1]], 24, () => mix(kerb, sett, 0.3));
     flag(7.76, 7.95, 24, 0, kerb, 0.08, F.setts[1] + 0.004);
-    flag(7.93, 8.39, 22, 0, sett, 0.085, F.setts[0]);
-    flag(8.37, 8.79, 22, 0.5, sett, 0.085, F.setts[1]);
-    flag(8.77, 9.0, 24, 0, kerb, 0.08, F.setts[1] + 0.004);
+    flag(7.95 + joint, 8.38 - joint, 22, 0, sett, 0.085, F.setts[0]);
+    flag(8.38 + joint, 8.79 - joint, 22, 0.5, sett, 0.085, F.setts[1]);
+    flag(8.79, 9.0, 24, 0, kerb, 0.08, F.setts[1] + 0.004);
     yield;
 
     /* the meadow */
@@ -823,17 +854,19 @@ export function createCuyLand(ctx: TownContext) {
   /**
    * The beach on the island's rays, from just under the ground's edge out to the shelf's foot, one skin: at each
    * corner its height, its colour and its place on the shore's profile are the plan's own (shoreWidth), so it
-   * turns into the channels' mouths and the pool's outlet and goes down into them. Its rays stand closer there.
+   * turns into the channels' mouths and the pool's outlet and goes down into them. Its rays stand closer there, and
+   * only every other one of them goes on out under the sea.
    */
   function* beach(sand: Sheet): Steps {
     const widths = [0, 0.2, 0.32, 1.1, 2.0, 2.5, 2.87, 3.3, 4.6, 7.2],
+      near = 8,
       bearings: number[] = [];
     for (let b = 0; b < 2 * PI; ) {
       const r = C.cuy.reach(b),
         lean = (C.cuy.reach(b + 0.01) - C.cuy.reach(b - 0.01)) / 0.02,
         d = min(...[0.9, 0.2].map((back) => C.water(sin(b) * (r - back), cos(b) * (r - back))));
       bearings.push(b);
-      b += (0.21 + 0.4 * step(d, 0.25, 1.1)) / hypot(r, lean);
+      b += (0.24 + 0.37 * step(d, 0.25, 1.1)) / hypot(r, lean);
     }
     yield;
     // Its colours by width, on the open shore and by the rocks (damp all over: little of it is ever dry).
@@ -864,7 +897,7 @@ export function createCuyLand(ctx: TownContext) {
       let first = (-0.3 * C.CUY.beach) / C.cuy.beach(b);
       if (dry(widths[1])) while (!dry(first)) first += 0.05;
       rows.push(
-        [first, ...widths.slice(1)].map((w) => {
+        [first, ...widths.slice(1, j % 2 ? near : undefined)].map((w) => {
           const [wx, wz] = C.cuy.shorePoint(b, w),
             x = wx - C.CUY.x,
             z = wz - C.CUY.z,
@@ -898,7 +931,16 @@ export function createCuyLand(ctx: TownContext) {
       );
       if (j % 24 === 23) yield;
     }
-    sand.skin(rows, true);
+    sand.skin(rows.map((row) => row.slice(0, near)), true);
+    for (let j = 0; j < rows.length; j += 2) {
+      const [a, m] = [rows[j], rows[j + 1]],
+        b = m ? (rows[j + 2] ?? rows[0]) : rows[0];
+      if (m) {
+        sand.face(a[near - 1], m[near - 1], a[near]);
+        sand.quad(m[near - 1], b[near - 1], b[near], a[near]);
+      } else sand.quad(a[near - 1], b[near - 1], b[near], a[near]);
+      sand.skin([a, b].map((row) => row.slice(near)));
+    }
   }
 
   /* ---- the moat's bed ---- */
@@ -947,8 +989,9 @@ export function createCuyLand(ctx: TownContext) {
     const F = C.FLOOR,
       level: Field = (x, z) => C.dome(x, z) + F.ring - 0.004,
       end = C.ARRIVAL.deck0 + 0.02,
-      edge = follow(C.paving, C.onAxis(end, C.WALK.main), { way: -1, stride: 0.75, bend: 0.2, stop: (x, z) => ahead(x, z) > end }),
-      round = ahead(edge[1].x, edge[1].z) < end ? edge : follow(C.paving, C.onAxis(end, C.WALK.main), { way: 1, stride: 0.75, bend: 0.2, stop: (x, z) => ahead(x, z) > end }),
+      fine = { stride: 0.75, bend: 0.13, stop: (x: number, z: number) => ahead(x, z) > end },
+      edge = follow(C.paving, C.onAxis(end, C.WALK.main), { way: -1, ...fine }),
+      round = ahead(edge[1].x, edge[1].z) < end ? edge : follow(C.paving, C.onAxis(end, C.WALK.main), { way: 1, ...fine }),
       // (Its last lengths are straight, but the ground turns down to the jetty there: two stops more in each.)
       line = round.flatMap((p, i) => {
         const q = round[i + 1];
@@ -983,7 +1026,7 @@ export function createCuyLand(ctx: TownContext) {
     const shell = rgb(L.shell),
       kerbTone = rgb(L.shellKerb),
       floorY: Field = (x, z) => C.low(x, z) + F.shell,
-      way = toBridge(stopsOf(C.LOOP.costa, 0.42).filter((p) => p.x < -5.9)),
+      way = toBridge(stopsOf(C.LOOP.costa, 0.34).filter((p) => p.x < -5.9)),
       reach = (p: Stop, side: 1 | -1) => {
         let d = C.WALK.half - 0.02;
         for (let k = 0; k < 10; k++) {
@@ -1158,13 +1201,11 @@ export function createCuyLand(ctx: TownContext) {
     yield;
     terrace(S.r3, 2, 23, 0.05, 0.14);
     yield;
-    // The lookout's: a low round wall where the walk stands over the pool's beach.
-    const { at: A, r: R } = C.LOOKOUTS.pool,
-      round = Array.from({ length: 22 }, (_, i): Stop => {
-        const a = -0.55 + (2.9 * i) / 21;
-        return { x: A[0] + (R + 0.02) * cos(a + PI / 4), z: A[1] + (R + 0.02) * sin(a + PI / 4), nx: cos(a + PI / 4), nz: sin(a + PI / 4) };
-      });
-    fitted(stone, round, { top: (p) => C.dome(p.x, p.z) + 0.045, foot: (p) => C.poolShore(C.pool(p.x + p.nx * 0.1, p.z + p.nz * 0.1), C.dome(p.x, p.z)), cope: 0.12, course: 0.16, pitch: 0.4, back: 0.14, seed: 29, tones: L.warm, keep: (x, z) => C.dome(x, z) - C.poolShore(C.pool(x, z), C.dome(x, z)) > 0.03 });
+    // The lookout's: a low round wall on the walk's own edge where it stands over the pool's beach, from the forecourt's kerb to the boulder that ends it.
+    const [ax, az] = C.LOOKOUTS.pool.at,
+      over = (x: number, z: number) => C.dome(x, z) - C.poolShore(C.pool(x, z), C.dome(x, z)),
+      round = followBoth((x, z) => C.costaWalk(x, z) - 0.02, [ax, az + C.LOOKOUTS.pool.r], { stride: 0.12, stop: (x, z) => C.paving(x, z) < 0.03 || (x < ax - 0.9 && over(x, z) < 0.12) }).filter((p) => C.paving(p.x, p.z) > 0.01);
+    fitted(stone, round, { top: (p) => C.dome(p.x, p.z) + 0.045, foot: (p) => C.poolShore(C.pool(p.x + p.nx * 0.1, p.z + p.nz * 0.1), C.dome(p.x, p.z)), cope: 0.12, course: 0.16, pitch: 0.4, back: 0.14, seed: 29, tones: L.warm });
   }
   /** Every rock of the island, each where it does something: outcrops on the headland's shore, a foot for each end of the moat's walls, the bar between the pool and the sea, a few alone. */
   function rockList(): Rock[] {
@@ -1238,29 +1279,33 @@ export function createCuyLand(ctx: TownContext) {
         return [x - C.CUY.x, z - C.CUY.z];
       };
     for (const [bearing, salt] of [[PI, 3.1], [1.2, 7.7], [-1.3, 5.3]] as const) {
-      const run = followBoth(tide, from(bearing), { stride: 0.42, bend: 0.17, stop: up }),
+      const run = curved(followBoth(tide, from(bearing), { stride: 0.5, bend: 0.2, stop: up }), 6),
         way = [0];
       for (let i = 1; i < run.length; i++) way.push(way[i - 1] + hypot(run[i].x - run[i - 1].x, run[i].z - run[i - 1].z));
       const long = way[way.length - 1];
       for (const [near, far, wobble, alpha, taper] of [[-0.08, 0.11, 1, 0.9, 1.5], [0.4, 0.55, 0, 0.45, 2.6]] as const) {
-        const start = p.length / 3;
-        run.forEach((q, i) => {
-          const u = way[i],
-            fade = step(min(u, long - u), 0, taper),
-            sway = wobble * fade * (0.055 * sin((u * 2 * PI) / 3.5 + salt) - 0.035 * sin((u * 2 * PI) / 2.9 + salt)),
+        const start = p.length / 3,
+          fade = way.map((u) => step(min(u, long - u), 0, taper)),
+          // Its middle: along the tide line, swaying a little.
+          middle = run.map((q, i): Stop => {
+            const u = way[i],
+              d = (near + far) / 2 + wobble * fade[i] * (0.055 * sin((u * 2 * PI) / 3.5 + salt) - 0.035 * sin((u * 2 * PI) / 2.9 + salt));
+            return { ...q, x: q.x + q.nx * d, z: q.z + q.nz * d };
+          });
+        telling(middle, wobble ? 0.1 : 0.13, 0.8).forEach((i, k) => {
+          const [q, m] = [run[i], middle[i]],
             // (The band beyond it stays outside the mouths, where the two shores' would cross.)
             open = wobble ? 1 : step(C.water(q.x + q.nx * 0.5, q.z + q.nz * 0.5), -0.2, 2.3),
             rocky = C.cuy.rockiness(Math.atan2(q.x, q.z)),
-            broken = noise2(u * 0.9 + salt, 2.3),
-            a = alpha * fade * open * (1 - 0.6 * rocky * (1 - step(broken, 0.2, 0.7))),
-            mid = (near + far) / 2 + sway,
-            half = ((far - near) / 2) * (0.35 + 0.65 * fade);
-          for (const d of [mid - half, mid + half]) {
-            p.push(q.x + q.nx * d + C.CUY.x, WATER + 0.006, q.z + q.nz * d + C.CUY.z);
+            broken = noise2(way[i] * 0.9 + salt, 2.3),
+            a = alpha * fade[i] * open * (1 - 0.6 * rocky * (1 - step(broken, 0.2, 0.7))),
+            half = ((far - near) / 2) * (0.35 + 0.65 * fade[i]);
+          for (const d of [-half, half]) {
+            p.push(m.x + m.nx * d + C.CUY.x, WATER + 0.006, m.z + m.nz * d + C.CUY.z);
             c.push(white[0], white[1], white[2], a);
           }
-          if (i) {
-            const b = start + i * 2;
+          if (k) {
+            const b = start + k * 2;
             idx.push(b - 2, b, b + 1, b - 2, b + 1, b - 1);
           }
         });

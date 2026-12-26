@@ -246,8 +246,10 @@ export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
 /* ---- the zoo's house ---- */
 export const HOUSE = { x: -4.5, z: 1.7, w: 4.2, d: 3.1 };
 export const house = box(HOUSE.x, HOUSE.z, HOUSE.w, HOUSE.d);
-/** Its forecourt: paving between the house, the plaza and the walk, ending square across the walk at the house's west corner. */
-export const forecourt = union(0.3, box(-5.0, 3.84, 3.4, 1.2, 0, 0.02), stroke([[-3.3, 3.84], [-0.6, 2.5]], 0.6), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
+/** Its front: paving before it that turns in one easy bend to the plaza, and ends square across the walk at the house's west corner. */
+const front = stroke([[-8, 3.84], [-4.4, 3.84], [-3.2, 3.73], [-2, 3.3], [-0.6, 2.5]], 0.6);
+/** Its forecourt: that, and the floor under its porch. */
+export const forecourt = union(0.3, (x, z) => max(front(x, z), -6.7 - x), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
 /** The hub's stone floor: the plaza, the forecourt and the arrival, one outline with soft corners. */
 export const paving = union(0.8, plaza, forecourt, arrival);
 
@@ -433,16 +435,16 @@ export const cuyDeck = (t: number) => CUY_BRIDGE.y + (CUY_BRIDGE.end - CUY_BRIDG
 /**
  * The loop's two bridges, over the west channel and the east: on the walk's own round behind the cuys' town (`r`),
  * `half` wide either side of it, each from one bearing to another. Their decks run from `up` over the ground at the
- * one end to as much at the other (onto the forest's boards: level with them), bowed by `arch`: no steeper than about
- * 1 in 6, as the walks are.
+ * one end to as much at the other (over the moat's coping on the Sierra's side, onto the forest's boards level with
+ * them), bowed by `arch`: no steeper than about 1 in 6, as the walks are.
  */
 export const BRIDGES = {
   r: 8.3,
   half: 0.56,
-  arch: 0.07,
+  arch: 0.06,
   spans: [
-    { from: -0.845, to: -0.565, up: [0.04, 0.04] },
-    { from: 0.965, to: 1.225, up: [0.04, FLOOR.boards] },
+    { from: -0.845, to: -0.565, up: [0.04, 0.068] },
+    { from: 0.965, to: 1.225, up: [0.068, FLOOR.boards] },
   ],
 };
 /** The height of such a bridge's deck a share t of the way over it. */
@@ -470,4 +472,4 @@ export const KEEPER = {
 
 /* ---- the lamps ---- */
 /** Low, five: before the gate, at the forecourt, at the Costa's turn, by the bench on the crest, and where the forest's boards leave the plaza. */
-export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), polar(2.35, 4.4)];
+export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), polar(2.35, 4.47)];

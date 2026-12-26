@@ -1,7 +1,7 @@
 import * as T from 'three';
-import { WASH_PEAK } from './city-materials';
+import { WASH_PEAK, washLight } from './city-materials';
 import { hash, palette, type Steps, type TownContext } from './town-shared';
-import { CUY_GROUND, CUY_LOOK as L, groundAt } from './cuy-land';
+import { groundAt } from './cuy-land';
 import { CUY_WALLS, DOOR_LIGHT, bench, lantern } from './cuy-house';
 import { Stock, blade, blend, block, cloth, cuts, frustum, plate, shade, stone, tone, tube, turned, under, underside, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
@@ -45,68 +45,30 @@ const lampLight = (all = lights()) => (x: number, _y: number, z: number) => {
   for (const [lx, lz, r] of all) d = min(d, hypot(x - lx, z - lz) / r);
   return [ZOO_POOL.strength, 0, WASH_PEAK + (POOL_EDGE - WASH_PEAK) * d, -1];
 };
-/** One ground in a lamp's pool: what lies inside its line (where that is under 0; without one, all the rest), and its colour. */
-type Ground = { inside?: C.Field; tone: (x: number, z: number) => RGB };
-/** What is paved: the plaza, the house's forecourt, the arrival. */
-const paving: C.Field = (x, z) => min(C.plaza(x, z), C.forecourt(x, z), C.arrival(x, z));
-/** The grounds round a lamp in the order they are laid, each in cuy-land's own colour and cut along the plan's own line: the same ground with the light on it, not a disc over it. */
-function grounds(lx: number, lz: number): Ground[] {
-  const one = (hex: string) => () => tone(hex),
-    // (Grass as the ground's own shader greys it.)
-    grass = (of: Ground['tone']) => (x: number, z: number): RGB => {
-      const c = of(x, z);
-      return [c[0] * 0.89, c[1] * 0.909, c[2] * 0.861];
-    },
-    ring = (r: number, half: number): C.Field => (x, z) => abs(C.toPolar(x, z).r - r) - half,
-    G = CUY_GROUND;
-  if (C.inSierra(lx, lz)) {
-    // The crest walk's flags between their kerbs (and the meadow behind them); or a terrace: the square, the two streets' earth, the turf.
-    if (C.toPolar(lx, lz).r > C.SIERRA.r2) return [{ inside: ring(8.36, 0.41), tone: one(L.sett) }, { tone: one(L.settDark) }];
-    return [{ inside: C.cuySquare, tone: one(L.square) }, ...C.TOWN.streets.map((s) => ({ inside: ring(s.r, s.half), tone: one(L.earth) })), { tone: grass(G.puna) }];
-  }
-  return [
-    // (Paving and shell walk each within its kerb.)
-    { inside: (x, z) => paving(x, z) + 0.115, tone: one(L.plaza) },
-    { inside: paving, tone: one(L.kerb) },
-    { inside: C.selvaWalk, tone: one(L.boardUnder) },
-    { inside: (x, z) => C.costaWalk(x, z) + 0.115, tone: one(L.shell) },
-    { inside: C.costaWalk, tone: one(L.shellKerb) },
-    { inside: C.disc(C.MEADOW.x, C.MEADOW.z, C.MEADOW.r), tone: grass(G.meadow) },
-    { inside: (x, z) => (C.coast(x, z).inland < 0 || C.region(x, z) === 'costa' ? -1 : 1), tone: G.desert },
-    { tone: grass(G.green) },
-  ];
-}
-/** A corner of the ground in a pool: its place, its height, and where it lies to each line the pool is cut along. */
-type Spot = { x: number; y: number; z: number; at: number[] };
-/** A face cut along one of those lines: what is inside it, and the rest. */
-function cutAlong(face: Spot[], line: number, spot: (x: number, z: number) => Spot): [Spot[], Spot[]] {
-  const [inside, rest]: [Spot[], Spot[]] = [[], []];
-  face.forEach((a, i) => {
-    const b = face[(i + 1) % face.length],
-      [p, q] = [a.at[line], b.at[line]];
-    (p < 0 ? inside : rest).push(a);
-    if (p < 0 !== q < 0) {
-      const c = spot(a.x + ((b.x - a.x) * p) / (p - q), a.z + ((b.z - a.z) * p) / (p - q));
-      inside.push(c);
-      rest.push(c);
-    }
+/**
+ * The sky's light on open ground as the page draws it (linear; red, green, blue): at night, by the sun as it goes down, and how it
+ * falls from the one to the other (a power of what is left of the day). The lamps' light on the ground is worked out as a share of it.
+ */
+const SKY_LIGHT = [[0.144, 1.38, 1.3], [0.177, 0.95, 1], [0.225, 0.77, 0.65]];
+/**
+ * A lamp's light on the ground: whatever is drawn there, made as much lighter as the lamp's light adds to the sky's (the shape
+ * is the town's wall wash, laid flat; uv is the way out from the lamp, 1 at the pool's edge). So it is light on the ground's own
+ * colour, never a glow over it, and every joint, kerb, flag and ripple in it stays.
+ */
+const poolLight = () =>
+  new T.ShaderMaterial({
+    uniforms: { light: { value: new T.Color(0, 0, 0) } },
+    vertexShader: 'varying vec2 vOut;void main(){vOut=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: `uniform vec3 light;varying vec2 vOut;void main(){float u=${WASH_PEAK}+${POOL_EDGE - WASH_PEAK}*length(vOut);gl_FragColor=vec4(light*(1.-smoothstep(.2,${POOL_EDGE},u))*(.5+.5/(1.+3.*u)),1.);}`,
+    transparent: true,
+    depthWrite: false,
+    blending: T.CustomBlending,
+    blendSrc: T.DstColorFactor,
+    blendDst: T.OneFactor,
+    // (The target's alpha stays as it was: the composite divides by it.)
+    blendSrcAlpha: T.ZeroFactor,
+    blendDstAlpha: T.OneFactor,
   });
-  return [inside, rest];
-}
-/** How far out from a lamp (`from` to `to`, on the bearing a) the ground goes on without a step: to the foot of a wall behind it, or the edge of one before it. */
-function levelTo(lx: number, lz: number, a: number, from: number, to: number) {
-  const h = (r: number) => groundAt(lx + r * sin(a), lz + r * cos(a));
-  let [lo, hi, y0, y1] = [from, to, h(from), h(to)];
-  if (abs(y1 - y0) < 0.12) return to;
-  for (let i = 0; i < 5; i++) {
-    const m = (lo + hi) / 2,
-      y = h(m);
-    if (abs(y - y0) > abs(y1 - y)) [hi, y1] = [m, y];
-    else [lo, y0] = [m, y];
-  }
-  // (Still a step over so short a way: a wall, and no bank.)
-  return abs(y1 - y0) > 0.08 ? lo : to;
-}
 
 export function createCuyBuilt(ctx: TownContext) {
   const { material } = ctx;
@@ -159,7 +121,7 @@ export function createCuyBuilt(ctx: TownContext) {
         // (Both a little wider than the boards, `lip`, and the underside a little up between them, so that neither the slanting eye nor the sun finds a way between their ends.)
         low = (o.thick ?? 0.08) - 0.02,
         wide = h + (o.lip ?? 0.01);
-      return { low: [at(wide, low), at(-wide, low)], bed: [at(wide, 0.022), at(-wide, 0.022)] };
+      return { low: [at(wide, low), at(-wide, low)], bed: [at(wide, 0.016), at(-wide, 0.016)] };
     });
     for (let i = 0; i + 1 < edge.length; i++) {
       const [a, b] = [edge[i], edge[i + 1]];
@@ -286,20 +248,21 @@ export function createCuyBuilt(ctx: TownContext) {
     }
     [2.2, 1.36, 0.56].forEach((w, k) => block(f, -w / 2, w / 2, H + 0.34 + 0.24 * k, H + 0.58 + 0.24 * k, -0.28 + 0.02 * k, 0.28 - 0.02 * k, tone(W.stone[k % 2], 1.06), { bevel: 0.045 }));
     yield;
-    // (Far enough out that neither's shadow reaches the lintel's top.)
-    for (const s of [-1, 1]) banner(f.at(s * 2.13, 0, 0.12), s);
+    // (Low enough, and far enough out, that neither's shadow reaches the lintel's top.)
+    for (const s of [-1, 1]) banner(f.at(s * 2.16, 0, 0.12), s);
   }
   /** A tall banner on a timber pole: broad woven bands, a stepped figure on the widest, a fringe; a soft thickness of cloth in a slow fold. */
   function banner(p: Pen, seed: number) {
     const pole = tone(W.timberDark),
       half = 0.24,
       top = 2.68;
-    tube(p, [[0, -0.3, 0], [0, 2.9, 0]], [0.064, 0.05], 7, pole);
-    turned(p.at(0, 2.88, 0), [[0.05, 0], [0.085, 0.04], [0.085, 0.09], [0.04, 0.14], [0, 0.15]], 8, tone(W.mustard));
+    tube(p, [[0, -0.3, 0], [0, 2.82, 0]], [0.064, 0.05], 7, pole);
+    turned(p.at(0, 2.8, 0), [[0.05, 0], [0.085, 0.04], [0.085, 0.09], [0.04, 0.14], [0, 0.15]], 8, tone(W.mustard));
     tube(p, [[-half - 0.04, top + 0.03, 0.085], [half + 0.04, top + 0.03, 0.085]], 0.038, 6, tone(W.timber), { caps: true });
     const bands: [string, number][] = [[W.crimson, 0.32], [W.cream, 0.13], [W.teal, 0.26], [W.cream, 0.13], [W.mustard, 0.24], [W.crimson, 0.24]],
       fold = (y: number, u: number) => 0.095 + 0.03 * sin(y * 3.1 + seed) * (0.4 + u) + 0.018 * cos(u * 4 + seed);
-    p.face([[-half, top, fold(top, -1) - 0.035], [half, top, fold(top, 1) - 0.035], [half, top, fold(top, 1) + 0.035], [-half, top, fold(top, -1) + 0.035]], [0, 1, 0], tone(W.crimson));
+    // (Its top edge in two halves, as the cloth under it folds.)
+    for (const u of [-1, 0]) p.face([[u * half, top, fold(top, u) - 0.035], [(u + 1) * half, top, fold(top, u + 1) - 0.035], [(u + 1) * half, top, fold(top, u + 1) + 0.035], [u * half, top, fold(top, u) + 0.035]], [0, 1, 0], tone(W.crimson));
     let y = top;
     for (const [hex, h] of bands) {
       const [y0, y1, c] = [y - h, y, tone(hex)];
@@ -466,7 +429,7 @@ export function createCuyBuilt(ctx: TownContext) {
       on = (t: number) => ((q) => C.boardwalk(q.x, q.z) < 0)(onLine(line, t));
     let from = 0;
     while (!on(from)) from += 0.0005;
-    boards(p.lit(lampLight()), line, C.boardHalf, (_t, x, z) => groundAt(x, z) + C.FLOOR.boards, { pitch: 0.265, thick: 0.08, tones: ['#a27a55', '#af8660', '#96704c'], seed: 17, span: [from, 1] });
+    boards(p.lit(lampLight()), line, C.boardHalf, (_t, x, z) => groundAt(x, z) + C.FLOOR.boards, { pitch: 0.265, thick: 0.08, tones: ['#a27a55', '#af8660', '#96704c'], seed: 17, span: [from, 1], lids: Array.from({ length: 27 }, (_, k) => from + ((1 - from) * k) / 26), lip: -0.006 });
   }
 
   /* ---- walls people lean on, rails, seats ---- */
@@ -624,61 +587,60 @@ export function createCuyBuilt(ctx: TownContext) {
       lantern(g, material, q.at(0, 0.5, 0), 1.25);
     });
   }
-  /**
-   * The lamps' pools on the ground at night (the town's wall wash laid flat, as on the tropic island:
-   * light on the ground's own colour, never a glow over it): a fan of the same ground round each lamp a
-   * hair over it, as far as the foot of a wall that stands in it. By day it is not drawn at all.
-   */
+  /** The lamps' pools on the ground at night: round each lamp a fan a hair over the ground, on into the foot of a wall that stands in it and as far as the edge of a terrace, that lights what is under it. By day it is not drawn at all. */
   function* pools(g: T.Object3D): Steps {
-    // (Of a solid's kind, though it is ground: only those take the wash.)
-    const s = new Stock('bark'),
-      all = lights(),
-      p = s.pen().lit(lampLight(all)),
-      n = 12;
-    for (const [lx, lz, reach] of all) {
-      const laid = grounds(lx, lz),
-        // (The first line is the water's, a hand's breadth inland: behind the banks' stones.)
-        spot = (x: number, z: number): Spot => ({ x, y: groundAt(x, z) + ZOO_POOL.lift, z, at: [C.water(x, z) - 0.2, ...laid.map((q) => q.inside?.(x, z) ?? -1)] }),
-        middle = spot(lx, lz),
-        spokes = Array.from({ length: n }, (_, k) => {
-          const a = (k / n) * 2 * PI;
-          let [out, ended] = [0, false];
-          return [0.3, 0.64, 1].map((share) => {
-            const to = ended ? out : levelTo(lx, lz, a, out, share * reach);
-            ended ||= to < share * reach;
-            out = to;
-            return spot(lx + to * sin(a), lz + to * cos(a));
-          });
-        }),
-        lay = (face: Spot[], q: Ground) => {
-          // (Where a spoke has ended, two corners are one.)
-          const line = face.filter((a, i) => hypot(a.x - face[(i + 1) % face.length].x, a.z - face[(i + 1) % face.length].z) > 1e-4);
-          for (let i = 1; i + 1 < line.length; i += 2) {
-            const part = [line[0], line[i], line[i + 1], ...line.slice(i + 2, i + 3)];
-            p.face(part.map((c): V3 => [c.x, c.y, c.z]), [0, 1, 0], part.map((c) => q.tone(c.x, c.z)));
+    const [pos, uv, n]: [number[], number[], number] = [[], [], 16],
+      wide = 1 / cos(PI / n);
+    for (const [lx, lz, reach] of lights()) {
+      const spokes = Array.from({ length: n }, (_, k) => {
+        const [dx, dz] = [sin((k / n) * 2 * PI), cos((k / n) * 2 * PI)];
+        let y = groundAt(lx, lz),
+          out = 0;
+        // (By a hand's breadth at a time: up a wall's foot the fan goes on level, and the wall hides the rest of it; at an edge it ends.)
+        const at = [0];
+        for (let r = 0.1; r < wide * reach + 0.05; r += 0.1) {
+          const h = groundAt(lx + dx * r, lz + dz * r);
+          if (h < y - 0.1) break;
+          if (h < y + 0.1) y = h;
+          at.push(y);
+          out = r;
+        }
+        const last = min(out, wide * reach);
+        return [0.45, 1].map((f): V3 => [lx + dx * last * f, at[Math.round((last * f) / 0.1)] + ZOO_POOL.lift, lz + dz * last * f]);
+      });
+      const middle: V3 = [lx, groundAt(lx, lz) + ZOO_POOL.lift, lz],
+        face = (...corners: V3[]) => {
+          for (const [x, y, z] of corners) {
+            pos.push(x, y, z);
+            uv.push((x - lx) / reach, (z - lz) / reach);
           }
         };
-      yield;
-      for (let i = 0; i < 3; i++)
-        for (let k = 0; k < n; k++) {
-          const [a, b] = [spokes[k], spokes[(k + 1) % n]];
-          let rest = cutAlong(i ? [a[i - 1], b[i - 1], b[i], a[i]] : [middle, a[0], b[0]], 0, spot)[1];
-          laid.forEach((q, m) => {
-            const [own, other] = cutAlong(rest, m + 1, spot);
-            lay(own, q);
-            rest = other;
-          });
-        }
+      spokes.forEach(([a, b], k) => {
+        const [c, d] = spokes[(k + 1) % n];
+        face(middle, a, c);
+        face(a, b, d);
+        face(a, d, c);
+      });
       yield;
     }
-    const holder = new T.Group(),
-      m = s.mesh(material, 'cuy-lamp-pools', { shadow: false, own: true });
+    const light = poolLight(),
+      fans = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(pos, 3)).setAttribute('uv', new T.Float32BufferAttribute(uv, 2)),
+      holder = new T.Group(),
+      m = new T.Mesh(fans, light),
+      lamp = washLight().multiplyScalar(ZOO_POOL.strength).toArray();
+    m.name = 'cuy-lamp-pools';
     holder.name = 'cuy-night';
     holder.userData.keepSeparate = true;
     holder.visible = false;
-    if (m) holder.add(m);
+    holder.add(m);
     g.add(holder);
-    ctx.animated.push({ object: holder, update: (_time, night) => void (holder.visible = night > 0.02) });
+    ctx.animated.push({
+      object: holder,
+      update(_time, night) {
+        holder.visible = night > 0.02;
+        light.uniforms.light.value.fromArray(SKY_LIGHT.map(([low, dusk, power], k) => (lamp[k] * night) / (low + (dusk - low) * (1 - night) ** power)));
+      },
+    });
   }
 
   /** Everything here into g: masonry, the small masonry that carries its own shade, and timber, a mesh each; returns the aviary's perches. */
