@@ -12532,6 +12532,8 @@ let cuyReport = '';
     trianglesOf = (o) => (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3,
     stops = [0, 1, 2, 3].map((k) => Math.PI / 4 + (k * Math.PI) / 2),
     file = plan.chapterBearings['cuy-island'],
+    /** The four views Rotate gives of it, its file's first. */
+    turns = [0, 1, 2, 3].map((k) => file + (k * Math.PI) / 2),
     backOf = (bearing) => new T.Vector3(Math.sin(bearing) * 38, 35, Math.cos(bearing) * 38).normalize(),
     /** The points of a line (the island's frame) about `by` apart, each with its unit direction. */
     along = (line, by = 0.1) => {
@@ -12742,6 +12744,32 @@ let cuyReport = '';
       if (Math.abs(phi) * r < 0.125 && r < 6) dam[k] = 1;
     });
     assert(walkedTo((k) => (dam[k] ? 0.1 : drawn.top[k])), 'The moat\'s rule does not find a dam.');
+    // No seam in its edge: in the mouths the beach begins under the moat's bed (a straight pale edge of it lay across
+    // the water there), and at the bridges' heads, from any of the four views, one does not see down between the crest
+    // walk's kerb and the meadow (a blue line ran along it).
+    let [met, seams] = [0, 0];
+    each(land, (q, o) => {
+      const [x, z] = [q.x - P.x, q.z - P.z];
+      if (o === tide || o.material.userData.surfaceKind !== 'sand' || C.channels(x, z) > -0.24 || Math.abs(C.coast(x, z).inland) > 0.33) return;
+      met++;
+      assert(q.y < -0.36, `The beach comes up through the moat's bed in its mouth at ${x.toFixed(2)}, ${z.toFixed(2)} (${q.y.toFixed(2)}).`);
+    });
+    const look = new T.Raycaster();
+    for (const bearing of turns)
+      for (let phi = -0.62; phi < 0.985; phi += phi < -0.45 || phi > 0.8 ? 0.01 : 0.2) {
+        const [x, z] = C.polar(phi, C.SIERRA.r3 + 0.04),
+          edge = new T.Vector3(x + P.x, C.hill(x, z), z + P.z),
+          back = backOf(bearing);
+        if (C.channels(x, z) < 0.08) continue;
+        for (const over of [-0.005, 0, 0.005, 0.01, 0.015]) {
+          const from = edge.clone().addScaledVector(new T.Vector3(0, 1, 0).addScaledVector(back, -back.y).normalize(), over).addScaledVector(back, 6);
+          look.set(from, back.clone().negate());
+          const hit = look.intersectObject(land, true).find((h) => h.object !== tide);
+          met++;
+          if (!hit || hit.point.y < -0.1) seams++;
+        }
+      }
+    assert(met > 300 && seams === 0, `Between the crest walk's kerb and the meadow one sees down to the water in ${seams} places of ${met}.`);
   }
 
   /* ---------------- its walks and their floors ---------------- */
@@ -12778,12 +12806,34 @@ let cuyReport = '';
       assert(Math.abs(heightAt(i - 6) - heightAt(j + 6)) <= 0.2, `A bridge runs from ${heightAt(i - 6).toFixed(2)} to ${heightAt(j + 6).toFixed(2)}.`);
       for (const [a, b] of [[i - 14, i - 4], [j + 4, j + 14]]) assert(Math.abs(heightAt(a) - heightAt(b)) <= 0.05, 'A walk does not come level to its bridge.');
     }
+    // And it meets each of them square and whole: the corners of the last board within 0.1 of the walk's edges, its line
+    // over the half unit before it within 5 degrees of the bridge's. The rule refuses the Costa's walk as it first
+    // came to the west bridge, 39 degrees off, a third of the last board on the grass.
+    const B = C.BRIDGES,
+      [west, east] = B.spans,
+      joint = (phi, way, line, walk) => {
+        const [x, z] = C.polar(phi, B.r),
+          b = C.AXIS + Math.PI - phi,
+          [ox, oz] = [-way * Math.cos(b), way * Math.sin(b)],
+          before = along(line, 0.05).filter((p) => ((u) => u > 0 && u < 0.5)((p.x - x) * ox + (p.z - z) * oz) && Math.hypot(p.x - x, p.z - z) < 1);
+        return {
+          off: Math.max(...[-1, 1].map((s) => Math.abs(walk(x + s * B.half * Math.sin(b), z + s * B.half * Math.cos(b))))),
+          turned: (Math.max(...before.map((p) => Math.acos(Math.min(1, Math.abs(p.dx * ox + p.dz * oz))))) * 180) / Math.PI,
+        };
+      },
+      square = ({ off, turned }) => off <= 0.1 && turned <= 5,
+      first = C.spline([[-6.2, 3.85], [-7.75, 2.85], [-8.45, 1.1], [-8.3, -0.75], costa.at(-1)]);
+    for (const [name, ...at] of [['Costa\'s walk to the west bridge', west.from, -1, costa, C.costaWalk], ['crest walk to the west bridge', west.to, 1, sierra, C.sierraWalk], ['crest walk to the east bridge', east.from, -1, sierra, C.sierraWalk], ['boardwalk to the east bridge', east.to, 1, selva, C.selvaWalk]]) {
+      const j = joint(...at);
+      assert(square(j), `The ${name} comes ${j.turned.toFixed(1)} degrees off its line, a corner of the last board ${j.off.toFixed(2)} off the walk's edge.`);
+    }
+    assert(!square(joint(west.from, -1, first, C.stroke(first, C.WALK.half))), 'The rule for the bridges\' feet does not refuse the walk that came to one askew.');
     // The lamps' stone feet (0.3 square, each turned as cuy-built turns it) stand whole on a walk or whole
     // beside one, never across its edge, and 0.1 clear of the forest's boards, whose ends are cut unevenly;
     // and near enough to a walk for their pools (1.15) to lie on it.
     const arrivalWalk = (x, z) => Math.abs((x - C.PLAZA.x) * Math.cos(C.AXIS) - (z - C.PLAZA.z) * Math.sin(C.AXIS)) - C.ARRIVAL.half,
       footOff = ([x, z], k) => {
-        const [c, s] = [0.15 * Math.cos(C.AXIS + k * 0.9), 0.15 * Math.sin(C.AXIS + k * 0.9)];
+        const [c, s] = [0.15 * Math.cos(C.lampTurn(k)), 0.15 * Math.sin(C.lampTurn(k))];
         return [C.costaWalk, C.sierraWalk, C.selvaWalk, arrivalWalk].map((walk) => {
           const at = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => walk(x + a * c + b * s, z - a * s + b * c)),
             [low, high] = [Math.min(...at), Math.max(...at)];
@@ -12821,6 +12871,89 @@ let cuyReport = '';
     assert(Object.values(floors).every((f) => f.n > 500), `A floor of the cuy island's was hardly looked at: ${Object.entries(floors).map(([n, f]) => `${n} ${f.n}`).join(', ')}.`);
     assert.equal(wrong.length, 0, `Something other than their floors lies on the cuy island's walks, or the floors lie off the ground, at ${wrong.length} cells: ${wrong.slice(0, 4).join('; ')}.`);
     assert(kindAt(4, 5.2) === 'grass' && kindAt(-4, 6.2) === 'sand' && kindAt(...C.polar(0.2, 10)) === 'grass', 'The floors\' rule cannot tell the ground from a floor.');
+    // And the Costa's shell lies clear of the sand it is laid on. (It is a plain band and the sand goes in cells of half a
+    // unit: 0.012 up, a patch of the sand came through it at the walk's western bend, too small for the cells above.)
+    {
+      const fine = 0.04,
+        [x0, z0, n] = [-9.2, -1.2, 160],
+        up = Array.from({ length: n * n }, () => []);
+      land.traverse((o) => {
+        if (!o.isMesh || o.material.userData.surfaceKind !== 'sand') return;
+        const { position } = o.geometry.attributes,
+          index = o.geometry.index;
+        for (let i = 0; i < index.count; i += 3) {
+          const [a, b, c] = [0, 1, 2].map((k) => new T.Vector3().fromBufferAttribute(position, index.getX(i + k)).applyMatrix4(o.matrixWorld)),
+            area = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z),
+            cells = (p, q, r, from) => [Math.max(0, Math.ceil((Math.min(p, q, r) - from) / fine)), Math.min(n - 1, Math.floor((Math.max(p, q, r) - from) / fine))];
+          if (area <= 1e-9) continue;
+          const [[i0, i1], [j0, j1]] = [cells(a.x, b.x, c.x, x0 + P.x), cells(a.z, b.z, c.z, z0 + P.z)];
+          for (let u = i0; u <= i1; u++)
+            for (let w = j0; w <= j1; w++) {
+              const [x, z] = [x0 + P.x + u * fine, z0 + P.z + w * fine],
+                s = ((b.z - z) * (c.x - x) - (b.x - x) * (c.z - z)) / area,
+                t = ((c.z - z) * (a.x - x) - (c.x - x) * (a.z - z)) / area;
+              if (s >= 0 && t >= 0 && s + t <= 1) up[u * n + w].push(a.y * s + b.y * t + c.y * (1 - s - t));
+            }
+        }
+      });
+      let looked = 0;
+      up.forEach((at, k) => {
+        const [x, z] = [x0 + Math.floor(k / n) * fine, z0 + (k % n) * fine];
+        if (at.length < 2 || C.costaWalk(x, z) > -0.12 || C.paving(x, z) < 0.05 || C.channels(x, z) < 0.35) return;
+        const [a, b] = at.sort((p, q) => q - p);
+        looked++;
+        assert(a - b > 0.003 || a - b < 1e-6, `The sand under the Costa's walk comes up to its shell at ${x.toFixed(2)}, ${z.toFixed(2)} (${(a - b).toFixed(4)}).`);
+      });
+      assert(looked > 2000, `The Costa's shell was hardly looked at: ${looked} places.`);
+    }
+    // The pool's lookout is one round: stone all along its rim, the wall's coping and then the forecourt's kerb in one
+    // line, from the rock at the wall's end to the house's foot, crushed shell inside it and the forecourt's flags behind
+    // the kerb. (The forecourt ran in square, a corner in the shell, and the wall's last stone lay loose on the sand.)
+    {
+      const [ax, az] = C.LOOKOUTS.pool.at,
+        look = new T.Raycaster(),
+        at = (a, r) => {
+          const [x, z] = [ax + r * Math.sin(a), az + r * Math.cos(a)];
+          look.set(new T.Vector3(x + P.x, 6, z + P.z), new T.Vector3(0, -1, 0));
+          const hit = look.intersectObject(land, true).find((h) => h.object !== tide);
+          return { kind: hit.object.castShadow ? 'built' : hit.object.material.userData.surfaceKind, up: hit.point.y - C.dome(x, z) };
+        };
+      let bare = 0;
+      for (let a = -1.45; a < 2.25; a += 0.02) {
+        const rim = at(a, 0.95);
+        bare = ['stone', 'built'].includes(rim.kind) && rim.up > 0.025 ? 0 : bare + 1;
+        assert(bare < 3, `The rim of the pool's lookout is broken at ${a.toFixed(2)} round it (${rim.kind}, ${rim.up.toFixed(3)} up).`);
+        if (a > 1.25 && a < 2.1) assert(at(a, 0.84).kind === 'sand' && at(a, 1.06).kind === 'paving', `The forecourt does not end on the lookout's round: ${at(a, 0.84).kind} inside its rim and ${at(a, 1.06).kind} outside it at ${a.toFixed(2)}.`);
+      }
+    }
+    // Its flags lie square to what they lead to: inside the plaza's ring and down the gate's path by the gate's axis, as
+    // the inlay does (a uv of their own, which the paving's shader reads), before the house by the compass, as its walls
+    // stand. The seam lies under the ring. (All lay by the compass, and every course met the path's kerbs aslant.)
+    {
+      let mesh;
+      land.traverse((o) => o.isMesh && o.material.userData.surfaceKind === 'paving' && (mesh = o));
+      const { position, uv } = mesh.geometry.attributes,
+        index = mesh.geometry.index,
+        laid = { gate: 0, house: 0 },
+        v = new T.Vector3();
+      for (let i = 0; i < index.count; i += 3) {
+        const corners = [0, 1, 2].map((k) => {
+            const j = index.getX(i + k),
+              { x, z } = v.fromBufferAttribute(position, j).applyMatrix4(mesh.matrixWorld);
+            return { s: (x - P.x - C.PLAZA.x) * Math.cos(C.AXIS) - (z - P.z - C.PLAZA.z) * Math.sin(C.AXIS), t: (x - P.x - C.PLAZA.x) * Math.sin(C.AXIS) + (z - P.z - C.PLAZA.z) * Math.cos(C.AXIS), u: uv.getX(j), v: uv.getY(j) };
+          }),
+          [s, t] = ['s', 't'].map((k) => (corners[0][k] + corners[1][k] + corners[2][k]) / 3),
+          [r, off] = [Math.hypot(s, t), Math.abs(Math.atan2(s, t))],
+          of = r < 1.9 || (r > 2.1 && off < 0.5) ? 'gate' : r > 2.1 && off > 0.62 ? 'house' : null;
+        if (!of) continue;
+        laid[of]++;
+        const [a, ...others] = corners;
+        if (of === 'gate') assert(corners.every((c) => c.u < -500) && others.every((c) => Math.hypot(c.u - a.u - c.s + a.s, c.v - a.v - c.t + a.t) < 2e-3), `The flags ${r < 2 ? 'inside the plaza\'s ring' : 'on the gate\'s path'} do not lie by the gate's axis (${s.toFixed(1)} across, ${t.toFixed(1)} along).`);
+        else assert(corners.every((c) => c.u === 0), `The forecourt's flags do not lie by the house's walls (${s.toFixed(1)} across the gate's axis, ${t.toFixed(1)} along it).`);
+      }
+      assert(laid.gate > 40 && laid.house > 60, `The zoo's flags were hardly looked at: ${laid.gate} and ${laid.house}.`);
+      assert(patchedShader(mesh.material).fragmentShader.includes('vGroundUV.x<-500.?'), 'The paving does not read a floor\'s own way of laying its flags.');
+    }
     cuyReport += `, its walks 1 in ${(1 / worst).toFixed(1)} at the steepest`;
   }
 
@@ -12855,8 +12988,47 @@ let cuyReport = '';
       g = grouped(north);
     assert(natural(g), `The cuy island's northern rocks stand in groups of ${g.counts.join(', ')}, ${g.bare.toFixed(2)} apart at the least, the biggest ${g.sizes.toFixed(1)} times the smallest.`);
     assert(!natural(grouped(evenly)), 'The rocks\' rule does not refuse an even chain.');
+    // Round the penguins' pool they are outcrops, no string of eggs: two or three, the biggest twice as long as
+    // the next or more, each of stones grown a quarter of a unit and more into one another, 0.4 or more of open
+    // sand between any two; none of it higher than 0.85 (Matias is 0.92). And round the whole shore the couple
+    // "one big, one half its size" comes back twice at the most. Both rules refuse what stood there before:
+    // seven boulders in a row, each just touching the next, and that couple five times.
+    const outcrops = (rocks) => {
+        const groups = [];
+        for (const q of rocks) {
+          const into = groups.filter((g) => g.some((o) => gap(o, q) < -0.25));
+          for (const g of into) groups.splice(groups.indexOf(g), 1);
+          groups.push([...into.flat(), q]);
+        }
+        const of = groups.filter((g) => g.length > 1),
+          long = of.map((g) => Math.max(...g.flatMap((a) => g.map((b) => Math.hypot(a.x - b.x, a.z - b.z) + a.r[0] + b.r[0])))).sort((a, b) => b - a),
+          sand = Math.min(...of.flatMap((g, i) => of.slice(i + 1).map((h) => Math.min(...g.flatMap((a) => h.map((b) => gap(a, b)))))));
+        return { long, sand, good: of.length >= 2 && of.length <= 3 && long[0] >= 2 * long[1] && sand >= 0.4 };
+      },
+      couples = (rocks) => {
+        const near = (a, b) => a !== b && gap(a, b) < 0.4;
+        return rocks.filter((q) => {
+          const by = rocks.filter((o) => near(q, o));
+          return by.length === 1 && rocks.filter((o) => near(by[0], o)).length === 1 && by[0].r[0] / q.r[0] > 0.4 && by[0].r[0] / q.r[0] < 0.66;
+        }).length;
+      },
+      atPool = list.filter((q) => C.pool(q.x, q.z) < 1.5),
+      o = outcrops(atPool),
+      before = [[-3.05, 0.5, 1.15], [-2.5, 1.4, 0.82], [-3.5, -0.35, 0.62], [-1.86, 1.8, 0.46], [-0.95, 2.0, 1.12], [0.12, 1.96, 0.7], [1.14, 1.8, 1.04], [2.86, 0.4, 1.05], [2.86, 1.2, 0.66]].map(([along, out, s]) => {
+        const [x, z] = C.poolPoint(along, out);
+        return { x, z, r: [0.68 * s, 0.6 * s, 0.56 * s] };
+      }),
+      highest = Math.max(...atPool.map((q) => {
+        let top = -Infinity;
+        for (let x = q.x - q.r[0]; x <= q.x + q.r[0]; x += cell) for (let z = q.z - q.r[0]; z <= q.z + q.r[0]; z += cell) if (kindAt(x, z) === 'built' && C.costaWalk(x, z) > 0.3) top = Math.max(top, heightOf(x, z));
+        return top;
+      }));
+    assert(o.good && !outcrops(before).good, `The penguins' pool has outcrops ${o.long.map((l) => l.toFixed(2)).join(', ')} long with ${o.sand.toFixed(2)} of sand between: two or three, clearly unequal, 0.4 apart.`);
+    assert(highest <= 0.85, `A rock by the penguins' pool is ${highest.toFixed(2)} high: 0.85 at the most.`);
+    const pair = [{ x: 0, z: 0, r: [1, 1, 1] }, { x: 1.4, z: 0, r: [0.5, 0.5, 0.5] }];
+    assert(couples(list) <= 2 && couples(pair) === 1, `The couple of one big rock and one half its size stands ${couples(list)} times on the cuy island's shore.`);
     for (const q of list) assert([C.costaWalk, C.sierraWalk, C.selvaWalk, C.paving].every((walk) => walk(q.x, q.z) > 0.7 * Math.min(q.r[0], q.r[2])), `A rock stands on a walk of the cuy island's at ${q.x.toFixed(2)}, ${q.z.toFixed(2)}.`);
-    cuyReport += `, its ${list.length} rocks (the north shore's in groups of ${g.counts.join(', ')})`;
+    cuyReport += `, its ${list.length} rocks (the north shore's in groups of ${g.counts.join(', ')}; the pool's outcrops ${o.long.map((l) => l.toFixed(1)).join(', ')} long, none over ${highest.toFixed(2)})`;
   }
 
   /* ---------------- its groups, phases, materials and budget ---------------- */
@@ -12872,11 +13044,9 @@ let cuyReport = '';
   assert(parts[0] === land && parts.includes(models.get('cuy-island').root) && parts.includes(model.cuyGarden) && parts.includes(model.cuyFigures) && new Set(parts).size === parts.length, 'The cuy island does not take its ground, its house, its zoo and its keeper with it.');
   for (const g of [models.get('cuy-island').root, model.cuyGarden, model.cuyFigures]) assert(g.position.equals(new T.Vector3(P.x, 0, P.z)) && g.rotation.y === 0, `${g.name} does not stand at the cuy island's middle, unturned.`);
   {
-    // Its ground: at most six meshes and 20,500 triangles (20,436 as set; the prototype's was 34,391 in
-    // eight. 500 of them came from its animals' and its keeper's shares, for a rounder line of foam, a
-    // rounder shore and rounder rocks at the pool): the greens' grass, the sand, the floors' stone and the
-    // plaza's paving, which cast nothing,
-    // the stone of its walls and rocks, which casts, and its foam. All of it batched with a surface kind,
+    // Its ground: at most six meshes and 19,600 triangles (the prototype's was 34,391 in eight; it had
+    // 20,500 while its rocks were round): the greens' grass, the sand, the floors' stone and the plaza's
+    // paving, which cast nothing, the stone of its walls and rocks, which casts, and its foam. All of it batched with a surface kind,
     // one-sided and opaque, cutting no holes, its shade in its vertices' colours; but the foam, which is
     // drawn as the shore's is, over the sea, in the shore's foam's own material.
     let triangles = 0;
@@ -12890,7 +13060,7 @@ let cuyReport = '';
       assert(m.side !== T.DoubleSide && !m.transparent && m.opacity === 1 && !m.alphaTest && !patchedShader(m).fragmentShader.includes('discard'), `${m.name} on the cuy island is two-sided, see-through or cuts holes.`);
       assert(!o.castShadow || m.userData.surfaceKind === 'stone', `${m.name} of the cuy island's ground casts a shadow.`);
     }
-    assert(meshes.length <= 6 && triangles <= 20500, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
+    assert(meshes.length <= 6 && triangles <= 19600, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
     assert(tide.material === model.land.getObjectByName('tide-foam').material && tide.renderOrder === 3 && !tide.castShadow, 'The cuy island\'s foam is not drawn as the shore\'s is.');
     // Nothing of it in another ground's batch.
     let strange = 0;
@@ -12902,7 +13072,7 @@ let cuyReport = '';
     const most = (names) => Math.max(...names.map((n) => hsv(palette[n]).s)),
       families = {
         [most(['grass', 'grassLight', 'grassDark', 'lawnPad'])]: ['lawn', 'meadow', 'puna', 'punaTop', 'forest', 'forestDeep'],
-        [most(['sand', 'sandWet'])]: ['desert', 'ripple', 'shell', 'shellKerb', 'earth', 'square', 'warm'],
+        [most(['sand', 'sandWet'])]: ['desert', 'ripple', 'shell', 'shellKerb', 'earth', 'square', 'warm', 'bar'],
         [most(['pavement', 'kerb', 'plazaDark'])]: ['plaza', 'kerb', 'sett', 'settDark', 'andesite', 'cream'],
       };
     for (const [limit, names] of Object.entries(families)) for (const name of names) for (const c of [CUY_LOOK[name]].flat()) assert(hsv(c).s <= Number(limit) + 1e-9, `The cuy island's ${name} (${c}) is more saturated (${hsv(c).s.toFixed(2)}) than its family (${Number(limit).toFixed(2)}).`);
@@ -12977,12 +13147,12 @@ let cuyReport = '';
     // the macaws' pergola and the lamps. Each part is built on its own here, in its steps, none over 6 ms at the
     // limits' pace (each at its fastest of three runs), and together they are the town's to a triangle;
     // the keeper and the animals, whose steps check-matias and check-herd hold, are counted in the town.
-    const { createCuyHouse, terracePots } = await load('cuy-house'),
+    const { createCuyHouse } = await load('cuy-house'),
       { createCuyBuilt } = await load('cuy-built'),
       { createCuyTown } = await load('cuy-town'),
       { plantSteps } = await load('cuy-plants'),
       library = createCityMaterials(),
-      CAPS = { ground: 20500, built: 26000, planting: 18000, animals: 17850, keeper: 7650 },
+      CAPS = { ground: 19600, built: 26900, planting: 18000, animals: 17850, keeper: 7650 },
       ALL = { triangles: 90000, meshes: 48 },
       count = (g) => {
         const c = { triangles: 0, meshes: 0 };
@@ -12993,7 +13163,7 @@ let cuyReport = '';
         house: (ctx, g) => createCuyHouse(ctx).buildCuyHouseSteps(g),
         works: (ctx, g) => createCuyBuilt(ctx).cuyBuiltSteps(g),
         town: (ctx, g) => createCuyTown(ctx).cuyTownSteps(g),
-        planting: (ctx, g) => plantSteps(ctx, g, groundAt, terracePots()),
+        planting: (ctx, g) => plantSteps(ctx, g, groundAt),
       },
       own = {},
       longest = {};
@@ -13099,7 +13269,48 @@ let cuyReport = '';
         return columns.map((c) => c.up.toFixed(2));
       });
     assert.equal(new Set(clumps.map(String)).size, clumps.length, 'Two of the cacti are alike.');
+    // What stands on the house is the house's: Inspect shows it alone, and the ring follows it (the garden's
+    // two agaves on the terrace were yellow stars in the one, and gone from their pots in the other).
+    const garden = [alone.planting, alone.works, alone.town].flatMap((g) => g.children).filter((o) => o.isMesh && o.geometry.attributes.position),
+      upon = garden.filter((o) => {
+        const { position } = o.geometry.attributes;
+        for (let i = 0; i < position.count; i++) if (C.house(position.getX(i) + o.position.x, position.getZ(i) + o.position.z) < -0.05 && position.getY(i) + o.position.y > 1.5) return true;
+        return false;
+      }),
+      potted = alone.house.getObjectByName('cuy-house-agaves');
+    assert(garden.length > 8 && !upon.length && potted && piecesOf(potted).length >= 2, `On the zoo's house stands something that is not its own: ${upon.map((o) => o.name).join(', ') || 'its pots are empty'}.`);
+    // A shadow is drawn from the undersides. So nothing that is built has a face drawn both ways in one place:
+    // it lies in its own shadow by half, in a hatch that walks as the view turns (the terrace's awning did).
+    const casting = [];
+    for (const g of [alone.house, alone.works, alone.town]) g.traverse((o) => o.isMesh && o.castShadow && casting.push(o));
+    assert(casting.length > 5, 'The zoo\'s house, works and cuys\' town cast no shadow.');
+    for (const o of casting) {
+      const { index, attributes: { position } } = o.geometry,
+        [a, b, c, n, m] = Array.from({ length: 5 }, () => new T.Vector3()),
+        ways = new Map();
+      let both = 0;
+      for (let i = 0; i < (index?.count ?? position.count); i += 3) {
+        const at = [a, b, c].map((q, k) => q.fromBufferAttribute(position, index?.getX(i + k) ?? i + k)),
+          key = at.map((q) => q.toArray().map((x) => Math.round(x * 2000)).join()).sort().join(' '),
+          way = n.subVectors(b, a).cross(m.subVectors(c, a)).toArray();
+        if (n.lengthSq() < 1e-12) continue;
+        if (ways.get(key)?.some((w) => n.dot(m.fromArray(w)) < 0)) both++;
+        ways.set(key, [...(ways.get(key) ?? []), way]);
+      }
+      assert.equal(both, 0, `${both} faces of ${o.name} on the zoo are drawn both ways in one place: their own shadow hatches them.`);
+    }
     cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
+    // The stiff blades, ichu and agave, are not drawn as foliage: its pattern's bump turns the light round on a
+    // leaf that stands steep and narrow, and they were patched near black from behind.
+    for (const s of [...PLANTING.ichu, ...PLANTING.agave]) {
+      const kinds = new Set();
+      for (const o of alone.planting.children) {
+        const { position } = o.geometry.attributes,
+          y = groundAt(s.x, s.z);
+        for (let i = 0; i < position.count; i++) if (Math.hypot(position.getX(i) - s.x, position.getZ(i) - s.z) < 0.07 && Math.abs(position.getY(i) - y) < 0.2) kinds.add(o.material.userData.surfaceKind);
+      }
+      assert(kinds.has('paint'), `The ichu or agave at ${s.x}, ${s.z} is not painted but ${[...kinds].join(' and ') || 'not there'}.`);
+    }
     // The totora by the pool carries its seed as the plant does: on about every fifth stem one small brown tuft,
     // which nods from just under the stem's point (they were flat rust shards at two thirds of its height).
     {
@@ -13153,6 +13364,76 @@ let cuyReport = '';
       assert(along > 0.28 && along < 0.42 && hang > 0.2 && hang < 0.6, `The climber covers ${along.toFixed(2)} of the pergola's beam, not about a third, and hangs ${hang.toFixed(2)} from it.`);
       for (const file of ['MAINTENANCE.md', ...(await fs.readdir(path.join(root, 'app'))).filter((f) => f.startsWith('cuy-')).map((f) => `app/${f}`)]) assert.doesNotMatch(await fs.readFile(path.join(root, file), 'utf8'), /aviar|\bcages?\b|鸟舍|鸟笼/i, `${file} calls the macaws' pergola a cage.`);
       cuyReport += `; the macaws' pergola open over its beam, a climber on ${along.toFixed(2)} of it`;
+      // The bench before it stands whole on the forest's boards, where they widen, and the walk goes by behind it
+      // as wide as anywhere (it stood across the walk, a leg on the last board's end, a quarter of it over grass).
+      const [bx, bz] = C.LOOKOUTS.pergola.bench,
+        ry = Math.atan2(x - bx, z - bz),
+        own = (px, pz) => [(px - bx) * Math.cos(ry) - (pz - bz) * Math.sin(ry), (px - bx) * Math.sin(ry) + (pz - bz) * Math.cos(ry)].map(Math.abs),
+        seat = piecesOf(alone.works.getObjectByName('cuy-timber')).filter((piece) => piece.every((q) => Math.hypot(q.x - bx, q.z - bz) < 0.7 && Math.abs(q.y - groundAt(bx, bz) - 0.42) < 0.12)).flat(),
+        half = [0, 1].map((k) => Math.max(...seat.map((q) => own(q.x, q.z)[k]))),
+        over = Math.max(...seat.map((q) => C.boardwalk(q.x, q.z))),
+        // From the bench to the boards' edge on the cuys' meadow's side.
+        free = Math.min(...C.LOOP.selva.flatMap(([px, pz], i, line) => {
+          if (!i || Math.hypot(px - bx, pz - bz) > 2.5) return [];
+          const [ox, oz] = line[i - 1],
+            k = C.boardHalf(px, pz) / Math.hypot(px - ox, pz - oz),
+            [u, v] = own(...[1, -1].map((s) => [px + s * k * (pz - oz), pz - s * k * (px - ox)]).sort((a, b) => Math.hypot(a[0] - C.MEADOW.x, a[1] - C.MEADOW.z) - Math.hypot(b[0] - C.MEADOW.x, b[1] - C.MEADOW.z))[0]);
+          return [Math.hypot(Math.max(0, u - half[0]), Math.max(0, v - half[1]))];
+        }));
+      assert(seat.length && half[0] > 0.5 && over < -0.05 && free >= 2 * C.WALK.half - 0.1, `The bench before the macaws' pergola ${over < -0.05 ? `leaves ${free.toFixed(2)} of the walk behind it` : `stands ${over.toFixed(2)} over the boards' edge`}.`);
+      cuyReport += `, the bench before it ${(-over).toFixed(2)} inside the boards' edge with ${free.toFixed(2)} of the walk free behind it`;
+    }
+    // The forest's boards end along the plaza's kerb, cut to its curve: none lies on the flags, none stops short of the
+    // kerb (the first of them lay straight across it, a corner on the flags).
+    {
+      const timber = alone.works.getObjectByName('cuy-timber'),
+        wood = (x, z) => {
+          down.set(new T.Vector3(x, 6, z), new T.Vector3(0, -1, 0));
+          return down.intersectObject(timber)[0]?.point.y ?? -9;
+        };
+      let met = 0;
+      for (let a = -0.4; a < 1.2; a += 0.03) {
+        const at = (off) => {
+            let [r, far] = [1.5, 4];
+            for (let k = 0; k < 30; k++) C.paving(C.PLAZA.x + ((r + far) / 2) * Math.cos(a), C.PLAZA.z + ((r + far) / 2) * Math.sin(a)) < off ? (r = (r + far) / 2) : (far = (r + far) / 2);
+            return [C.PLAZA.x + r * Math.cos(a), C.PLAZA.z + r * Math.sin(a)];
+          },
+          [before, on] = [at(0.02), at(-0.07)];
+        if (C.selvaWalk(...before) > -0.05) continue;
+        met++;
+        assert(Math.abs(wood(...before) - groundAt(...before) - C.FLOOR.boards) < 0.01 && wood(...on) < 0, `The forest's boards do not end along the plaza's kerb: at ${before.map((n) => n.toFixed(2)).join(', ')} ${wood(...on) < 0 ? 'they stop short of it' : 'one lies on its flags'}.`);
+      }
+      assert(met > 8, 'The forest\'s boards do not come to the plaza.');
+    }
+    // The house's outside stair comes down on stone: from the walk's kerb to its first riser broad slabs as wide as the
+    // flight, a hand of grass between them; and south of them the one low shrub of that lawn, clear of slabs and walk.
+    // (It came down on bare grass, 1.4 from the walk.)
+    {
+      const from = new T.Raycaster(),
+        ways = [];
+      alone.house.updateMatrixWorld(true);
+      for (const z of [C.HOUSE.z - 2.05, C.HOUSE.z - 1.85, C.HOUSE.z - 1.65]) {
+        let x = -8;
+        while (C.costaWalk(x, z) < 0) x += 0.01;
+        from.set(new T.Vector3(x, groundAt(x, z) + 0.08, z), new T.Vector3(1, 0, 0));
+        const riser = from.intersectObject(alone.house, true)[0].point.x,
+          grass = [0];
+        for (; x < riser - 0.005; x += 0.01) {
+          down.set(new T.Vector3(x + P.x, 6, z + P.z), new T.Vector3(0, -1, 0));
+          const { object, point } = down.intersectObject(land, true)[0],
+            bare = object.material.userData.surfaceKind === 'grass';
+          assert(bare || Math.abs(point.y - groundAt(x, z) - C.FLOOR.slabs) < 0.02, `A slab before the house's stair lies ${(point.y - groundAt(x, z)).toFixed(3)} over the ground at ${x.toFixed(2)}.`);
+          if (bare) grass[grass.length - 1] += 0.01;
+          else if (grass.at(-1)) grass.push(0);
+        }
+        ways.push(grass.filter((n) => n > 0.015));
+      }
+      assert(ways.every((g) => g.length === 2 && Math.max(...g) < 0.1), `The house's outside stair does not come down on slabs from the walk: grass for ${ways.map((g) => g.map((n) => n.toFixed(2)).join(' and ')).join('; ')}.`);
+      const s = PLANTING.shrub,
+        leaves = plants.filter((piece) => piece.every((q) => Math.hypot(q.x - s.x, q.z - s.z) < 0.85)).flat(),
+        high = Math.max(...leaves.map((q) => q.y)) - groundAt(s.x, s.z);
+      assert(leaves.length > 60 && high > 0.25 && high < 0.5 && leaves.every((q) => C.costaWalk(q.x, q.z) > 0.05 && q.z > C.STAIR_SLABS.z[1] + 0.05 && C.house(q.x, q.z) > 0), `The shrub by the house's stair is ${high.toFixed(2)} high, or stands in the way.`);
+      cuyReport += `; slabs from the walk to its house's stair, ${Math.max(...ways.flat()).toFixed(2)} of grass between them at the most`;
     }
     // The zoo's house: its adobe is plain up to a moulded course, no beam's round end stands out of it. On its peak,
     // as the highlands set a pair of clay bulls, two clay cuys nobody can take for live ones: side by side and level
@@ -13185,6 +13466,152 @@ let cuyReport = '';
         roofs = Math.max(...tile.piece.map(light));
       assert(Math.min(...tones) > 0.1 && pair.every((o) => o.piece.filter((q) => light(q) > 1.6 * roofs).length > 0.7 * o.piece.length), `The clay cuys are not one pale clay with a band, or have dark eyes (${Math.min(...tones).toFixed(2)} at the darkest, the tile ${roofs.toFixed(2)}).`);
       cuyReport += `; two clay cuys on its house's peak, ${(top - tile.box.min.y).toFixed(2)} of tile under them, and no beam's end on its walls`;
+      // Its west wall is seen from its end by the file's camera: the shutters lie flat on it (one stood off it a hair
+      // open, and past the corner it was a loose blue stick beside the balcony), short of its round corners.
+      const leaves = boxed('walls').filter((o) => size(o).x < 0.12 && size(o).y > 0.8 && size(o).y < 1.05 && size(o).z > 0.2 && size(o).z < 0.32 && Math.abs(mid(o).x + 2.1) < 0.1);
+      assert(leaves.length === 4 && leaves.every((o) => o.box.max.x > -2.061 && o.box.min.x > -2.125 && Math.abs(mid(o).z) + size(o).z / 2 < 1.445), `The shutters on the zoo's house's west wall do not lie flat on it: ${leaves.map((o) => `${(-2.06 - o.box.max.x).toFixed(3)} off it, to ${o.box.min.z.toFixed(2)} and ${o.box.max.z.toFixed(2)}`).join('; ')}.`);
+      // Under its tiles the boards reach out to the tiles' own edge: going out over an eave the shadow ends once (a
+      // hairline of sun ran round inside the tower roof's, between its boards and its tiles).
+      const { sunOffsetFor } = await load('city-atmosphere'),
+        toSun = sunOffsetFor(0.6, Math.PI).clone().normalize(),
+        sunlit = new T.Raycaster(),
+        tiled = ['roof', 'veranda'].map(part),
+        hairs = [];
+      sunlit.far = 3;
+      // Each eave: its name, how far it runs to either side, how far out it is, its turn, and the middle it is measured from.
+      for (const [eave, wide, out, turn, cx, y, cz] of [['south', 1.1, 1.23, 0, -1.17, 3.55, 0.72], ['east', 1.1, 1.21, Math.PI / 2, -1.17, 3.55, 0.72], ['north', 1.1, 1.23, Math.PI, -1.17, 3.55, 0.72], ['west', 1.1, 1.21, -Math.PI / 2, -1.17, 3.55, 0.72], ["veranda's", 1.4, 2.94, Math.PI / 2, 0, 1.6, 0]])
+        for (let u = -wide; u <= wide; u += wide / 6) {
+          const shaded = Array.from({ length: 80 }, (_, k) => {
+            const r = out - 0.06 + 0.002 * k,
+              at = tiled[0].localToWorld(new T.Vector3(cx + u * Math.cos(turn) + r * Math.sin(turn), y, cz - u * Math.sin(turn) + r * Math.cos(turn)));
+            sunlit.set(at.addScaledVector(toSun, -0.5), toSun);
+            return sunlit.intersectObjects(tiled).length > 0;
+          });
+          if (!shaded[0] || shaded.at(-1) || shaded.filter((on, k) => k && on !== shaded[k - 1]).length !== 1) hairs.push(eave);
+        }
+      assert(!hairs.length, `Inside the shadow of the zoo's house's roofs a hairline of sun runs along the eaves: ${[...new Set(hairs)].join(', ')}.`);
+      // The lookout room has its reason: at the balcony's rail a small telescope, turned to the penguins' pool, and a
+      // stool, both plain to see from the file's camera under the eaves; and at night a lantern's light on its floor.
+      {
+        const up = (o) => mid(o).y > 2.3 && mid(o).z > 0.9 && mid(o).z < 1.95 && mid(o).x > -2 && mid(o).x < -0.35,
+          long = (o) => Math.max(...size(o).toArray()),
+          tube = boxed('walls').filter((o) => up(o) && mid(o).y > 2.65 && mid(o).z > 1.55 && long(o) > 0.36 && long(o) < 0.6 && size(o).y < 0.25),
+          seat = boxed('walls').filter((o) => up(o) && size(o).y < 0.09 && Math.abs(size(o).x - size(o).z) < 0.03 && long(o) > 0.2 && long(o) < 0.32);
+        assert(tube.length === 1 && seat.length === 1, `In the zoo's lookout room stand ${tube.length} telescopes and ${seat.length} stools.`);
+        // Its ends' middles: the pool's end is the wide one.
+        const ends = (pick) => {
+            const far = tube[0].piece.slice().sort((a, b) => pick * (b.z - a.z)).slice(0, 14);
+            return far.reduce((n, q) => n.add(q), new T.Vector3()).divideScalar(far.length);
+          },
+          [near, wide] = [ends(-1), ends(1)],
+          at = part('walls').localToWorld(near.clone()),
+          aim = wide.clone().sub(near).setY(0).normalize(),
+          pool = new T.Vector3(C.POOL.x - at.x, 0, C.POOL.z - at.z).normalize(),
+          eye = new T.Raycaster(),
+          back = backOf(file),
+          seen = (q, r) => {
+            const w = part('walls').localToWorld(q.clone());
+            eye.set(w.clone().addScaledVector(back, 6), back.clone().negate());
+            const hit = eye.intersectObject(alone.house, true)[0];
+            return hit !== undefined && Math.abs(hit.distance - 6) < r;
+          },
+          along = Array.from({ length: 12 }, (_, k) => near.clone().lerp(wide, (k + 0.5) / 12)),
+          { aWash: wash, position: floor, normal: looks } = part('walls').geometry.attributes,
+          lit = Math.max(...Array.from({ length: floor.count }, (_, k) => (looks.getY(k) > 0.9 && floor.getX(k) < -0.2 && floor.getZ(k) > 0 && floor.getZ(k) < 1.8 && Math.abs(floor.getY(k) - 2.19) < 0.02 && wash.getW(k) < 0 ? wash.getX(k) : 0)));
+        assert(aim.dot(pool) > 0.98 && along.filter((q) => seen(q, 0.13)).length >= 9 && seen(mid(seat[0]), 0.13), `The telescope in the zoo's lookout room looks ${((Math.acos(aim.dot(pool)) * 180) / Math.PI).toFixed(0)} degrees past the pool, and the file's camera sees ${along.filter((q) => seen(q, 0.13)).length} twelfths of it${seen(mid(seat[0]), 0.13) ? '' : ' and not the stool'}.`);
+        assert(lit > 0.3, `No lantern lights the zoo's lookout room at night (${lit.toFixed(2)}).`);
+        cuyReport += '; a telescope over the pool and a stool in its lookout room';
+      }
+      // From none of the four views does an agave of the desert stand on the tip of the tower's roof, as if it grew there.
+      const crown = new T.Box3().setFromObject(part('roof')),
+        tips = [crown.min.x, crown.max.x].flatMap((x) => [crown.min.z, crown.max.z].map((z) => new T.Vector3(x, alone.house.getObjectByName('cuy-house-roof').localToWorld(new T.Vector3(0, 3.5, 0)).y, z)));
+      for (const bearing of turns) {
+        const back = backOf(bearing),
+          up = new T.Vector3(0, 1, 0).addScaledVector(back, -back.y).normalize(),
+          tip = tips.sort((a, b) => b.dot(up) - a.dot(up))[0];
+        for (const s of PLANTING.agave) {
+          const off = new T.Vector3(s.x, groundAt(s.x, s.z) + 0.12, s.z).sub(tip),
+            [side, over] = [off.x * Math.cos(bearing) - off.z * Math.sin(bearing), off.dot(up)];
+          assert(Math.abs(side) > 0.3 || over < 0 || over > 0.55, `From one of its four views the agave at ${s.x}, ${s.z} grows out of the zoo's tower (${side.toFixed(2)} beside the tip of its roof and ${over.toFixed(2)} over it).`);
+        }
+      }
+    }
+    // The jetty is closed to the eye: from none of the four views does the sea shine through between its boards' ends
+    // (its two side beams had no top, and bright squares ran along the deck's edge).
+    {
+      const solid = alone.works.children.filter((o) => o.isMesh),
+        eye = new T.Raycaster();
+      let [met, through] = [0, 0];
+      for (const bearing of turns) {
+        const back = backOf(bearing);
+        for (const s of [-1, 1])
+          for (let t = C.ARRIVAL.deck0 + 0.5; t < C.ARRIVAL.deck1 - 0.1; t += 0.01)
+            for (const under of [0.05, 0.085]) {
+              const [x, z] = C.onAxis(t, s * (C.ARRIVAL.half - 0.02));
+              eye.set(new T.Vector3(x, 0.3 - under, z).addScaledVector(back, 4), back.clone().negate());
+              met++;
+              if (!eye.intersectObjects(solid).length) through++;
+            }
+      }
+      assert(met > 4000 && !through, `The sea shines through the zoo's jetty between its boards' ends in ${through} places of ${met}.`);
+    }
+    // The way in is lit at night, on the sea's side: a pair of lamps by the jetty's head light both piers of the gate, the
+    // flags between them and the jetty's first boards, each of them once, for their pools end at the piers, at the walk's
+    // kerb (the walk has a strip from each) and at the boards, which have that light on themselves. And they are the quieter
+    // ones: at night the way in comes third, after the house and the cuys' town. (One lamp stood behind a pier: the jetty and
+    // the gate were left dark. The pair as strong as the other lamps was the brightest place of the whole island.)
+    {
+      const { wallWash } = await load('city-materials'),
+        A = C.ARRIVAL,
+        sea = [Math.sin(C.AXIS), Math.cos(C.AXIS)],
+        mean = (list) => list.reduce((sum, v) => sum + v, 0) / list.length,
+        /** The lamps' light on what `pick` takes of a mesh's corners: by how far down the gate's axis and across it they are, how high, and how far they look out to sea and up. */
+        lit = (name, pick) => {
+          const { position, normal, aWash: w } = alone.works.getObjectByName(name).geometry.attributes,
+            on = [];
+          for (let k = 0; k < position.count; k++) {
+            const [x, z] = [position.getX(k) - C.PLAZA.x, position.getZ(k) - C.PLAZA.z];
+            if (pick(x * sea[0] + z * sea[1], x * sea[1] - z * sea[0], position.getY(k), normal.getX(k) * sea[0] + normal.getZ(k) * sea[1], normal.getY(k))) on.push(w.getX(k) * wallWash(w.getY(k), w.getZ(k), -w.getW(k)));
+          }
+          assert(on.length > 20, `Of the zoo's ${name} ${on.length} corners were looked at.`);
+          return mean(on);
+        },
+        piers = [-1, 1].map((side) => lit('cuy-gate', (t, s, y, out) => out > 0.9 && t > A.gate && t < A.deck0 && s * side > 0.66 && s * side < 1.5 && y > 0.3 && y < 1.4)),
+        boards = lit('cuy-timber', (t, s, y, _out, up) => up > 0.9 && t > A.deck0 && t < A.deck0 + 0.6 && Math.abs(s) < A.half + 0.02 && y < 0.4),
+        pools = alone.works.getObjectByName('cuy-lamp-pools'),
+        { position: spot, strength } = pools.geometry.attributes,
+        near = Array.from({ length: spot.count }, (_, k) => [C.LAMPS.some(([x, z], i) => C.byTheGate(i) && Math.hypot(spot.getX(k) - x, spot.getZ(k) - z) < 1.6), strength.getX(k)]),
+        [pair, others] = [true, false].map((its) => Math.max(...near.filter(([at]) => at === its).map(([, v]) => v))),
+        look = new T.Raycaster(),
+        fall = (o, [x, z]) => {
+          look.set(new T.Vector3(x, 3, z), new T.Vector3(0, -1, 0));
+          return look.intersectObject(o, true);
+        },
+        flags = [];
+      let [ground, over] = [0, 0];
+      for (let t = A.gate - 0.4; t < A.deck0 + 1.4; t += 0.045)
+        for (let s = -2.35; s <= 2.35; s += 0.1) {
+          const at = C.onAxis(t, s),
+            out = Math.abs(s),
+            boards = t > A.deck0 + 0.02 && out < A.half - 0.02,
+            pier = out > 0.7 && out < 1.5 && Math.abs(t - A.gate) < 0.37,
+            walk = out < 0.62 && t < A.deck0 - 0.01,
+            fans = fall(pools, at),
+            name = `${(t - A.gate).toFixed(2)} down from the zoo's gate and ${s.toFixed(2)} to its side`;
+          assert(!(boards || pier) || !fans.length, `A pool of light lies on what has the lamps' light on itself, ${name}.`);
+          assert(walk ? fans.length === 2 : out < 0.7 || fans.length < 2, `${fans.length} pools of light lie on one another ${name}.`);
+          // (Drawn as if it stood 0.07 over where it lies, the light is on all that lies no higher there: seen down a slope a little less.)
+          if ((walk && (Math.round(s * 10) & 1)) || (out > 0.75 && t > A.gate + 0.45 && fans.length && ++ground % 3 === 0)) {
+            const floor = fall(land, [at[0] + P.x, at[1] + P.z]).find((h) => h.object !== tide).point.y,
+              on = fans.filter((h) => floor - h.point.y < 0.055);
+            over += on.length < fans.length;
+            if (walk && t > A.gate + 0.5) flags.push(on.reduce((sum, h) => sum + strength.getX(h.face.a) * wallWash(0, 0.08 + 0.77 * h.uv.length(), 1), 0));
+          }
+        }
+      assert(ground > 300 && !over, `The ground by the zoo's gate stands up through the lamps' light in ${over} places.`);
+      assert(Math.min(...piers) > 0.15 && Math.max(...piers) < 1.3 * Math.min(...piers) && boards > 0.06 && Math.min(...flags) > 0.015, `The zoo's way in lies dark at night: ${piers.map((v) => v.toFixed(2)).join(' and ')} on the gate's piers, ${boards.toFixed(2)} on the jetty's first boards, ${Math.min(...flags).toFixed(3)} on the darkest of the flags between.`);
+      assert(pair < 0.65 * others && Math.max(...piers) < 0.3, `The lamps at the zoo's gate outshine its house at night: their pools ${pair.toFixed(2)} against ${others.toFixed(2)}, ${Math.max(...piers).toFixed(2)} on the piers.`);
+      cuyReport += `; its gate lit at night from the jetty's head (${piers.map((v) => v.toFixed(2)).join(' and ')} on its piers)`;
     }
     // What the cuys' stall sells beside its greens is a heap of small potatoes in Peru's colours, each a piece
     // of its own, not one round thing in a basket that might be a loaf, or a roast.

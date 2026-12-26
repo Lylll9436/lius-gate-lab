@@ -44,7 +44,9 @@ export const PLANTING = {
   /** The coast's two cacti: Peru's tall columnar one in clumps, and one low golden one (cuy-plants' CLUMPS and GOLDEN are their columns). */
   cactus: [at(-3.75, 6.9, 1.12, 1), at(-10.6, 1.7, 1.12, 3), at(-10.1, 0.6, 0.82, 4), at(-0.75, 6.35, 0.76, 6)],
   golden: at(-2.95, 7.4, 0.8, 2),
-  agave: [at(-4.5, 7.4, 1, 1), at(-2.3, 6.75, 0.85, 2), at(-9.85, 2.4, 0.9, 3), at(-9.75, -0.1, 0.8, 4), at(-0.1, 5.95, 0.8, 5)],
+  agave: [at(-4.5, 7.4, 1, 1), at(-1.7, 7.0, 0.85, 2), at(-9.85, 2.4, 0.9, 3), at(-9.75, -0.1, 0.8, 4), at(-0.1, 5.95, 0.8, 5)],
+  /** The one low shrub of the lawn between the house and the Costa's walk, at the house's corner by the slabs to its stair. */
+  shrub: at(-6.98, 0.68, 1, 1),
   totora: [pool(1.15, -1.02, 1, 1), pool(0.72, -1.38, 0.8, 2), pool(2.46, -0.42, 0.8, 3), pool(-2.75, -0.35, 0.75, 4)],
   /** The desert in flower: a drift of amancaes on the sand's seaward shoulder, along a line and so wide to either side. */
   lomas: { line: [[-5.0, 8.3], [-3.9, 8.6], [-2.8, 8.5], [-1.7, 8.1], [-0.9, 7.95]] as C.XZ[], wide: 0.46, count: 40 },

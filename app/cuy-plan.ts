@@ -80,6 +80,8 @@ export const inward = (phi: number) => AXIS - phi;
 export const axial = (s: number, t: number): XZ => onAxis(-t, s);
 /** The point t along the arrival's axis, out from the plaza's middle, and `s` to its east. */
 export const onAxis = (t: number, s = 0): XZ => [PLAZA.x + t * sin(AXIS) + s * cos(AXIS), PLAZA.z + t * cos(AXIS) - s * sin(AXIS)];
+/** The other way about: how far out along that axis a place lies, and how far to its east. */
+export const offAxis = (x: number, z: number): [number, number] => [(x - PLAZA.x) * sin(AXIS) + (z - PLAZA.z) * cos(AXIS), (x - PLAZA.x) * cos(AXIS) - (z - PLAZA.z) * sin(AXIS)];
 
 /* ---- signed distances ---- */
 export type Field = (x: number, z: number) => number;
@@ -224,7 +226,8 @@ export function shoreWidth(x: number, z: number) {
 export const WALK = { half: 0.5, main: 0.65 };
 /** The loop: from the plaza's west rim past the house and the pool, over the west channel, along the Sierra behind the cuys' town, over the east channel, through the forest and back to the plaza's east rim. */
 export const LOOP: Record<'costa' | 'sierra' | 'selva', XZ[]> = {
-  costa: spline([[-0.9, 2.0], [-2.1, 3.4], [-4.1, 3.92], [-6.2, 3.85], [-7.75, 2.85], [-8.45, 1.1], [-8.3, -0.75], polar(-0.8, 8.3)]),
+  // (Its last bend is an easy one and done before the west bridge, whose foot it meets square, in its middle.)
+  costa: spline([[-0.9, 2.0], [-2.1, 3.4], [-4.1, 3.92], [-6.2, 3.85], [-7.75, 2.75], [-8.21, 1.2], [-7.62, -0.75], polar(-0.8, 8.3)]),
   sierra: spline([polar(-0.8, 8.3), polar(-0.6, 8.3), polar(-0.35, 8.3), polar(-0.1, 8.3), polar(0.15, 8.3), polar(0.4, 8.3), polar(0.65, 8.3), polar(0.95, 8.3), polar(1.2, 8.3)]),
   selva: spline([polar(1.2, 8.3), [7.2, -4.35], [8.0, -2.4], [8.1, -0.45], [7.45, 1.2], [6.1, 2.05], [4.4, 2.05], [2.6, 1.35]]),
 };
@@ -233,10 +236,12 @@ export const ARRIVAL = { gate: 6.0, deck0: 7.0, deck1: 11.0, half: 0.62 };
 export const arrival = stroke([onAxis(1.8), onAxis(ARRIVAL.deck0 + 0.2)], WALK.main);
 export const LOOKOUTS = {
   /** Over the penguins' pool. */ pool: { at: [-7.0, 3.95] as XZ, r: 1.0 },
-  /** Before the macaws' pergola, where the boards widen, and the bench there. */ pergola: { at: [7.62, 0.92] as XZ, bench: [7.2, 1.95] as XZ },
+  /** Before the macaws' pergola, where the boards widen, and the bench there: on the outer half of the widening, along the walk, its face to the pergola, so the walk goes by behind it as wide as anywhere. */ pergola: { at: [7.62, 0.92] as XZ, bench: [8.0, 1.1] as XZ },
 };
 const half = WALK.half;
-export const costaWalk = union(0.5, stroke(LOOP.costa, half), disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r));
+/** The pool lookout's round: the walk's shell widens to it, the wall and the rail stand on it, the forecourt ends on it. */
+export const poolRound = disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r);
+export const costaWalk = union(0.5, stroke(LOOP.costa, half), poolRound);
 export const sierraWalk = stroke(LOOP.sierra, half);
 /** The boardwalk swells before the macaws' pergola: its half-width at a point of its line. */
 export const boardHalf = (x: number, z: number) => half + 0.42 * Math.exp(-((hypot(x - LOOKOUTS.pergola.at[0], z - LOOKOUTS.pergola.at[1]) / 0.95) ** 2));
@@ -246,10 +251,16 @@ export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
 /* ---- the zoo's house ---- */
 export const HOUSE = { x: -4.5, z: 1.7, w: 4.2, d: 3.1 };
 export const house = box(HOUSE.x, HOUSE.z, HOUSE.w, HOUSE.d);
-/** Its front: paving before it that turns in one easy bend to the plaza, and ends square across the walk at the house's west corner. */
-const front = stroke([[-8, 3.84], [-4.4, 3.84], [-3.2, 3.73], [-2, 3.3], [-0.6, 2.5]], 0.6);
-/** Its forecourt: that, and the floor under its porch. */
-export const forecourt = union(0.3, (x, z) => max(front(x, z), -6.7 - x), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
+/**
+ * Its outside stair comes down onto stone: broad slabs from its first riser (x -6.02: cuy-house's `stair`) to the Costa's
+ * walk, square to the flight and as wide as it is with its flank. By their ends, from the stair out: one that fills the
+ * corner as far as the house's own west face, one in the lawn, and one cut to the walk's kerb.
+ */
+export const STAIR_SLABS = { z: [HOUSE.z - 2.1, HOUSE.z - 1.6], x: [[-6.0, -6.63], [-6.705, -6.985], [-7.06]] };
+/** Its front: paving before it that turns in one easy bend to the plaza. */
+const front = stroke([[-7, 3.84], [-4.4, 3.84], [-3.2, 3.73], [-2, 3.3], [-0.6, 2.5]], 0.6);
+/** Its forecourt: that, up to the pool lookout's round, whose line its kerb carries on between flags and shell; and the floor under its porch. */
+export const forecourt = union(0.3, (x, z) => max(front(x, z), -0.1 - poolRound(x, z)), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
 /** The hub's stone floor: the plaza, the forecourt and the arrival, one outline with soft corners. */
 export const paving = union(0.8, plaza, forecourt, arrival);
 
@@ -398,8 +409,10 @@ export const FLOOR = {
   inlay: 0.04,
   dip: 0.05,
   /** The Costa's crushed shell; the crest walk's two rows of flags, the inner a hair the lower (each lies a little over the other's edge). */
-  shell: 0.012,
+  shell: 0.017,
   setts: [0.017, 0.021],
+  /** The slabs in the lawn before the house's outside stair, a little proud of the walk's kerb. */
+  slabs: 0.028,
   /** The forest's boards. */
   boards: 0.085,
   /** The cuys' earth streets, their square's slab, and the head of the ramp up from the one street to the other (its foot comes in level with the ground). */
@@ -454,9 +467,10 @@ export function bridgeDeck({ from, to, up }: (typeof BRIDGES.spans)[number], t: 
 }
 /**
  * Where the forest's boards lie (negative on them): the walk, from the east bridge's end, whose deck they go on from,
- * to a hand's breadth over the plaza's kerb.
+ * to the plaza's kerb, a hair over its outer edge (`boardEnd`): they are cut to its curve, and the kerb goes on unbroken.
  */
-export const boardwalk: Field = (x, z) => max(selvaWalk(x, z), -0.16 - plaza(x, z), (BRIDGES.spans[1].to - toPolar(x, z).phi) * BRIDGES.r);
+export const boardEnd: Field = (x, z) => -0.04 - paving(x, z);
+export const boardwalk: Field = (x, z) => max(selvaWalk(x, z), boardEnd(x, z), (BRIDGES.spans[1].to - toPolar(x, z).phi) * BRIDGES.r);
 /** Where the low wall round the cuys' day meadow stands, as a point on its ring sees it (positive there): it is open to the water, to the plaza, to the boardwalk and at the foot of their bridge. */
 export const meadowWall: Field = (x, z) => min(channels(x, z) - 0.34, plaza(x, z) - 0.12, selvaWalk(x, z) - 0.1, hypot(x - cuyBridge[0][0], z - cuyBridge[0][1]) - 0.85);
 
@@ -477,5 +491,8 @@ export const ZOO_HOLD = { settle: 0.8, reduced: 0.15 };
 export const ZOO_TEMPO = 100;
 
 /* ---- the lamps ---- */
-/** Low, five: before the gate, at the forecourt, at the Costa's turn, by the bench on the crest, and on the grass between the forest's boards and the cuys' day meadow. */
-export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), [5.85, 1.25]];
+/** Low, six: a pair on the sea's side of the gate, either side of the jetty's head (the first and the last here), one at the forecourt, one at the Costa's turn, one by the bench on the crest, and one on the grass between the forest's boards and the cuys' day meadow. */
+export const LAMPS: XZ[] = [onAxis(6.9, -1.12), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), [5.85, 1.25], onAxis(6.9, 1.12)];
+/** Whether a lamp is one of the pair at the gate; and how each is turned: those two square to the gate, the others no two alike. */
+export const byTheGate = (k: number) => k === 0 || k === 5;
+export const lampTurn = (k: number) => AXIS + (byTheGate(k) ? 0 : k * 0.9);

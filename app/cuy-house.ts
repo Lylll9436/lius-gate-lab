@@ -2,7 +2,9 @@ import * as T from 'three';
 import { WASH_PEAK } from './city-materials';
 import { hash, palette, type Steps, type TownContext } from './town-shared';
 import type { WindowRole } from './town-batch';
-import { Stock, blend, block, cloth, cuts, frame, frustum, loaf, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
+import { Stock, blend, block, cloth, cuts, frame, frustum, loaf, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, under, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
+import { agave } from './cuy-plants';
+import { createSheet } from './cuy-shapes';
 import * as C from './cuy-plan';
 
 /** The zoo's colours in masonry and joinery (the brief's: adobe, andesite, clay, blue joinery, timber, straw, the woven bands). */
@@ -117,13 +119,18 @@ const DOOR_LAMP = { x: -0.37, y: 1.49, out: 0.2, strength: 0.9 };
 const doorLight = (x: number, y: number) => [DOOR_LAMP.strength, 0.62 * (x - DOOR_LAMP.x), 0.75 * (DOOR_LAMP.y + 0.16 - y), -0.8];
 /** Where that light lies on the paving before the door (the island's frame). */
 export const DOOR_LIGHT = { x: C.HOUSE.x + DOOR_LAMP.x, z: C.HOUSE.z + CUY_HOUSE.wall.z + 0.42 };
+/** The lantern of the lookout room, under the middle of the balcony's beam (the house's frame): its flame's place, its size, and how strong its light is and how far it goes. */
+const ROOM_LAMP = { x: -1.17, y: 3.12, z: 1.91, s: 0.75, strength: 0.6, far: 2.2 };
+/** That light on what stands about it: on the floors a fan from under the lantern back into the room (linear in the place, so it holds across a whole floor's one face); on what is upright by how near it is and how far it is turned to the lantern. */
+const roomLight = (x: number, y: number, z: number, [a, b, c]: V3) => {
+  const L = ROOM_LAMP,
+    [dx, dy, dz] = [L.x - x, L.y - y, L.z - z],
+    l = hypot(dx, dy, dz);
+  if (b > 0.9) return [dy > 0 ? L.strength : 0, 0.12 * dx, WASH_PEAK + 0.42 * Math.max(0, dz - 0.12), -1];
+  return [L.strength * Math.max(0, Math.min(1, (1.4 * (a * dx + b * dy + c * dz)) / l)), 0, WASH_PEAK + (0.85 - WASH_PEAK) * Math.min(1, l / L.far), -1];
+};
 /** The terrace's two pots, in the house's frame. */
 const POTS: P2[] = [[1.65, 1.09], [0.02, 1.09]];
-/** The terrace's pots (the island's frame), where the planting sets two agaves. */
-export function terracePots() {
-  const [hx, hy, hz] = houseAt();
-  return POTS.map(([x, z]) => ({ x: hx + x, z: hz + z, y: hy + CUY_HOUSE.floor + 0.28 }));
-}
 
 /**
  * The zoo's house: a low adobe block on a fitted stone base, its flat roof a terrace that looks into all
@@ -138,7 +145,7 @@ export function createCuyHouse(ctx: TownContext) {
     H = CUY_HOUSE;
 
   /** A window: its stone frame, sill and lintel, blue sashes, and a pair of panelled shutters standing open. */
-  function windowOn(g: T.Object3D, f: Pen, x: number, y: number, w: number, h: number, o: { shutters?: boolean; seed: number }) {
+  function windowOn(g: T.Object3D, f: Pen, x: number, y: number, w: number, h: number, o: { shutters?: 'open' | 'flat'; seed: number }) {
     const p = f.at(x, y, 0),
       hole = trapezoid(w, h),
       out = trapezoid(w, h, 0.1);
@@ -156,8 +163,8 @@ export function createCuyHouse(ctx: TownContext) {
     pane(g, material, p, hole, 0.028);
     if (!o.shutters) return;
     for (const s of [-1, 1]) {
-      // Hung on the frame and folded back to the wall, a hair open.
-      const leaf = p.at(s * (w / 2 + 0.13), -0.03, 0.05, s * 0.1),
+      // Hung on the frame and folded back to the wall, a hair open; flat on a wall that is seen from its end (a hair open there, it was a loose stick beside the corner).
+      const leaf = o.shutters === 'flat' ? p.at(s * (w / 2 + 0.13), -0.03, 0.02) : p.at(s * (w / 2 + 0.13), -0.03, 0.05, s * 0.1),
         [a, b] = s > 0 ? [0, 0.27] : [-0.27, 0];
       block(leaf, a, b, 0, h + 0.06, -0.025, 0.03, blue, { hide: 'bd', bevel: 0.015 });
       for (const [k0, k1] of [[0.07, 0.44], [0.52, 0.93]]) plate(leaf.at(0, 0, 0), [[a + 0.055, h * k0], [b - 0.055, h * k0], [b - 0.055, h * k1], [a + 0.055, h * k1]], 0.03, 0.045, tone(W.blue, 1.1), { bevel: 0.015, open: [0, 1, 2, 3] });
@@ -312,14 +319,12 @@ export function createCuyHouse(ctx: TownContext) {
         }
       }
     }
-    // Two stone spouts that drain the terrace.
-    for (const z of [-0.98, 0.0]) block(west.at(z, F - 0.02, A.x), -0.075, 0.075, -0.05, 0.05, -0.02, 0.3, tone(W.stone[1]), { bevel: 0.02, hide: 'b' });
     yield;
 
     /* ---- the south front, on the walk ---- */
     doorOn(south, 0.42, 0.7, 1.3, m.lit((x) => [0.4, 0, WASH_PEAK + 0.67 * Math.max(0, x - DOOR_LAMP.x), -1]).at(0, 0, A.z));
     yield;
-    windowOn(g, south, -1.17, 0.79, 0.6, 0.86, { shutters: true, seed: 1 });
+    windowOn(g, south, -1.17, 0.79, 0.6, 0.86, { shutters: 'open', seed: 1 });
     windowOn(g, south, 1.55, 0.79, 0.54, 0.86, { seed: 2 });
     {
       // A lantern on a bracket by the door.
@@ -330,8 +335,9 @@ export function createCuyHouse(ctx: TownContext) {
     yield;
     /* ---- the west wall, over the pool ---- */
     const w = west.at(0, 0, A.x);
-    windowOn(g, w, 0.8, 0.79, 0.56, 0.86, { shutters: true, seed: 3 });
-    windowOn(g, w, -0.72, 0.79, 0.56, 0.86, { shutters: true, seed: 4 });
+    // (Their shutters end short of the wall's round corners.)
+    windowOn(g, w, 0.69, 0.79, 0.56, 0.86, { shutters: 'flat', seed: 3 });
+    windowOn(g, w, -0.75, 0.79, 0.56, 0.86, { shutters: 'flat', seed: 4 });
     yield;
 
     /* ---- the north side: the stair ---- */
@@ -426,17 +432,40 @@ export function createCuyHouse(ctx: TownContext) {
         y = F + 1.05;
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(m, ax + (sx * aw) / 2 - 0.042, ax + (sx * aw) / 2 + 0.042, F, y + (sz < 0 ? 0.1 : 0), az + (sz * ad) / 2 - 0.042, az + (sz * ad) / 2 + 0.042, timber, { bevel: 0.014, hide: 'ud' });
       for (const sz of [-1, 1]) tube(m, [[ax - aw / 2 - 0.1, y + (sz < 0 ? 0.1 : 0), az + (sz * ad) / 2], [ax + aw / 2 + 0.1, y + (sz < 0 ? 0.1 : 0), az + (sz * ad) / 2]], 0.036, 5, timber, { caps: true });
+      // The cloth hangs a little between its two rails, over both of them, and falls over the front one. It is 0.05 thick: its shadow is drawn from its underside, and an underside in the cloth's own place hatched it with its own shadow.
+      const [left, front, back] = [ax - (aw + 0.16) / 2, az + ad / 2, az - ad / 2 - 0.05],
+        top = (q: number): P2 => [front + 0.05 + (back - front - 0.05) * q, y + 0.05 + 0.1 * q - 0.085 * sin(PI * q)],
+        row = [0, 1, 2, 3, 4, 5].map((j) => {
+          const [z, up] = top(j / 5);
+          return { over: [z, up], below: j ? [z, up - 0.05] : [front + 0.005, y - 0.006] };
+        }),
+        [hem, inner] = [[front + 0.07, y - 0.07], [front + 0.025, y - 0.07]],
+        at = (x: number, [z, up]: number[]): V3 => [x, up, z];
       WOVEN.forEach((hex, i) => {
-        const x0 = ax - (aw + 0.16) / 2 + i * bw,
-          c = tone(hex);
-        // The cloth hangs a little between its two rails and falls over the front one.
-        cloth(m, 1, 5, (u, q) => [x0 + u * bw, y + 0.05 + 0.1 * q - 0.085 * sin(PI * q), az + ad / 2 + 0.05 - q * (ad + 0.07)], (_u, q) => shade(c, 0.9 + 0.14 * Math.abs(q - 0.45)), 0.72);
-        const fall: V3[] = [[x0, y - 0.07, az + ad / 2 + 0.07], [x0 + bw, y - 0.07, az + ad / 2 + 0.07], [x0 + bw, y + 0.05, az + ad / 2 + 0.05], [x0, y + 0.05, az + ad / 2 + 0.05]];
-        for (const s of [1, -1]) m.face(fall, [0, 0.25 * s, 0.97 * s], shade(c, s > 0 ? 0.9 : 0.68));
+        const [x0, x1, c] = [left + i * bw, left + (i + 1) * bw, tone(hex)];
+        cloth(m, 1, 5, (u, q) => at(x0 + u * bw, top(q)), (_u, q) => shade(c, 0.9 + 0.14 * Math.abs(q - 0.45)));
+        m.face([at(x0, hem), at(x1, hem), at(x1, row[0].over), at(x0, row[0].over)], [0, 0.25, 0.97], shade(c, 0.9));
+        m.face([at(x0, row[5].below), at(x1, row[5].below), at(x1, row[5].over), at(x0, row[5].over)], [0, 0, -1], shade(c, 0.86));
       });
+      const right = left + WOVEN.length * bw,
+        [side, dark] = [tone(WOVEN[0], 0.86), tone(W.cream, 0.62)];
+      for (let j = 0; j < 5; j++) {
+        const [a, b] = [row[j], row[j + 1]];
+        for (const [x, s] of [[left, -1], [right, 1]]) m.face([at(x, a.over), at(x, b.over), at(x, b.below), at(x, a.below)], [s, 0, 0], side);
+        under(m, [at(left, a.below), at(right, a.below), at(right, b.below), at(left, b.below)], dark);
+      }
+      for (const [x, s] of [[left, -1], [right, 1]]) m.face([at(x, row[0].over), at(x, hem), at(x, inner), at(x, row[0].below)], [s, 0, 0], side);
+      m.face([at(left, inner), at(right, inner), at(right, row[0].below), at(left, row[0].below)], [0, 0, -1], dark);
       const b = m.at(ax, F, az - 0.32);
       bench(b, b, 0.95, 0.36, 5);
       for (const [x, z] of POTS) turned(m.at(x, F, z), [[0.12, 0], [0.165, 0.2], [0.165, 0.2, true], [0.19, 0.21, true], [0.19, 0.28, true], [0.15, 0.28, true], [0.145, 0.245, true], [0, 0.25]], 9, [0.8, 1, 1, 1.05, 1.08, 1.05].map((k) => tone(W.clay, k)).concat([tone('#6b5038'), tone('#6b5038')]));
+      // An agave in each. They are the house's own and not the garden's: whoever has the house alone before him, in Inspect or inside its ring, has them with it. (Painted as the house is, so they go into its one mesh.)
+      const leaves = createSheet();
+      POTS.forEach(([x, z], i) => agave(leaves, { x, z, s: 0.72, seed: i + 40 }, F + 0.245, 9));
+      const green = new T.Mesh(leaves.geometry(), material('#ffffff', 'paint'));
+      green.name = 'cuy-house-agaves';
+      green.castShadow = green.receiveShadow = green.userData.band = true;
+      g.add(green);
     }
     yield;
     for (const [stock, name, eave] of [[masonry, 'cuy-house-walls', undefined], [roof, 'cuy-house-roof', R.eaves - 0.02], [veranda, 'cuy-house-veranda', V.head - V.drop - 0.04]] as const) {
@@ -455,8 +484,8 @@ export function createCuyHouse(ctx: TownContext) {
       cz = (R.z0 + R.z1) / 2,
       hw = (R.x1 - R.x0) / 2,
       hd = (R.z1 - R.z0) / 2,
-      m = masonry.pen().at(cx, F, cz),
       top = R.eaves - F,
+      m = masonry.pen().lit(roomLight).at(cx, F, cz),
       adobe = tone(W.adobe[0]),
       pale = tone(W.adobe[2]),
       blue = tone(W.blue),
@@ -521,6 +550,20 @@ export function createCuyHouse(ctx: TownContext) {
         plate(p.at(s * (half - 0.015), top - 0.42, out - 0.045), s > 0 ? [[-0.045, 0], [-0.045, 0.3], [-0.3, 0.3], [-0.13, 0.2]] : [[0.045, 0], [0.13, 0.2], [0.3, 0.3], [0.045, 0.3]], -0.01, 0.06, blue, { bevel: 0, back: true });
       }
       block(p, -half - 0.03, half + 0.03, top - 0.12, top - 0.02, out - 0.06, out + 0.02, blue, { bevel: 0.016, hide: '' });
+      lantern(g, material, masonry.pen().lit(roomLight).at(ROOM_LAMP.x, ROOM_LAMP.y - 0.145 * ROOM_LAMP.s, ROOM_LAMP.z), ROOM_LAMP.s);
+    }
+    yield;
+    // What the room is for: at the balcony's rail a small brass telescope on three legs, turned to the pool, and a stool to sit at it.
+    {
+      const [x, z] = [-0.475, hd + 0.16],
+        p = m.at(x, 0.06, z, atan2(C.POOL.x - (C.HOUSE.x + cx + x), C.POOL.z - (C.HOUSE.z + cz + z))),
+        [brass, rim, lens] = [tone(palette.brass), tone(palette.bronze), tone(W.blueDark)];
+      for (const a of [PI / 3, PI, -PI / 3]) tube(p, [[0.02 * sin(a), 0.52, 0.02 * cos(a)], [0.17 * sin(a), -0.02, 0.17 * cos(a)]], 0.035, 5, dark);
+      turned(p, [[0.03, 0.44], [0.052, 0.47], [0.052, 0.53], [0.03, 0.57]], 6, dark);
+      turned(p.at(0, 0.6, 0, 0, PI / 2 + 0.12), [[0, -0.16], [0.038, -0.16, true], [0.038, -0.08, true], [0.056, -0.075, true], [0.06, 0.19], [0.082, 0.28, true], [0.068, 0.28, true], [0, 0.262]], 8, [rim, rim, rim, brass, brass, brass, lens, lens]);
+      const s = m.at(0.1, 0.08, 0.69);
+      turned(s, [[0.1, 0.235], [0.13, 0.25], [0.135, 0.285], [0.115, 0.3], [0, 0.304]], 10, timber);
+      for (let k = 0; k < 3; k++) tube(s, [[0.06 * sin(k * 2.1), 0.25, 0.06 * cos(k * 2.1)], [0.1 * sin(k * 2.1), -0.02, 0.1 * cos(k * 2.1)]], 0.035, 5, dark);
     }
     yield;
     // The roof.
@@ -531,7 +574,8 @@ export function createCuyHouse(ctx: TownContext) {
       r = 0.05,
       boards = tone(W.timberDark);
     block(q, -a + 0.05, a - 0.05, -0.02, t - 0.02, -b + 0.05, b - 0.05, boards, { bevel: 0.02, hide: 'u' });
-    underside(q, -a - 0.012, a + 0.012, t + 0.025, -b - 0.012, b + 0.012, boards);
+    // (Out to the tiles' own edge, or a hairline of sun runs round inside the roof's shadow.)
+    underside(q, -a - 0.02, a + 0.02, t + 0.0285, -b - 0.02, b + 0.02, boards);
     for (const [ry, wide, deep] of [[0, a, b], [PI / 2, b, a], [PI, a, b], [-PI / 2, b, a]] as const) {
       const pitch = atan2(R.rise, deep - (ry % PI ? r : 0));
       tiles(slope(q.at(0, 0, 0, ry), t, deep, pitch), { w0: 2 * wide, w1: ry % PI ? 0.02 : 2 * r, len: hypot(R.rise, deep - (ry % PI ? r : 0)), pitch: 0.26, rows: 4, soft: 2, rise: 0.07, step: 0.034, clay: W.clay, seed: 41 + ry * 3 });

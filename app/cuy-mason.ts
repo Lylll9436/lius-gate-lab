@@ -100,8 +100,8 @@ export class Pen {
     private readonly m: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
     private readonly axis = 0,
     private readonly cut = 0,
-    /** The night's light on what is drawn, by the place it is drawn at (the Stock's frame): aWash's four values. */
-    private readonly light?: (x: number, y: number, z: number) => readonly number[],
+    /** The night's light on what is drawn, by the place it is drawn at and the way it looks there (the Stock's frame): aWash's four values. */
+    private readonly light?: (x: number, y: number, z: number, look: V3) => readonly number[],
   ) {}
   /** A frame at (x, y, z) in this one, turned ry about its upright, then rx about its x, then rz about its z. */
   at(x: number, y: number, z: number, ry = 0, rx = 0, rz = 0): Pen {
@@ -118,7 +118,7 @@ export class Pen {
   grain(axis: 0 | 1 | 2, cut = 0) {
     return new Pen(this.to, this.m, axis, cut, this.light);
   }
-  lit(light: (x: number, y: number, z: number) => readonly number[]) {
+  lit(light: (x: number, y: number, z: number, look: V3) => readonly number[]) {
     return new Pen(this.to, this.m, this.axis, this.cut, light);
   }
   /** A point of this frame in the Stock's. */
@@ -142,7 +142,8 @@ export class Pen {
     s.uv.push(p[g] + this.cut, 1000 + p[(g + 1) % 3] + p[(g + 2) % 3]);
     if (this.light) {
       while (s.wash.length < k * 4) s.wash.push(0);
-      s.wash.push(...this.light(s.pos[k * 3], s.pos[k * 3 + 1], s.pos[k * 3 + 2]));
+      const [x, y, z, a, b, d] = [...s.pos.slice(k * 3), ...s.nor.slice(k * 3)];
+      s.wash.push(...this.light(x, y, z, [a, b, d]));
     }
     return k;
   }
@@ -463,27 +464,23 @@ export function loaf(pen: Pen, sides: number, rows: readonly (readonly [number, 
       if (rows[i + 1][1]) s.index.push(a + 1, b, b + 1);
     }
 }
-/** A cloth: a grid of points (u, v from 0 to 1) in smooth light, `back` its underside too, that much darker. */
-export function cloth(pen: Pen, nu: number, nv: number, at: (u: number, v: number) => V3, c: (u: number, v: number) => RGB, back = 0) {
+/** A cloth: a grid of points (u, v from 0 to 1) in smooth light, its upper side only. What is to throw its shadow wants an underside, well below it (0.05): the shadow is drawn from that, and one in the cloth's own place hatches the cloth. */
+export function cloth(pen: Pen, nu: number, nv: number, at: (u: number, v: number) => V3, c: (u: number, v: number) => RGB) {
   const s = pen.to,
-    e = 1e-3;
-  for (const way of back ? [1, -1] : [1]) {
-    const first = s.count;
-    for (let i = 0; i <= nu; i++)
-      for (let j = 0; j <= nv; j++) {
-        const [u, v] = [i / nu, j / nv],
-          [a, b, p, q] = [at(max(0, u - e), v), at(min(1, u + e), v), at(u, max(0, v - e)), at(u, min(1, v + e))],
-          n = unit(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [q[0] - p[0], q[1] - p[1], q[2] - p[2]]));
-        pen.put(at(u, v), way > 0 ? n : [-n[0], -n[1], -n[2]], way > 0 ? c(u, v) : shade(c(u, v), back));
-      }
-    const w = nv + 1;
-    for (let i = 0; i < nu; i++)
-      for (let j = 0; j < nv; j++) {
-        const a = first + i * w + j;
-        if (way > 0) s.index.push(a, a + w, a + w + 1, a, a + w + 1, a + 1);
-        else s.index.push(a, a + w + 1, a + w, a, a + 1, a + w + 1);
-      }
-  }
+    e = 1e-3,
+    first = s.count,
+    w = nv + 1;
+  for (let i = 0; i <= nu; i++)
+    for (let j = 0; j <= nv; j++) {
+      const [u, v] = [i / nu, j / nv],
+        [a, b, p, q] = [at(max(0, u - e), v), at(min(1, u + e), v), at(u, max(0, v - e)), at(u, min(1, v + e))];
+      pen.put(at(u, v), unit(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [q[0] - p[0], q[1] - p[1], q[2] - p[2]])), c(u, v));
+    }
+  for (let i = 0; i < nu; i++)
+    for (let j = 0; j < nv; j++) {
+      const a = first + i * w + j;
+      s.index.push(a, a + w, a + w + 1, a, a + w + 1, a + 1);
+    }
 }
 
 /** A long leaf with a body: from its foot through its stations (a place, its half width) to its tip, a broad face over a keel, soft across; `c` its colour, deeper at the foot. */

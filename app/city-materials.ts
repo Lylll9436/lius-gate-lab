@@ -455,7 +455,8 @@ diffuseColor.rgb*=mix(1.,tone,grate*(.5+.5*near));groundIron=max(groundIron,grat
  * The paving: the buff blister slabs of the dropped crossings (their uv is 1000 + world x, z from
  * the slabs' corner), the plaza's granite in rings round the gate (a touch cooler than the
  * sandstone pavements, each flag's tone a little its own) with its band of darker setts
- * (plan.PLAZA_PAVING), and everywhere else the offset flags. The blisters are domes on a 0.06 grid
+ * (plan.PLAZA_PAVING), and everywhere else the offset flags, by the compass or, where a floor turns
+ * its own to a building or a gate, by its uv (-1000 + across, along). The blisters are domes on a 0.06 grid
  * (tilting the normal), the slabs 0.24 square. Derivatives are taken before the branches, and of
  * the flags' place before every other row is shifted: where the shift falls in a pixel they are
  * half a flag, and the joint between two rows would come out in dashes.
@@ -464,7 +465,7 @@ const PAVING = () => {
   const { rim, setts, coping, ring, flag, sett, settRows } = PLAZA_PAVING,
     rowWidth = (rim - setts) / settRows,
     inner = Math.round(coping / ring);
-  return `vec2 tq=vGroundP.xz/.9,fj=fwidth(tq);tq.x+=.5*step(1.,mod(floor(tq.y),2.));float pr=length(vGroundP.xz);
+  return `vec2 tq=(vGroundUV.x<-500.?vGroundUV+vec2(1000.,0.):vGroundP.xz)/.9,fj=fwidth(tq);tq.x+=.5*step(1.,mod(floor(tq.y),2.));float pr=length(vGroundP.xz);
 if(vGroundUV.x>500.){vec2 t=vec2(vGroundUV.x-1000.,vGroundUV.y);vec2 c=fract(t/.06)-.5;float rr=length(c)*.06;
 float studNear=1.-smoothstep(.011,.02,fw),stud=1.-smoothstep(.017-fw*.7,.017+fw*.7,rr);
 vec2 jf=abs(fract(t/.24+.5)-.5)*.24;float sj=1.-smoothstep(0.,.012+fw,min(jf.x,jf.y));
