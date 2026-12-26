@@ -848,7 +848,7 @@ for (const [a, safe] of [
   ['<a href="mailto:someone@example.org">', true],
 ])
   assert.equal(unsafeOutbound(a).length === 0, safe, 'The outbound-link rule reads ' + a);
-const { SiteFooter, chapterMeta, onReadingPage } = await import(
+const { Masthead, SiteFooter, chapterMeta, onReadingPage } = await import(
   pathToFileURL(path.join(output, 'site-chrome.mjs')).href
 );
 const { Chapters } = await import(
@@ -1526,6 +1526,35 @@ const find = (node, match, open = [], out = []) => {
     /if\(next\.mode==='city'\)\{[^}]*setPick\(\(count\)=>count\+1\);\}/.test((await fs.readFile(path.join(root, 'app/page.tsx'), 'utf8')).replace(/\s+/g, '')),
     'A place opened in the city no longer counts as a pick (app/page.tsx, applyView).',
   );
+}
+// What a screen reader hears of the page's frame. The masthead's mode button has the name it shows, at
+// every width: on a phone its words are hidden (globals.css, up to 520 px), and it read "button,
+// pressed" and nothing more. It names the view it goes to, so it says no state beside it. And the map,
+// one image to a screen reader, is named in the page's language (its canvas comes with an English name).
+{
+  for (const locale of ['en', 'zh'])
+    for (const [mode, words] of [
+      ['city', { en: 'Reading view', zh: '阅读视图' }],
+      ['reading', { en: 'City view', zh: '小城视图' }],
+    ]) {
+      const html = renderToStaticMarkup(
+          React.createElement(Masthead, { locale, mode, active: 'overview', onNavigate() {}, onToggleMode() {}, onToggleLocale() {} }),
+        ),
+        button = elementsOf(html).find((e) => e.name === 'button' && e.classes.includes('mode-switch'));
+      assert(
+        button?.attrs['aria-label'] === words[locale] && textIn(html, button) === words[locale] && !('aria-pressed' in button.attrs),
+        'The masthead’s mode button (' + mode + ', ' + locale + ') is not named "' + words[locale] + '" at every width, or reads out a state that is not its name’s.',
+      );
+    }
+  const canvas = {},
+    mount = { current: { querySelector: (selector) => (selector === 'canvas' ? { setAttribute: (name, value) => void (canvas[name] = value) } : null) } };
+  for (const [locale, named] of [
+    ['zh', (label) => label.startsWith('刘家门：')],
+    ['en', (label) => label.startsWith('LIU’S GATE: ') && !/[㐀-鿿]/.test(label)],
+  ]) {
+    stageIn({ locale }, mount);
+    assert(named(canvas['aria-label'] ?? ''), 'The map is not named in the page’s language (' + locale + '): ' + canvas['aria-label']);
+  }
 }
 // The reading page's one way to each neighbour: a compact Neighbours card at the end of About (the
 // Town Hall's chapter), after its own sections and before the building's note, one for each in their
