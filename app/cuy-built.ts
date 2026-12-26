@@ -111,34 +111,44 @@ function levelTo(lx: number, lz: number, a: number, from: number, to: number) {
 export function createCuyBuilt(ctx: TownContext) {
   const { material } = ctx;
 
-  /** One board across a frame, its walk on y 0: `half` its half length, `wide` along the way, its grain its own. */
-  function board(p: Pen, half: number, thick: number, wide: number, c: RGB, cut: number) {
+  /** One board across a frame, its walk on y 0: `half` its half length, its two long edges at `near` and `far` along the way (at its left end, at its right: it narrows inside a bend), its grain its own. */
+  function board(p: Pen, half: number, thick: number, near: P2, far: P2, c: RGB, cut: number) {
     const q = p.grain(0, cut * 7.3),
-      [e, w] = [0.013, wide / 2],
+      e = 0.013,
       side = shade(c, 0.72);
-    q.face([[-half, 0, w - e], [half, 0, w - e], [half, 0, -w + e], [-half, 0, -w + e]], [0, 1, 0], c);
-    for (const s of [-1, 1]) {
-      q.face([[-half, 0, s * (w - e)], [half, 0, s * (w - e)], [half, -e * 1.4, s * w], [-half, -e * 1.4, s * w]], [[0, 1, 0], [0, 1, 0], [0, 0.3, s], [0, 0.3, s]], [c, c, side, side]);
-      q.face([[s * half, 0, -w + e], [s * half, 0, w - e], [s * half, -thick, w - e], [s * half, -thick, -w + e]], [s, 0, 0], [shade(c, 1.04), shade(c, 1.04), side, side]);
-    }
+    q.face([[-half, 0, far[0] - e], [half, 0, far[1] - e], [half, 0, near[1] + e], [-half, 0, near[0] + e]], [0, 1, 0], c);
+    for (const [s, [l, r]] of [[-1, near], [1, far]] as const) q.face([[-half, 0, l - s * e], [half, 0, r - s * e], [half, -e * 1.4, r], [-half, -e * 1.4, l]], [[0, 1, 0], [0, 1, 0], [0, 0.3, s], [0, 0.3, s]], [c, c, side, side]);
+    for (const [s, k] of [[-1, 0], [1, 1]] as const) q.face([[s * half, 0, near[k] + e], [s * half, 0, far[k] - e], [s * half, -thick, far[k] - e], [s * half, -thick, near[k] + e]], [s, 0, 0], [shade(c, 1.04), shade(c, 1.04), side, side]);
   }
   /** Boards laid across a line (or a stretch of it, `span`), `pitch` apart, `half` wide either side (or as the place says), their walk at `y` (by the share of the way and the place), where `keep` lets them; over open water in so many lengths (`lids`) their underside, and close under the walk a dark bed: what shows between two of them in place of thin lines of bright water, or of the bank they come down to. */
   function boards(p: Pen, line: XZ[], half: number | ((x: number, z: number) => number), y: (t: number, x: number, z: number) => number, o: { pitch: number; thick?: number; tones: string[]; seed: number; span?: P2; lids?: number[]; lip?: number; keep?: (x: number, z: number) => boolean }) {
     const L = C.lengthOf(line),
       [from, to] = o.span ?? [0, 1],
       n = max(2, Math.round(((to - from) * L) / o.pitch)),
-      wide = ((to - from) * L) / n - 0.012;
+      // The place and the way there over a board's own reach, so boards fan round a bend instead of turning by one short segment.
+      cross = (t: number) => {
+        const { x, z } = onLine(line, t),
+          [a, b] = [onLine(line, max(0, t - 0.22 / L)), onLine(line, min(1, t + 0.22 / L))];
+        return { x, z, ry: atan2(b.x - a.x, b.z - a.z), climb: atan2(y(min(1, t + 0.22 / L), b.x, b.z) - y(max(0, t - 0.22 / L), a.x, a.z), hypot(b.x - a.x, b.z - a.z)) };
+      };
     for (let i = 0; i < n; i++) {
       const t = from + ((to - from) * (i + 0.5)) / n,
-        { x, z } = onLine(line, t);
+        { x, z, ry, climb } = cross(t);
       if (o.keep && !o.keep(x, z)) continue;
-      // The way over a board's own reach, so boards fan round a bend instead of turning by one short segment.
-      const [a, b] = [onLine(line, max(0, t - 0.22 / L)), onLine(line, min(1, t + 0.22 / L))],
-        run = hypot(b.x - a.x, b.z - a.z),
-        climb = typeof half === 'number' ? atan2(y(min(1, t + 0.22 / L), b.x, b.z) - y(max(0, t - 0.22 / L), a.x, a.z), run) : 0,
-        h = (typeof half === 'number' ? half : half(x, z)) * (0.985 + 0.03 * hash(o.seed + i * 5.9)),
-        c = tone(o.tones[Math.floor(hash(o.seed * 3.1 + i * 7.7) * o.tones.length)], 0.95 + 0.1 * hash(o.seed + i * 3.3));
-      board(p.at(x, y(t, x, z), z, atan2(b.x - a.x, b.z - a.z), -climb), h, o.thick ?? 0.08, wide, c, o.seed + i);
+      const h = (typeof half === 'number' ? half : half(x, z)) * (0.985 + 0.03 * hash(o.seed + i * 5.9)),
+        c = tone(o.tones[Math.floor(hash(o.seed * 3.1 + i * 7.7) * o.tones.length)], 0.95 + 0.1 * hash(o.seed + i * 3.3)),
+        // Its joints with its neighbours, each one line across the way that both keep to, or two boards would lie in one place inside a bend.
+        joint = (k: number, gap: number): P2 => {
+          const q = cross(from + ((to - from) * k) / n),
+            [dx, dz] = [q.x - x, q.z - z],
+            [u, w] = [dx * cos(ry) - dz * sin(ry), dx * sin(ry) + dz * cos(ry)],
+            lean = Math.tan(q.ry - ry);
+          return [w + (h + u) * lean + gap, w - (h - u) * lean + gap];
+        },
+        [near, far] = [joint(i, 0.006), joint(i + 1, -0.006)];
+      // (Round a corner tighter than the way is wide the inner ends stay a thumb wide.)
+      for (const k of [0, 1]) if (far[k] - near[k] < 0.035) [near[k], far[k]] = [(near[k] + far[k]) / 2 - 0.0175, (near[k] + far[k]) / 2 + 0.0175];
+      board(p.at(x, y(t, x, z), z, ry, typeof half === 'number' ? -climb : 0), h, o.thick ?? 0.08, near, far, c, o.seed + i);
     }
     const edge = (o.lids ?? []).map((t) => {
       const { x, z } = onLine(line, t),

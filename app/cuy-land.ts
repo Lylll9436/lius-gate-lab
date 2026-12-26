@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { SurfaceKind } from './city-materials';
 import * as C from './cuy-plan';
 import type { Field, XZ } from './cuy-plan';
-import { FOREST_SHADE } from './cuy-plants';
+import { FOREST_SHADE, lomaDrift } from './cuy-plants';
 import { finish, palette, hash, noise2, WATER, type Steps, type TownContext } from './town-shared';
 import { SHORE_PROFILE, addShallowsSteps, shoreHeight, type SeaRing } from './town-ground';
 import { hullRing, type TropicIsland } from './town-tropic';
@@ -28,6 +28,7 @@ export const CUY_LOOK = {
   forestDeep: '#66763d',
   desert: ['#dfc79c', '#e8d4ad'],
   ripple: ['#f2e4c6', '#cbae82'],
+  loma: '#87a34f',
   plaza: '#cfc6b5',
   kerb: '#a9a090',
   shell: '#f3eadb',
@@ -1086,6 +1087,26 @@ export function createCuyLand(ctx: TownContext) {
       yield;
     }
   }
+  /** The green of the lomas under their flowers: the desert greened along the drift, fading to its own tone all round. */
+  function lomas(sand: Sheet) {
+    const base = CUY_GROUND.desert,
+      leaf = rgb(L.loma),
+      rows = 14,
+      e = 0.2;
+    sand.skin(
+      Array.from({ length: rows + 1 }, (_, i) => {
+        const { q, full } = lomaDrift(i / rows),
+          [a, b] = [lomaDrift((i - 0.5) / rows).q, lomaDrift((i + 0.5) / rows).q],
+          l = hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        return ([[-1, 0], [-0.5, 0.9], [0.45, 0.9], [1, 0]] as const).map(([side, lush]) => {
+          const d = side * (0.05 + 0.62 * full * (0.8 + 0.4 * hash(i * 7.3 + side * 3.1))),
+            x = q[0] - ((b[1] - a[1]) / l) * d,
+            z = q[1] + ((b[0] - a[0]) / l) * d;
+          return sand.at(x, C.dome(x, z) + (lush ? 0.016 : 0.004), z, (C.dome(x - e, z) - C.dome(x + e, z)) / (2 * e), 1, (C.dome(x, z - e) - C.dome(x, z + e)) / (2 * e), mix(base(x, z), leaf, lush * full));
+        });
+      }),
+    );
+  }
 
   /* ---- walls and rocks ---- */
   function* walls(stone: Sheet, line: { north: Stop[]; south: Stop[] }): Steps {
@@ -1164,8 +1185,8 @@ export function createCuyLand(ctx: TownContext) {
     const P = C.poolPoint;
     for (const [a, o, s, seed, sq] of [
       [-3.05, 0.5, 1.15, 51, 0.86], [-2.5, 1.4, 0.82, 53, 0.62], [-3.5, -0.35, 0.62, 55, 0.62], [-1.86, 1.8, 0.46, 57, 0.6],
-      [-0.95, 2.0, 1.12, 59, 0.7], [-0.12, 1.92, 0.66, 61, 0.56], [0.68, 1.9, 0.92, 63, 0.76],
-      [2.86, 0.4, 1.05, 67, 0.78], [2.62, -0.52, 0.56, 69, 0.6], [3.3, 1.2, 0.5, 71, 0.6],
+      [-0.95, 2.0, 1.12, 59, 0.7], [0.12, 1.96, 0.7, 61, 0.56], [1.14, 1.8, 1.04, 63, 0.74],
+      [2.86, 0.4, 1.05, 67, 0.78], [2.62, -0.52, 0.56, 69, 0.6], [2.86, 1.2, 0.66, 71, 0.56],
       [-2.35, -1.45, 0.44, 76, 0.5], [1.5, -1.5, 0.52, 78, 0.55],
     ] as const) {
       const [x, z] = P(a, o);
@@ -1288,6 +1309,7 @@ export function createCuyLand(ctx: TownContext) {
     inlay(stone);
     yield;
     yield* ripples(sand);
+    lomas(sand);
     yield* walls(built, line);
     yield;
     yield* rocks(built, [...rockList(), ...wallEnds(line)]);

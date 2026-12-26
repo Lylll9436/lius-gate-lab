@@ -28,7 +28,7 @@ export const PLANT_LOOK = {
   leaf: '#42773f', leafLit: '#78a654', leafFoot: '#223f26', paddle: '#5f9046', paddleLit: '#a3bf62', bract: '#b9604c', bractTip: '#d9a857',
   totora: '#7f9c55', totoraTip: '#cbc67c', totoraHead: '#a9794c',
   cushion: '#8bab58', cushion2: '#98b664', cushionLit: '#c3d389', cushionUnder: '#55703c', cushionBloom: '#efe0d6', cushionBloom2: '#d99a92',
-  amancay: '#dba41c', amancayHeart: '#f4cf58', nolana: '#9a89c4', nolanaHeart: '#e4dcee', lomaLeaf: '#87a34f', lomaFoot: '#5f7a3a', sand: '#e3cda4',
+  amancay: '#dba41c', amancayHeart: '#f4cf58', nolana: '#9a89c4', nolanaHeart: '#e4dcee', lomaLeaf: '#87a34f', lomaFoot: '#5f7a3a',
 };
 type Name = keyof typeof PLANT_LOOK;
 const P = (name: Name) => toneOf(PLANT_LOOK[name]);
@@ -527,35 +527,17 @@ export function totora(S: Sheet, s: Spot, y: number) {
   }
 }
 let drift: C.XZ[] | undefined;
-/** The way along the lomas' line, `u` of it: the place, and how full the drift is there. */
-const driftAt = (u: number) => {
+/** The way along the lomas' line, `u` of it: the place, and how full the drift is there (the land greens the sand under it: cuy-land's lomas). */
+export const lomaDrift = (u: number) => {
   const line = (drift ??= C.spline(PLANTING.lomas.line, 0.1)),
     t = Math.min(1, Math.max(0, u));
   return { q: line[Math.round(t * (line.length - 1))], full: Math.max(0, Math.sin(Math.PI * Math.min(1, t * 1.05))) ** 0.8 };
 };
-/** The green under the drift: one soft-edged ribbon along its line, leaf-green within and the sand's own tone at its rim. */
-export function lomaGround(S: Sheet, ground: Ground) {
-  const n = 11;
-  let last: number[] = [];
-  for (let i = 0; i <= n; i++) {
-    const { q, full } = driftAt(i / n),
-      [a, b] = [driftAt((i - 0.5) / n).q, driftAt((i + 0.5) / n).q],
-      l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-      row = [-1, -0.5, 0.45, 1].map((side) => {
-        const d = side * (0.05 + 0.6 * full * (0.8 + 0.4 * hash(i * 7.3 + side * 3.1))),
-          x = q[0] - ((b[1] - a[1]) / l) * d,
-          z = q[1] + ((b[0] - a[0]) / l) * d;
-        return S.corner([x, ground(x, z) + 0.022, z], [0, 1, 0], blend(P('sand'), P('lomaLeaf'), Math.abs(side) === 1 ? 0 : 0.9 * full));
-      });
-    if (i) joinRows(S, last, row);
-    last = row;
-  }
-}
 /** One amancay of it: a few strap leaves and an open golden flower or two, thick in the drift's middle and single at its ends. */
 export function loma(S: Sheet, i: number, ground: Ground) {
   const L = PLANTING.lomas,
     h = (n: number) => hash(i * 17.3 + n * 3.7),
-    { q, full } = driftAt((i + 0.5) / L.count),
+    { q, full } = lomaDrift((i + 0.5) / L.count),
     x = q[0] + (h(1) - 0.5) * 0.35,
     z = q[1] + (((i * 0.618) % 1) * 2 - 1 + 0.3 * (h(2) - 0.5)) * L.wide * full,
     y = ground(x, z),
@@ -615,7 +597,6 @@ export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground, pot
   yield* grow(N.agave, 3, (s) => agave(low, s, y(s)));
   yield* grow(pots, 2, (p, i) => agave(low, { x: p.x, z: p.z, s: 0.72, seed: i + 40 }, p.y, 9));
   yield* grow(N.totora, 2, (s) => totora(low, s, Math.min(y(s), 0.05)));
-  lomaGround(bloom, ground);
   yield* grow(Array.from({ length: N.lomas.count }), 14, (_, i) => loma(bloom, i, ground));
   for (const [name, S, kind, shadow] of [['cuy-wood', wood, 'bark', true], ['cuy-crowns', crowns, 'foliage', true], ['cuy-low', low, 'foliage', true], ['cuy-bloom', bloom, 'foliage', false]] as [string, Sheet, SurfaceKind, boolean][]) {
     const m = new T.Mesh(S.geometry(), ctx.material('#ffffff', kind));
