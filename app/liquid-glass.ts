@@ -153,7 +153,8 @@ export function installLiquidGlass(selector: string) {
       key = `${w}x${h}r${r}b${bezel}`;
     if (applied.get(el)?.key === key) return;
     const url = await lensMap(w, h, r, bezel);
-    if (!alive || !el.isConnected) return;
+    // (Another size by now has its own lens, there already or on its way.)
+    if (!alive || !el.isConnected || el.offsetWidth !== w || el.offsetHeight !== h) return;
     const filter = document.createElementNS(SVG, 'filter');
     const id = `lens-${++serial}`; // a new id per size: filters are cached by id
     filter.setAttribute('id', id);

@@ -4773,6 +4773,17 @@ const laneD3 = {};
       /focusedIds = \[id\];[\s\S]*fitFocused\(\);/.test(selectSource),
     'Selecting the airport no longer fits its island and causeway (beside the panel where it really starts, and nothing else by it).',
   );
+  // The chapters are laid out one after the other as the page opens. A key pressed before the last of
+  // them is there (End, above all) finds them all, and what is under the reading line is looked at anew
+  // as they come.
+  assert(
+    holds(
+      await fs.readFile(path.join(root, 'app/page.tsx'), 'utf8'),
+      "const whole = () => setLaid(chapterMeta.length);\n    window.addEventListener('keydown', whole);",
+      '}, [mode, wide, laid]);',
+    ),
+    'A key pressed while the page is still laying out its chapters no longer finds them all, or the chapter under the reading line is not looked at again as they come.',
+  );
   // The reading page tells the scene where its panel really starts, measured, as it frames a
   // chapter beside it and again when the window is resized there; City mode's file passes none (an
   // edge of 1), but where its free band ends below, the sheet's or the bars' top (fileFrame's foot),

@@ -1315,6 +1315,9 @@ body:has(.mode-explore),
 }
 .record-image {
   width: 100%;
+  /* Its place before it loads, which the page may only do as it glides by: news photos are 3:2 (one that
+     isn't takes its own shape as it comes). */
+  aspect-ratio: auto 3 / 2;
   border-radius: 14px;
   margin: 10px 0 18px;
 }

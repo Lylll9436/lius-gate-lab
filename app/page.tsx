@@ -219,7 +219,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     [directory, setDirectory] = useState(false),
     [hovered, setHovered] = useState<HoverTarget>(null),
     [wide, setWide] = useState(true),
-    // The chapters laid out so far (chaptersAtFirst): all of them within the first tenth of a second.
+    // The chapters laid out so far (chaptersAtFirst): all of them 0.2 s after the first text (0.5 s on a computer four times slower).
     [laid, setLaid] = useState(() => (opening ? chaptersAtFirst() : chapterMeta.length));
   const sky = useGlasgowSky(),
     night = effectiveNight(sky, skyMode);
@@ -245,6 +245,12 @@ export default function Home({ opening = false }: { opening?: boolean }) {
       window.clearTimeout(timer);
     };
   }, [laid]);
+  // (A key pressed before that finds the page whole: End goes to the end of it, not of what is there.)
+  useEffect(() => {
+    const whole = () => setLaid(chapterMeta.length);
+    window.addEventListener('keydown', whole);
+    return () => window.removeEventListener('keydown', whole);
+  }, []);
   useEffect(() => {
     viewRef.current = view;
     wideRef.current = wide;
@@ -690,7 +696,8 @@ export default function Home({ opening = false }: { opening?: boolean }) {
       window.clearTimeout(expiry);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [mode, wide]);
+    // (`laid`: a chapter that comes in under the reading line is the one being read.)
+  }, [mode, wide, laid]);
   // The masthead follows the active chapter at once; the camera waits until the reading
   // position has rested on a chapter, so a flick through the page turns it once.
   const shot = ending ? READ_END : active;

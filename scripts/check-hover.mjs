@@ -547,10 +547,17 @@ assert(
     observed = new Set(),
     filters = [],
     frames = [];
-  let mutated = () => {};
+  let mutated = () => {},
+    resized = () => {},
+    decoded = Promise.resolve();
   const svgNode = () => ({
-    setAttribute() {},
-    appendChild() {},
+    nodes: [],
+    setAttribute(name, value) {
+      this[name] = value;
+    },
+    appendChild(node) {
+      this.nodes.push(node);
+    },
     remove() {
       this.removed = true;
     },
@@ -565,7 +572,8 @@ assert(
   const page = [chip()];
   runInNewContext(compile(await fs.readFile(path.join(root, 'app/liquid-glass.ts'), 'utf8')), {
     exports: glass,
-    window: { setTimeout },
+    // (The pause before a resized panel gets its new lens, cut short.)
+    window: { setTimeout: (then) => setTimeout(() => then()) },
     navigator: { userAgentData: { brands: [{ brand: 'Chromium' }] } },
     matchMedia: () => ({ matches: false }),
     document: {
@@ -582,6 +590,9 @@ assert(
       querySelectorAll: () => page.filter((el) => el.isConnected),
     },
     ResizeObserver: class {
+      constructor(callback) {
+        resized = callback;
+      }
       observe(el) {
         observed.add(el);
       }
@@ -609,7 +620,7 @@ assert(
     },
     Image: class {
       decode() {
-        return Promise.resolve();
+        return decoded;
       }
     },
     setTimeout,
@@ -638,6 +649,23 @@ assert(
     1,
     'Only the chip on the page keeps a lens filter.',
   );
+  // A panel that has its old size back before the lens of the size in between is there keeps its own.
+  const panel = page.at(-1),
+    lensWidths = () => filters.filter((f) => !f.removed).map((f) => f.nodes[0].width);
+  let decode = () => {};
+  decoded = new Promise((resolve) => (decode = resolve));
+  for (const width of [90, 120]) {
+    panel.offsetWidth = width;
+    resized([{ target: panel }]);
+    await settle();
+  }
+  decode();
+  await settle();
+  assert.deepEqual(lensWidths(), ['120'], 'A panel 120 px wide wears the lens of another width: one drawn for a size it no longer had when it came.');
+  panel.offsetWidth = 90;
+  resized([{ target: panel }]);
+  await settle();
+  assert.deepEqual(lensWidths(), ['90'], 'A panel that has changed its size did not get the lens of its new one.');
   stopGlass();
 }
 // The ring a hover or a selection draws (app/city-ink.ts) is a one-pixel line round a mask of the
