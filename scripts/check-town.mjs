@@ -12778,6 +12778,28 @@ let cuyReport = '';
       assert(Math.abs(heightAt(i - 6) - heightAt(j + 6)) <= 0.2, `A bridge runs from ${heightAt(i - 6).toFixed(2)} to ${heightAt(j + 6).toFixed(2)}.`);
       for (const [a, b] of [[i - 14, i - 4], [j + 4, j + 14]]) assert(Math.abs(heightAt(a) - heightAt(b)) <= 0.05, 'A walk does not come level to its bridge.');
     }
+    // And it meets each of them square and whole: the corners of the last board within 0.1 of the walk's edges, its line
+    // over the half unit before it within 5 degrees of the bridge's. The rule refuses the Costa's walk as it first
+    // came to the west bridge, 39 degrees off, a third of the last board on the grass.
+    const B = C.BRIDGES,
+      [west, east] = B.spans,
+      joint = (phi, way, line, walk) => {
+        const [x, z] = C.polar(phi, B.r),
+          b = C.AXIS + Math.PI - phi,
+          [ox, oz] = [-way * Math.cos(b), way * Math.sin(b)],
+          before = along(line, 0.05).filter((p) => ((u) => u > 0 && u < 0.5)((p.x - x) * ox + (p.z - z) * oz) && Math.hypot(p.x - x, p.z - z) < 1);
+        return {
+          off: Math.max(...[-1, 1].map((s) => Math.abs(walk(x + s * B.half * Math.sin(b), z + s * B.half * Math.cos(b))))),
+          turned: (Math.max(...before.map((p) => Math.acos(Math.min(1, Math.abs(p.dx * ox + p.dz * oz))))) * 180) / Math.PI,
+        };
+      },
+      square = ({ off, turned }) => off <= 0.1 && turned <= 5,
+      first = C.spline([[-6.2, 3.85], [-7.75, 2.85], [-8.45, 1.1], [-8.3, -0.75], costa.at(-1)]);
+    for (const [name, ...at] of [['Costa\'s walk to the west bridge', west.from, -1, costa, C.costaWalk], ['crest walk to the west bridge', west.to, 1, sierra, C.sierraWalk], ['crest walk to the east bridge', east.from, -1, sierra, C.sierraWalk], ['boardwalk to the east bridge', east.to, 1, selva, C.selvaWalk]]) {
+      const j = joint(...at);
+      assert(square(j), `The ${name} comes ${j.turned.toFixed(1)} degrees off its line, a corner of the last board ${j.off.toFixed(2)} off the walk's edge.`);
+    }
+    assert(!square(joint(west.from, -1, first, C.stroke(first, C.WALK.half))), 'The rule for the bridges\' feet does not refuse the walk that came to one askew.');
     // The lamps' stone feet (0.3 square, each turned as cuy-built turns it) stand whole on a walk or whole
     // beside one, never across its edge, and 0.1 clear of the forest's boards, whose ends are cut unevenly;
     // and near enough to a walk for their pools (1.15) to lie on it.

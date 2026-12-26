@@ -224,7 +224,8 @@ export function shoreWidth(x: number, z: number) {
 export const WALK = { half: 0.5, main: 0.65 };
 /** The loop: from the plaza's west rim past the house and the pool, over the west channel, along the Sierra behind the cuys' town, over the east channel, through the forest and back to the plaza's east rim. */
 export const LOOP: Record<'costa' | 'sierra' | 'selva', XZ[]> = {
-  costa: spline([[-0.9, 2.0], [-2.1, 3.4], [-4.1, 3.92], [-6.2, 3.85], [-7.75, 2.85], [-8.45, 1.1], [-8.3, -0.75], polar(-0.8, 8.3)]),
+  // (Its last bend is an easy one and done before the west bridge, whose foot it meets square, in its middle.)
+  costa: spline([[-0.9, 2.0], [-2.1, 3.4], [-4.1, 3.92], [-6.2, 3.85], [-7.75, 2.75], [-8.21, 1.2], [-7.62, -0.75], polar(-0.8, 8.3)]),
   sierra: spline([polar(-0.8, 8.3), polar(-0.6, 8.3), polar(-0.35, 8.3), polar(-0.1, 8.3), polar(0.15, 8.3), polar(0.4, 8.3), polar(0.65, 8.3), polar(0.95, 8.3), polar(1.2, 8.3)]),
   selva: spline([polar(1.2, 8.3), [7.2, -4.35], [8.0, -2.4], [8.1, -0.45], [7.45, 1.2], [6.1, 2.05], [4.4, 2.05], [2.6, 1.35]]),
 };
