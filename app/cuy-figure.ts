@@ -87,10 +87,11 @@ function matiasFloor(x: number, z: number) {
 /* ------------------------------------------------------------------ */
 /**
  * His seat, the crest walk's bench (cuy-zoo's, at KEEPER.bass): its top `height` over the ground it stands
- * on, from `back` behind his seated root to `front` ahead of it. It must be at least `long` long about him
- * (his bass lies along it), with nothing on it or before it.
+ * on, from `back` behind its middle line to `front` ahead of it. It must be at least `long` long about him
+ * (his bass lies along it), with nothing on it or before it. He sits `ahead` of the middle line, so that his
+ * shins hang clear of its front edge.
  */
-const MATIAS_SEAT = { height: 0.46, back: -0.205, front: 0.135, long: 1.1 };
+const MATIAS_SEAT = { height: 0.46, back: -0.21, front: 0.14, long: 1.1, ahead: 0.05 };
 /**
  * What stands on or by the loop's own line, over what the plan holds of it: the house's veranda (how far its
  * posts' feet come out from its east wall) and its doorstep (out from its south wall); the bench before the
@@ -199,7 +200,8 @@ function* siteSteps(): Steps<MatiasSite> {
     [bx, bz] = K.bass.at,
     bench = C.toPolar(bx, bz),
     inner = C.SIERRA.r2,
-    seat = { x: bx, z: bz, heading: K.bass.ry, top: groundAt(...at(bx, bz, K.bass.ry, (MATIAS_SEAT.back + MATIAS_SEAT.front) / 2)) + MATIAS_SEAT.height },
+    [sx, sz] = at(bx, bz, K.bass.ry, MATIAS_SEAT.ahead),
+    seat = { x: sx, z: sz, heading: K.bass.ry, top: groundAt(...at(bx, bz, K.bass.ry, (MATIAS_SEAT.back + MATIAS_SEAT.front) / 2)) + MATIAS_SEAT.height },
     // Before the bench, square to it, in his lane there; he comes to it and leaves it going east.
     before = at(bx, bz, K.bass.ry, bench.r - (inner + W.bench)),
     east = K.bass.ry + PI / 2,
@@ -427,19 +429,94 @@ function kneeling(j: FigureJoints, p: number) {
   leg(j, 1, left.a * into, left.k * into, 0, 0.05 * e);
   return right.lift;
 }
+/** A value that goes through `knots` (each a time, its value then and how fast it goes), as smoothly as it can between them. */
+function through(knots: readonly V3[], t: number) {
+  let i = 0;
+  while (i < knots.length - 2 && t > knots[i + 1][0]) i++;
+  const [t0, a, va] = knots[i],
+    [t1, b, vb] = knots[i + 1],
+    h = t1 - t0,
+    u = T.MathUtils.clamp((t - t0) / h, 0, 1);
+  return a + u * (h * va + u * (3 * (b - a) - h * (2 * va + vb) + u * (2 * (a - b) + h * (va + vb))));
+}
+/** Up from 0 to 1 at `b` and down again, from `a` to `c`. */
+const bump = (t: number, a: number, b: number, c: number) => smooth(t, a, b) * (1 - smooth(t, b, c));
 /**
- * Up onto the bench and down again (`p` from standing before it to seated): his thighs come up and his shins
- * hang; he dips, hops up over the bench's edge and back onto it, and settles. Returns his root's height over
- * where he stood, `up` its height seated.
+ * Up onto the bench and down off it, each a way of its own, in seconds from its start (`long` in all).
+ * Up: he sinks back with his soles flat (`knee`, how far his thighs go back over his shins), pushes off his toes
+ * (from `push` to `off`) and hops up and back over the bench's edge, his thighs coming up; he lands on it
+ * (`lands`), and his trunk and his shins take up what is left of it. Down: he slides out to the bench's edge,
+ * lets his legs down, drops off it and lands feet first (`lands`, his knees at `give`), sinks over them, lowest
+ * at `low`, and stands up.
  */
-const HOP = { dip: 0.62, over: 0.022, knees: [PI / 2 - 0.02, PI / 2 - 0.34] as [number, number], back: (p: number) => smooth(p, 0.2, 0.86) };
-function hopping(j: FigureJoints, p: number, up: number) {
-  const fold = smooth(p, 0.2, 0.72),
-    rise = smooth(p, 0.16, 0.6),
-    // (The crouch bends hip and knee together, his soles flat on the ground.)
-    bend = HOP.dip * sin(PI * smooth(p, 0, 0.3)) * (1 - smooth(p, 0.16, 0.34));
-  for (const i of [0, 1] as const) leg(j, i, mix(-bend * 0.52, -PI / 2, fold), mix(bend, HOP.knees[i], fold), 0, (i ? 1 : -1) * 0.07 * fold);
-  return mix(legLong(-bend * 0.52, bend) - HIP, up + HOP.over, rise) - HOP.over * smooth(p, 0.62, 0.95);
+const HOP = {
+  long: 1.4,
+  knees: [PI / 2 - 0.1, PI / 2 - 0.36] as [number, number],
+  knee: 0.92,
+  up: { down: 0.24, push: 0.27, off: 0.37, lands: 0.79 },
+  down: { edge: 0.4, off: 0.46, give: 0.42, lands: 0.76, low: 0.88 },
+};
+/** Sunk back over his flat soles, his thighs `k` back over his shins: how far back his root goes, and how far down. */
+const squat = (k: number) => ({ k, back: THIGH * sin(k), lift: THIGH * (cos(k) - 1) });
+/**
+ * Where his root is, `p` of the way up onto the bench (or, `down` of 1, of the way he has still to go down): how
+ * far back of where he stands and how high over it (`far` and `up` his seat's), and how far he is sunk over his soles.
+ */
+function hopAt(p: number, down: number, up: number, far: number): { t: number; k: number; back: number; lift: number } {
+  const t = (down ? 1 - p : p) * HOP.long;
+  if (down) {
+    const { edge, off, give, lands, low } = HOP.down,
+      rim = far - (MATIAS_SEAT.front - MATIAS_SEAT.ahead) / S,
+      meets = squat(give),
+      // (A fall takes as long as it takes: how fast he is when his feet are there.)
+      fast = (2 * (meets.lift - up)) / (lands - off);
+    if (t < lands)
+      return {
+        t,
+        k: give,
+        back: through([[0, far, 0], [edge, rim, -0.35], [off, rim - 0.035, -0.6], [lands, meets.back, -0.1]], t),
+        lift: through([[0, up, 0], [off, up, 0], [lands, meets.lift, fast]], t),
+      };
+    // (His knees take it: he slows as they give, and stands up from there.)
+    const sinks = through([[lands, meets.lift, fast], [low, squat(HOP.knee).lift, 0]], t);
+    return { t, ...squat(t < low ? Math.acos(1 + sinks / THIGH) : HOP.knee * (1 - smooth(t, low + 0.03, 1.32))) };
+  }
+  const { down: sunk, push, off, lands } = HOP.up,
+    crouch = squat(HOP.knee * smooth(t, 0, sunk)),
+    { k, back, lift } = crouch;
+  if (t < push) return { t, ...crouch };
+  const long = lands - off,
+    rise = up + 0.004,
+    // (He goes up before he goes back, over the bench's edge and not through it, and comes down on it.)
+    fall = 5.6,
+    fast = rise / long + (fall * long) / 2;
+  return {
+    t,
+    k,
+    back: through([[push, back, 0], [off, back + 0.004, 0.05], [off + 0.15, back + 0.045, 0.6], [lands, far - 0.008, 0.4], [lands + 0.06, far, 0]], t),
+    lift: through([[push, lift, 0], [off, -0.004, fast], [lands, up, fast - fall * long], [lands + 0.05, up - 0.008, 0], [lands + 0.17, up, 0]], t),
+  };
+}
+/**
+ * The same: his legs. Returns how high his root is over where he stood, how far his trunk leans with it, how far
+ * his shoulders dip and how far his head nods after them.
+ */
+function hopping(j: FigureJoints, p: number, down: number, up: number, far: number) {
+  const { t, k, back, lift } = hopAt(p, down, up, far),
+    U = HOP.up,
+    D = HOP.down,
+    // On his soles; off his toes, where they stood; and his thighs along the bench, his shins hanging (and
+    // swinging a little as he comes down on it).
+    toes = legTo(back + TOE, HIP + lift),
+    push = down ? 0 : smooth(t, U.push, U.off),
+    fold = down ? 1 - smooth(t, D.edge - 0.12, D.lands - 0.04) : smooth(t, U.off - 0.02, U.lands - 0.06),
+    swing = down ? 0 : 0.3 * bump(t, U.lands - 0.16, U.lands + 0.04, U.lands + 0.4);
+  for (const i of [0, 1] as const) leg(j, i, mix(mix(-k, toes.a, push), -PI / 2, fold), mix(mix(k, toes.k, push), HOP.knees[i] - swing, fold), 0, (i ? 1 : -1) * 0.07 * fold);
+  return down
+    ? // (A little forward to slide; and over his knees as they take it.)
+      { lift, lean: 0.24 * bump(t, 0.02, 0.44, 0.74) + 0.3 * bump(t, D.lands - 0.04, D.low + 0.03, 1.32), dip: 0.014 * bump(t, D.lands, D.low + 0.04, 1.2), nod: 0.14 * bump(t, D.lands + 0.02, D.low + 0.08, 1.25) }
+    : // (Over his knees as he sinks, farther as he goes back over the edge; and again as he lands.)
+      { lift, lean: 0.34 * bump(t, 0, U.down, U.lands - 0.1) + 0.24 * bump(t, U.off - 0.04, U.off + 0.16, U.lands + 0.06) + 0.26 * bump(t, U.lands - 0.04, U.lands + 0.11, 1.36), dip: 0.036 * bump(t, U.lands - 0.01, U.lands + 0.1, 1.24), nod: 0.12 * bump(t, U.lands + 0.02, U.lands + 0.15, 1.38) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -531,7 +608,7 @@ const PLAYS: Place = place(MATIAS_PLAYS.at, new T.Quaternion(...MATIAS_PLAYS.tur
  * by the bench's front edge, its neck to the west, so that coming to the bench from the west he has the neck by
  * his left hand; `grip` how far up the neck he takes it.
  */
-const LYING = { x: 0.325, z: 0.012, grip: 0.29 };
+const LYING = { x: 0.325, z: -0.035, grip: 0.29 };
 /**
  * How he takes it, `b` of the way: his hand to the neck, leaning over to it (`over`: ahead and to his right);
  * then up off the bench and round before him as he turns to sit (`lift`), on an arc (`arc`: up and out), his
@@ -588,7 +665,7 @@ const closing = (p: T.Vector3, palm: T.Vector3, closed: number, least = 0.45) =>
  * - `x`, `z` and `heading`: his root's place in the island and the way he faces;
  * - `legs` and the `ground` under each boot; `swing` and `tip` how far his arms swing with his steps and how he
  *   tips from foot to foot, `pace` how much of a full stride he goes at, `slope` how steeply his way goes up;
- * - `kneel`, `sit`: how far down on his knee, and up on the bench;
+ * - `kneel`, `sit`: how far down on his knee, and up on the bench (`down`, 1, on his way off it again);
  * - `look` and `nod`: which way he looks, off the way he faces (to his left) and down from level;
  * - `greens` (from in his barrow, 0, to carried before him, 1), `offer` (to held out, kneeling), `turn` how far
  *   round he leans them, `nudge` how he shakes them and `tug` how they are pulled at; `eaten` how long the cuys
@@ -610,6 +687,7 @@ type MatiasMoment = {
   slope: number;
   kneel: number;
   sit: number;
+  down: number;
   look: number;
   nod: number;
   greens: number;
@@ -628,7 +706,7 @@ type MatiasMoment = {
 };
 /** Where he is in his day: at one of his three activities, or walking between. */
 type MatiasStation = 'feed' | 'film' | 'play' | 'walk';
-const MOVING = ['x', 'z', 'swing', 'tip', 'pace', 'slope', 'kneel', 'sit', 'look', 'nod', 'greens', 'offer', 'eaten', 'laid', 'turn', 'nudge', 'tug', 'film', 'pan', 'bass', 'strap', 'beat', 'play'] as const;
+const MOVING = ['x', 'z', 'swing', 'tip', 'pace', 'slope', 'kneel', 'sit', 'down', 'look', 'nod', 'greens', 'offer', 'eaten', 'laid', 'turn', 'nudge', 'tug', 'film', 'pan', 'bass', 'strap', 'beat', 'play'] as const;
 
 /** His tune: its `tempo` (beats a minute), the places his left hand goes up the neck (one a bar of four beats: how far from NECK.from to NECK.to), how far the strings go under his fingers, his foot's tap (his left; the right half as far, off the beat), and his shoulders' nod and sway. */
 const MATIAS_TUNE = { tempo: C.ZOO_TEMPO, bars: [0.75, 0.75, 0.2, 0.45, 0.75, 1, 0.2, 0.5], pluck: 0.013, foot: 0.3, nod: 0.04, sway: 0.05 };
@@ -646,11 +724,12 @@ function fretting(beat: number) {
 }
 /**
  * What a pose needs of the island: where his hand takes the greens out of the barrow (`heap`) and where he lays
- * the rest of them (`rest`); the floor's heights where he stands before he kneels and where he kneels (`knees`) and where he stands before the bench (`stood`); his seated root's height over that (`seated`, the
- * rig's units); and the bass on the bench, in the island (`bassAt`) and as he sees it, standing before the
- * bench and facing east (`lying`, the rig's units).
+ * the rest of them (`rest`); the floor's heights where he stands before he kneels and where he kneels
+ * (`knees`) and where he stands before the bench (`stood`); how high over that and how far back of it his root
+ * is when he sits (`seated` and `far`, the rig's units); and the bass on the bench, in the island (`bassAt`) and
+ * as he sees it, standing before the bench and facing east (`lying`, the rig's units).
  */
-type MatiasPlaces = { heap: Place; rest: Place; knees: [number, number]; stood: number; seated: number; bassAt: Place; lying: Place };
+type MatiasPlaces = { heap: Place; rest: Place; knees: [number, number]; stood: number; seated: number; far: number; bassAt: Place; lying: Place };
 /**
  * Pose him for a moment `m`, from nothing else: every joint and prop any pose moves is set on each call.
  * Returns his root's height in the island: his soles say how high it is.
@@ -663,13 +742,18 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
     yaw = 0,
     roll = 0,
     beat = 0,
+    after = 0,
     out: V3 = [0, 0, 0];
   // His legs: down on his knee, up on the bench, or walking and turning.
   const W = MATIAS_WALK,
     U = MATIAS_TUNE;
   if (m.kneel > 0) y = mix(places.knees[0], places.knees[1], smooth(m.kneel, 0, 1)) + kneeling(j, m.kneel) * S;
   else if (m.sit > 0) {
-    y = places.stood + hopping(j, m.sit, places.seated) * S;
+    const hop = hopping(j, m.sit, m.down, places.seated, places.far);
+    y = places.stood + hop.lift * S;
+    pitch = hop.lean;
+    after = hop.nod;
+    out = [0, -hop.dip, 0];
     j.knees[1].rotation.x -= U.foot * m.play * tapping(m.beat);
     j.knees[0].rotation.x -= 0.5 * U.foot * m.play * tapping(m.beat + 0.5);
   } else {
@@ -710,18 +794,17 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
     out = mixV(out, [0, 0.006, 0.02], m.film);
   }
   if (m.bass > 0) {
-    const over = smooth(m.bass, 0, 0.24) * (1 - smooth(m.bass, 0.26, 0.7)),
-      hop = sin(PI * smooth(m.sit, 0.02, 0.8));
+    const over = smooth(m.bass, 0, 0.24) * (1 - smooth(m.bass, 0.26, 0.7));
     beat = U.nod * m.play * (tapping(m.beat) - 0.4);
-    pitch += TAKE.over[0] * over + 0.06 * lifted + 0.2 * hop + beat;
+    pitch += TAKE.over[0] * over + 0.06 * lifted + beat;
     roll += TAKE.over[1] * over + U.sway * m.play * sin((PI * m.beat) / 2);
     yaw += 0.05 * m.play * sin((PI * m.beat) / 4);
-    out = mixV(mixV(out, [0, 0, 0.03], over), [0.02, 0.002, 0.052], lifted);
+    out = mixV(mixV(out, [0, 0, 0.03], over), [0.02, 0.002 + out[1], 0.052], lifted);
   }
   trunk(j, pitch, yaw, roll, out);
   // His head: to where he looks (the beat goes on into it).
   const N = GAZE;
-  j.head.quaternion.setFromEuler(euler.set(T.MathUtils.clamp(m.nod - pitch + beat, -N.up, N.down) + 1.3 * beat, T.MathUtils.clamp(m.look - yaw, -N.turn, N.turn), -0.5 * roll, 'YXZ'));
+  j.head.quaternion.setFromEuler(euler.set(T.MathUtils.clamp(m.nod - pitch + beat, -N.up, N.down) + 1.3 * beat + after, T.MathUtils.clamp(m.look - yaw, -N.turn, N.turn), -0.5 * roll, 'YXZ'));
   if (m.kneel > 0) toward(j, 1, a1.set(...mixV(ON_KNEE.hand, ON_KNEE.back, smooth(yaw, 0.05, 0.5))), ON_KNEE.bend, smooth(m.kneel, 0.45, 0.95));
   // The greens: out of the barrow (they grow out of the heap as he draws them from it), carried, held out; and the rest on the grass.
   if (m.greens > 0) {
@@ -835,7 +918,7 @@ const MATIAS_PACE: DayGait = { ...MATIAS_GAIT, speed: 0.22, stride: 2 * 0.155 * 
  * the bench (turning to sit) or back onto it; `sit` up onto the bench or down; `play` his tune, `ease` how
  * long he takes into it and out.
  */
-const MATIAS_TIMES = { gather: 2, soon: 0.3, feed: FEED, kneel: 1.7, out: 2.6, away: 1.9, stop: 7, take: 2.4, sit: 1.4, play: 39, ease: 1.2 };
+const MATIAS_TIMES = { gather: 2, soon: 0.3, feed: FEED, kneel: 1.7, out: 2.6, away: 1.9, stop: 7, take: 2.4, sit: HOP.long, play: 39, ease: 1.2 };
 /** Where he puts a boot down: its middle, the way it points (its heading, and its sine and cosine), and the floor there: its height and its slope along the boot. */
 type Print = { x: number; z: number; to: number; s: number; c: number; h: number; g: number };
 /** One stretch of his day, from `t0` to `t1` seconds into it, at a station. */
@@ -921,7 +1004,7 @@ function matiasDayOf(site: MatiasSite) {
       p: new T.Vector3(lies[0], seat.top + (BASS.thick / 2) * S, lies[1]),
       q: new T.Quaternion().setFromAxisAngle(Y, seat.heading).multiply(new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(-1, 0, 0), new T.Vector3(0, 0, 1), Y))),
     },
-    places: MatiasPlaces = { heap, rest, knees: [floor(...up), floor(feed.x, feed.z)], stood, seated: (seat.top - stood) / S + THIGH_R - HIP, bassAt, lying: seenFrom(bassAt, before[0], stood, before[1], east) };
+    places: MatiasPlaces = { heap, rest, knees: [floor(...up), floor(feed.x, feed.z)], stood, seated: (seat.top - stood) / S + THIGH_R - HIP, far: hypot(before[0] - seat.x, before[1] - seat.z) / S, bassAt, lying: seenFrom(bassAt, before[0], stood, before[1], east) };
 
   /* The ground under his boots: where each is put down, worked out once, when he comes to it. */
   const far = 0.8 * SHOE[2] * S,
@@ -1056,7 +1139,7 @@ function matiasDayOf(site: MatiasSite) {
       act = acts.find((a) => tt < a.t1) ?? acts[acts.length - 1],
       into = tt - act.t0,
       share = into / (act.t1 - act.t0),
-      m: MatiasMoment = { station: act.station, x: up[0], z: up[1], heading: feed.heading, legs: [[0, 0, 0], [0, 0, 0]], ground: [[0, 0, 0], [0, 0, 0]], swing: 0, tip: 0, pace: 0, slope: 0, kneel: 0, sit: 0, look: 0, nod: GAZE.level, greens: 0, offer: 0, eaten: 0, laid: 0, turn: 0, nudge: 0, tug: 0, film: 0, pan: 0, bass: 0, strap: 0, beat: 0, play: 0 },
+      m: MatiasMoment = { station: act.station, x: up[0], z: up[1], heading: feed.heading, legs: [[0, 0, 0], [0, 0, 0]], ground: [[0, 0, 0], [0, 0, 0]], swing: 0, tip: 0, pace: 0, slope: 0, kneel: 0, sit: 0, down: 0, look: 0, nod: GAZE.level, greens: 0, offer: 0, eaten: 0, laid: 0, turn: 0, nudge: 0, tug: 0, film: 0, pan: 0, bass: 0, strap: 0, beat: 0, play: 0 },
       /** Turning on the spot from one heading to another, `p` of the way, stepping round. */
       turning = (from: number, to: number, p: number) => {
         const n = max(2, Math.ceil(abs(to - from) / 0.6)),
@@ -1103,8 +1186,9 @@ function matiasDayOf(site: MatiasSite) {
       }
       case 'sit': {
         const p = act.up ? share : 1 - share,
-          back = HOP.back(p);
-        Object.assign(m, { x: mix(before[0], seat.x, back), z: mix(before[1], seat.z, back), heading: seat.heading, sit: p, bass: 1, strap: smoothstep(p), ...overStrings(0) });
+          down = act.up ? 0 : 1,
+          back = hopAt(p, down, places.seated, places.far).back / places.far;
+        Object.assign(m, { x: mix(before[0], seat.x, back), z: mix(before[1], seat.z, back), heading: seat.heading, sit: p, down, bass: 1, strap: smoothstep(p), ...overStrings(0) });
         break;
       }
       case 'play': {

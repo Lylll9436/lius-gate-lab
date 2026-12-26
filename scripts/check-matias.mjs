@@ -15,8 +15,9 @@ import { timeSteps } from './pace.mjs';
 // - his motion, a sixtieth of a second at a time, his day round: Filip's bars (0.016 his root, 0.036 any
 //   part, 0.02 a change of motion, 2.5 a second his heading), and for a walk whose boots are put down and
 //   stay down, at 0.8 a second, what that takes: 0.019 his root, 0.044 his swinging arms, 0.075 the boot that
-//   swings past, 0.026 its landing (more only where his way is steeper than 1 in 5); a boot on the ground
-//   stays there (a hundredth a step as a rule); his arms never straight;
+//   swings past, 0.026 its landing (more only where his way is steeper than 1 in 5); for his hop onto the
+//   bench and his drop off it, 0.03 his root and 0.032 his landing; a boot on the ground stays there (a hundredth
+//   a step as a rule); his arms never straight;
 // - his soles: the lower one 0.008 off his floor wherever that is level, 0.025 over a layer's edge or a
 //   bridge's end; and that floor (matiasFloor) the one drawn, layer by layer (its table is printed when one
 //   is off: cuy-plan's FLOOR and BRIDGES hold what is laid where);
@@ -24,6 +25,8 @@ import { timeSteps } from './pace.mjs';
 //   0.01 or more from everything, everywhere, his bench under him and his bass on it apart;
 // - his hands: on the greens and the stick, on the bass's neck and its strings all the while he plays, his
 //   foot tapping; what he takes out and puts away comes and goes only inside his clothes or his closed hand;
+// - his bench: he sinks over his flat soles before he hops up, and his head goes on down as he lands; coming down
+//   he slides off it, his feet on the ground first, and then his knees give; and he is on its boards, not in them;
 // - held (Pause) he is at rest within a second and then never moves, raising the frame's `moved` while he
 //   does; within a quarter of a second under reduced motion; from time 0 he never moves; and under reduced
 //   motion with Play he goes about his day;
@@ -323,10 +326,12 @@ const soles = joints.knees.map((knee) => {
       m = moved(now, was),
       steep = Math.max(0, Math.max(...slopes.slice(Math.max(0, n - 60), n + 61)) - 0.2),
       walks = day.pace > 0 || prev.pace > 0,
+      /** Up onto the bench, or down off it. */
+      hops = (day.sit > 0 && day.sit < 1) || (prev.sit > 0 && prev.sit < 1),
       when = `At ${f3(t)} s (${day.station})`,
       delta = now.at.map((p, k) => p - was.at[k]);
-    assert(m.root <= 0.019 + 0.04 * steep, `${when} Matias's root moves ${f3(m.root)} in a sixtieth of a second.`);
-    assert(m.part <= (walks ? 0.044 : 0.036), `${when} Matias's ${m.of} moves ${f3(m.part)} in a sixtieth of a second.`);
+    assert(m.root <= (hops ? 0.03 : 0.019 + 0.04 * steep), `${when} Matias's root moves ${f3(m.root)} in a sixtieth of a second.`);
+    assert(m.part <= (walks || hops ? 0.044 : 0.036), `${when} Matias's ${m.of} moves ${f3(m.part)} in a sixtieth of a second.`);
     assert(m.leg <= (walks ? 0.075 + 0.15 * steep : 0.036), `${when} a leg of Matias's moves ${f3(m.leg)} in a sixtieth of a second.`);
     if (before) {
       let pop = 0,
@@ -335,7 +340,7 @@ const soles = joints.knees.map((knee) => {
         const d = Math.hypot(delta[k] - before[k], delta[k + 1] - before[k + 1], delta[k + 2] - before[k + 2]);
         if (d > pop) [pop, of] = [d, k];
       }
-      assert(pop <= (walks ? 0.026 + 0.08 * steep : 0.02), `${when} Matias's ${meshes[who[of / 3]].parent.name} pops (its motion ${f3(pop)} off the frame before's).`);
+      assert(pop <= (walks ? 0.026 + 0.08 * steep : hops ? 0.032 : 0.02), `${when} Matias's ${meshes[who[of / 3]].parent.name} pops (its motion ${f3(pop)} off the frame before's).`);
       most.pop = Math.max(most.pop, pop);
     }
     const turn = Math.abs(plan.angleDiff(day.heading, prev.heading)) / frame;
@@ -474,10 +479,10 @@ const soles = joints.knees.map((knee) => {
 }
 
 /* ---- his ways and all of him clear of the island ---- */
+/** A place on his bench: along it (to his left) and before it, from where he sits. */
+const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Math.cos(heading) - (z - sz) * Math.sin(heading), (x - sx) * Math.sin(heading) + (z - sz) * Math.cos(heading)];
 {
   const seat = site.seat,
-    /** A place on his bench: along it and before it. */
-    onBench = (x, z) => [(x - seat.x) * Math.cos(seat.heading) - (z - seat.z) * Math.sin(seat.heading), (x - seat.x) * Math.sin(seat.heading) + (z - seat.z) * Math.cos(seat.heading)],
     /** Whether a point is of the ground he walks on (no more than `by` over his floor there: a layer's edge, a board), or a triangle of his bench. */
     ground = (q, by = 0.06) => q.y < floor(q.x, q.z) + by,
     bench = (o) => [0, 3, 6].every((k) => {
@@ -548,6 +553,76 @@ const soles = joints.knees.map((knee) => {
   }
   elsewhere.push(...[...leaves.values()].map((l) => l.text));
   said.push(`his ways ${Number.isFinite(least) ? f3(least) : '0.27 or more'} from what stands by them, and all of him ${Number.isFinite(all) ? f3(all) : '0.06 or more'} from everything`);
+}
+
+/* ---- up onto his bench, and down off it ---- */
+{
+  const { seat, before } = site,
+    [from, to] = D.times.play,
+    long = D.acts.find((a) => a.kind === 'sit').t1 - D.acts.find((a) => a.kind === 'sit').t0,
+    stood = floor(...before),
+    /** Its boards as they are drawn: how far before him and behind him each goes, how thick they are and how long. */
+    boards = [];
+  {
+    const spans = [];
+    let [under, half] = [0, 0];
+    for (let t = 0; t < count; t++) {
+      const at = [0, 3, 6].map((k) => [...onBench(tris[t * 9 + k], tris[t * 9 + k + 2]), tris[t * 9 + k + 1] - seat.top]);
+      // (Not the stones they lie on: those end under them.)
+      if (!at.every(([across, ahead, y]) => Math.abs(across) < 0.7 && Math.abs(ahead) < 0.35 && y < 0.02 && y > -0.12) || at.every((p) => p[2] < -0.06)) continue;
+      spans.push([Math.min(...at.map((p) => p[1])), Math.max(...at.map((p) => p[1]))]);
+      under = Math.min(under, ...at.map((p) => p[2]));
+      half = Math.max(half, ...at.map((p) => Math.abs(p[0])));
+    }
+    for (const [a, b] of spans.sort((p, q) => p[0] - q[0])) {
+      const last = boards.at(-1);
+      if (last && a < last.to + 1e-4) last.to = Math.max(last.to, b);
+      else boards.push({ from: a, to: b, under, half });
+    }
+    assert(boards.length === 2 && boards.every((b) => b.to - b.from > 0.1), `Matias's bench has ${boards.length} boards.`);
+  }
+  const at = (t) => {
+      entry.update(t, 0, 0);
+      parent.updateMatrixWorld(true);
+      const boots = soles.map(({ m, under }) => under.map((i) => corner({ m }, i).y - stood));
+      return { root: him.position.y - stood, head: joints.head.getWorldPosition(new T.Vector3()).y - stood, soles: boots.map((b) => Math.min(...b)), tops: boots.map((b) => Math.max(...b)) };
+    },
+    every = (a, b) => Array.from({ length: Math.round((b - a) / 0.01) + 1 }, (_, n) => at(a + n * 0.01)),
+    [up, down] = [every(from - long, from), every(to, to + long)],
+    sat = at(from + 0.5).root,
+    /** How far his heels or his toes are off the ground (a sole's own edge is a little up). */
+    tipped = (p) => Math.max(...p.tops) - Math.max(...up[0].tops);
+  // Up: his soles flat till he has sunk, his head on its way down when he is on the bench.
+  const leaves = up.findIndex((p) => Math.max(...p.soles) > 0.012),
+    sinks = Math.min(...up.slice(0, leaves).map((p) => p.root)),
+    lowest = up.findIndex((p) => p.root === sinks),
+    lands = up.findIndex((p, i) => i > leaves && p.root < sat && up[i - 1].root >= sat),
+    nods = Math.min(...up.slice(lands).map((p) => p.head)) - up.at(-1).head;
+  assert(sinks < -0.045 && up.slice(0, lowest).every((p) => tipped(p) < 0.012), `Matias hops onto his bench from ${f3(-sinks)} down, his heels ${f3(Math.max(...up.slice(0, lowest).map(tipped)))} off the ground.`);
+  assert(lands > 0 && nods < -0.015, `Matias's head goes on down only ${f3(-nods)} as he lands on his bench.`);
+  // Down: off its edge, no higher than he sat; his feet on the ground first, and then his knees give.
+  const meets = down.findIndex((p) => Math.min(...p.soles) < 0.012),
+    gives = Math.min(...down.slice(meets).map((p) => p.root)),
+    rises = Math.max(...down.map((p) => p.root)) - sat;
+  assert(rises < 0.01 && down[meets].root > -0.03 && gives < -0.045, `Coming down from his bench Matias goes up ${f3(rises)}, his feet meet the ground with his hips ${f3(down[meets].root)} over where they are when he stands, and his knees give ${f3(-gives)}.`);
+  assert(down.slice(meets).every((p) => tipped(p) < 0.02 && Math.max(...p.soles) < 0.012), `Matias comes down from his bench on his toes or on one foot (${f3(Math.max(...down.slice(meets).map((p) => Math.max(tipped(p), ...p.soles))))}).`);
+  // On its boards, not in them.
+  let deep = 0;
+  for (let t = from - long; t < to + long; t += t > from + 1.3 && t < to - 1.3 ? 0.31 : 0.05) {
+    entry.update(t, 0, 0);
+    const now = sample();
+    for (let k = 0; k < now.at.length; k += 3) {
+      const y = now.at[k + 1] - seat.top;
+      if (!(y < 0 && y > boards[0].under)) continue;
+      const [across, ahead] = onBench(now.at[k], now.at[k + 2]);
+      for (const b of boards) {
+        const d = Math.min(-y, y - b.under, ahead - b.from, b.to - ahead, b.half - Math.abs(across));
+        assert(d < 0.012, `At ${f3(t)} s Matias's ${meshes[who[k / 3]].parent.name} is ${f3(d)} in the wood of his bench.`);
+        deep = Math.max(deep, d);
+      }
+    }
+  }
+  said.push(`he sinks ${f3(-sinks)} before he hops onto his bench and his head goes ${f3(-nods)} on as he lands; coming down his feet meet the ground with his hips ${f3(down[meets].root)} off standing, and his knees give ${f3(-gives)}; ${f3(deep)} of him in its wood at the most`);
 }
 
 /* ---- his hand on the greens and on the camera's stick ---- */
