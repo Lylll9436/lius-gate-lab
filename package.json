@@ -18,8 +18,9 @@
     "format": "oxfmt",
     "check:hover": "node scripts/check-hover.mjs",
     "check:matias": "node scripts/check-matias.mjs",
+    "check:herd": "node scripts/check-herd.mjs",
     "build:pages": "node scripts/build-pages.mjs",
-    "check": "node scripts/check-town.mjs && node scripts/check-navigation.mjs && node scripts/check-hover.mjs && node scripts/check-content.mjs && node scripts/check-matias.mjs"
+    "check": "node scripts/check-town.mjs && node scripts/check-navigation.mjs && node scripts/check-hover.mjs && node scripts/check-content.mjs && node scripts/check-matias.mjs && node scripts/check-herd.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",

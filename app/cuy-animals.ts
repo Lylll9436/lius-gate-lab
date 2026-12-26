@@ -7,9 +7,9 @@ import type { Kit } from './town-kit';
 /* ------------------------------------------------------------------ */
 /*
  * Every animal is one 'fabric' mesh with its colours on the vertices, in a group whose origin is on
- * the ground (the macaw's on its perch) and whose nose points along +z. Their coats are made the way
- * the Highland cows' are (town-country): smooth, overlapping drapes of hair with ragged edges over a
- * plain core, never loose cards or flat-shaded chips.
+ * the ground (the macaw's on its perch) and whose nose points along +z. A coat is ONE smooth skin whose
+ * rows step out and in again under each tier of locks, not drapes laid over a core: nothing is drawn
+ * twice, no plate has an edge of its own, and the shading runs on from lock to lock.
  *
  * They carry their own foot shade: batch()'s contact shade is scaled for buildings (it darkens
  * everything under 0.7), so a cuy 0.25 tall would lose a third of its colour. Each mesh is therefore
@@ -19,162 +19,141 @@ type V3 = [number, number, number];
 const TAU = Math.PI * 2;
 
 export type CuyCoat = 'caramel' | 'chocolate' | 'cream' | 'silver' | 'tricolour';
-export type CuyPose = 'stand' | 'nibble' | 'trot' | 'upright' | 'sleep' | 'popcorn';
+/** The poses of a cuy that stays where it is (the ones that move stand, and app/cuy-herd.ts moves them). */
+export type CuyPose = 'stand' | 'nibble' | 'upright' | 'sleep';
 export type CuyPoncho = 'crimson' | 'teal' | 'mustard' | 'charcoal';
-export type CuyOptions = { coat?: CuyCoat; pose?: CuyPose; poncho?: boolean | CuyPoncho; seed?: number; scale?: number };
+export type CuyOptions = { coat?: CuyCoat; pose?: CuyPose; poncho?: CuyPoncho | false; seed?: number; scale?: number };
 export const CUY_COATS: CuyCoat[] = ['caramel', 'chocolate', 'cream', 'silver', 'tricolour'];
-export const CUY_POSES: CuyPose[] = ['stand', 'nibble', 'trot', 'upright', 'sleep', 'popcorn'];
+export const CUY_POSES: CuyPose[] = ['stand', 'nibble', 'upright', 'sleep'];
 
 /* ------------------------------------------------------------------ */
-/* Building one mesh out of sheets, blobs and locks                    */
+/* One mesh out of skins                                               */
 /* ------------------------------------------------------------------ */
 /** The triangles of one mesh, un-indexed: positions, normals, colours. */
 type Soup = { p: number[]; n: number[]; c: number[] };
 const soup = (): Soup => ({ p: [], n: [], c: [] });
-const tmp = { a: new T.Vector3(), b: new T.Vector3(), c: new T.Vector3(), col: new T.Color(), nm: new T.Matrix3() };
-const place = (at: V3 = [0, 0, 0], turn: V3 = [0, 0, 0], size: number | V3 = 1, order: T.EulerOrder = 'YXZ') =>
-  new T.Matrix4().compose(
-    new T.Vector3(...at),
-    new T.Quaternion().setFromEuler(new T.Euler(turn[0], turn[1], turn[2], order)),
-    typeof size === 'number' ? new T.Vector3(size, size, size) : new T.Vector3(...size),
-  );
+const place = (at: V3 = [0, 0, 0], turn: V3 = [0, 0, 0], size: number | V3 = 1) =>
+  new T.Matrix4().compose(new T.Vector3(...at), new T.Quaternion().setFromEuler(new T.Euler(turn[0], turn[1], turn[2], 'YXZ')), typeof size === 'number' ? new T.Vector3(size, size, size) : new T.Vector3(...size));
+const linear = new Map<string, T.Color>();
+/** A hex colour in linear light (kept). */
+const lin = (hex: string) => {
+  let c = linear.get(hex);
+  if (!c) linear.set(hex, (c = new T.Color(hex)));
+  return c;
+};
 
-type SheetOptions = {
+type SkinOptions = {
   /** The last column joins the first. */
   wrap?: boolean;
-  /** A point the sheet faces away from: its triangles are wound so its outside is away from it. */
+  /** A point the skin faces away from (its triangles are wound so). */
   from?: V3;
-  /** Lean every normal toward this direction by this much (a lock shades with the coat it lies on). */
-  lean?: (r: number, c: number, n: T.Vector3) => void;
+  /** The column whose normal the point (r, c) shares, where points coincide (a pole's all 0, a parting's two sides). */
+  weld?: (r: number, c: number) => number;
   /** Leave a cell out. */
-  skip?: (r: number, c: number) => boolean;
+  skip?: (row: number, col: number) => boolean;
+  /** Lean a normal toward the form under the hair, so relief shades softly. */
+  lean?: (r: number, c: number, n: T.Vector3) => void;
+  /** Colour cell by cell (a weave) instead of point by point. */
+  cell?: (row: number, col: number, into: T.Color) => void;
 };
+const v0 = new T.Vector3(), v1 = new T.Vector3(), colour = new T.Color(), nm = new T.Matrix3();
 /**
- * A sheet of (rows + 1) by cols points, smooth-shaded across all of it (points that coincide share a
- * normal, so poles and seams are smooth), coloured cell by cell: `tone(r, c, row, col)` gives the
- * colour of the corner (r, c) of the cell (row, col), so a marking can end crisply at a cell's edge
- * while the shading runs on.
+ * A grid of (rows + 1) by cols points (one more without `wrap`), shaded smoothly all over: `at` gives a
+ * point, `tone` its colour. The cells' diagonals fall to the odd columns, so a ridge there comes to a
+ * point between two valleys and both its sides are alike.
  */
-function sheet(out: Soup, m: T.Matrix4, rows: number, cols: number, at: (r: number, c: number, v: T.Vector3) => unknown, tone: (r: number, c: number, row: number, col: number, into: T.Color) => unknown, o: SheetOptions = {}) {
+function skin(out: Soup, m: T.Matrix4 | null, rows: number, cols: number, at: (r: number, c: number, v: T.Vector3) => unknown, tone: ((r: number, c: number, into: T.Color) => unknown) | string, o: SkinOptions = {}) {
   const across = o.wrap ? cols : cols + 1,
-    pts: T.Vector3[] = [];
+    count = (rows + 1) * across,
+    p = new Float64Array(count * 3),
+    s = new Float64Array(count * 3),
+    tri: number[] = [],
+    key = (i: number) => (o.weld ? i - (i % across) + o.weld(Math.floor(i / across), i % across) : i);
   for (let r = 0; r <= rows; r++)
     for (let c = 0; c < across; c++) {
-      const v = new T.Vector3();
-      at(r, c, v);
-      pts.push(v);
+      at(r, c, v0);
+      v0.toArray(p, (r * across + c) * 3);
     }
-  // Corners as [grid r, grid c, point index].
-  const corner = (r: number, c: number): [number, number, number] => [r, c, r * across + (c % across)];
-  const tris: { k: [number, number, number][]; row: number; col: number }[] = [];
+  let facing = 0;
+  const add = (a: number, b: number, c: number, cell: number) => {
+    const ax = p[a * 3], ay = p[a * 3 + 1], az = p[a * 3 + 2],
+      ux = p[b * 3] - ax, uy = p[b * 3 + 1] - ay, uz = p[b * 3 + 2] - az,
+      vx = p[c * 3] - ax, vy = p[c * 3 + 1] - ay, vz = p[c * 3 + 2] - az,
+      nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    if (nx * nx + ny * ny + nz * nz < 1e-16) return; // a pole's empty half
+    if (o.from) facing += nx * (ax - o.from[0]) + ny * (ay - o.from[1]) + nz * (az - o.from[2]);
+    for (const i of [a, b, c]) {
+      const k = key(i) * 3;
+      s[k] += nx;
+      s[k + 1] += ny;
+      s[k + 2] += nz;
+    }
+    tri.push(a, b, c, cell);
+  };
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < cols; c++) {
       if (o.skip?.(r, c)) continue;
-      const a = corner(r, c), b = corner(r, c + 1), d = corner(r + 1, c), e = corner(r + 1, c + 1);
-      tris.push({ k: [a, d, b], row: r, col: c }, { k: [b, d, e], row: r, col: c });
+      const a = r * across + c, b = r * across + ((c + 1) % across), d = a + across, e = b + across, cell = r * cols + c;
+      if (c % 2) {
+        add(a, d, b, cell);
+        add(b, d, e, cell);
+      } else {
+        add(a, d, e, cell);
+        add(a, e, b, cell);
+      }
     }
-  const face = new T.Vector3(), e1 = new T.Vector3(), e2 = new T.Vector3(),
-    normalOf = (t: (typeof tris)[number]) => {
-      const [p, q, s] = t.k.map((k) => pts[k[2]]);
-      return face.crossVectors(e1.subVectors(q, p), e2.subVectors(s, p));
-    };
-  // Which way round: outward from `from`.
-  let facing = 0;
-  if (o.from) {
-    const f = new T.Vector3(...o.from);
-    for (const t of tris) {
-      const n = normalOf(t);
-      for (const k of t.k) facing += n.dot(tmp.a.copy(pts[k[2]]).sub(f));
+  // Each point as it is drawn: placed, its normal unit (and leant), its colour.
+  const flip = facing < 0 ? -1 : 1,
+    q = new Float32Array(count * 9);
+  if (m) nm.getNormalMatrix(m);
+  for (let i = 0; i < count; i++) {
+    const r = Math.floor(i / across), c = i % across, k = key(i) * 3;
+    v0.fromArray(p, i * 3);
+    v1.set(s[k], s[k + 1], s[k + 2]).multiplyScalar(flip).normalize();
+    o.lean?.(r, c, v1);
+    if (m) {
+      v0.applyMatrix4(m);
+      v1.applyMatrix3(nm);
     }
+    v0.toArray(q, i * 9);
+    v1.normalize().toArray(q, i * 9 + 3);
+    if (typeof tone === 'string') colour.copy(lin(tone));
+    else tone(r, c, colour);
+    colour.toArray(q, i * 9 + 6);
   }
-  const flip = facing < 0 ? -1 : 1;
-  // Smooth normals, shared where points coincide.
-  const ids = new Map<string, number>(),
-    id = pts.map((v) => {
-      const key = `${Math.round(v.x * 5e4)},${Math.round(v.y * 5e4)},${Math.round(v.z * 5e4)}`;
-      let i = ids.get(key);
-      if (i === undefined) ids.set(key, (i = ids.size));
-      return i;
-    }),
-    sums = Array.from({ length: ids.size }, () => new T.Vector3());
-  for (const t of tris) {
-    const n = normalOf(t).multiplyScalar(flip);
-    for (const k of t.k) sums[id[k[2]]].add(n);
-  }
-  tmp.nm.getNormalMatrix(m);
-  for (const t of tris) {
-    if (normalOf(t).lengthSq() < 1e-16) continue; // a pole's empty half
-    const ks = flip > 0 ? t.k : [t.k[0], t.k[2], t.k[1]];
-    for (const [r, c, i] of ks) {
-      tmp.a.copy(pts[i]).applyMatrix4(m);
-      out.p.push(tmp.a.x, tmp.a.y, tmp.a.z);
-      tmp.b.copy(sums[id[i]]).normalize();
-      o.lean?.(r, c, tmp.b);
-      tmp.b.applyMatrix3(tmp.nm).normalize();
-      out.n.push(tmp.b.x, tmp.b.y, tmp.b.z);
-      tone(r, c, t.row, t.col, tmp.col);
-      out.c.push(tmp.col.r, tmp.col.g, tmp.col.b);
+  for (let t = 0; t < tri.length; t += 4) {
+    if (o.cell) {
+      const cell = tri[t + 3];
+      o.cell(Math.floor(cell / cols), cell % cols, colour);
+    }
+    for (const j of flip > 0 ? [0, 1, 2] : [0, 2, 1]) {
+      const k = tri[t + j] * 9;
+      out.p.push(q[k], q[k + 1], q[k + 2]);
+      out.n.push(q[k + 3], q[k + 4], q[k + 5]);
+      if (o.cell) out.c.push(colour.r, colour.g, colour.b);
+      else out.c.push(q[k + 6], q[k + 7], q[k + 8]);
     }
   }
 }
+/** The weld of a skin whose first row (and last, unless `open`) is one point. */
+const poles = (rows: number, open = false) => (r: number, c: number) => (r === 0 || (r === rows && !open) ? 0 : c);
 type Paint = string | ((x: number, y: number, z: number, into: T.Color) => unknown);
-const cache = new Map<string, T.Color>();
-/** A hex colour in linear light (kept). */
-const lin = (hex: string) => {
-  let c = cache.get(hex);
-  if (!c) cache.set(hex, (c = new T.Color(hex)));
-  return c;
-};
-/** An ellipsoid of radii r at `at`, turned by `turn`; `seg` columns and `rings` rows. `paint` sees unit coordinates. */
-function blob(out: Soup, m: T.Matrix4, at: V3, r: V3, paint: Paint, turn: V3 = [0, 0, 0], seg = 8, rings = 5, shape?: (v: T.Vector3) => unknown) {
-  const local = m.clone().multiply(place(at, turn)),
-    unit = (row: number, col: number, v: T.Vector3) => {
-      const th = (Math.PI * row) / rings, ph = (TAU * col) / seg;
-      v.set(Math.sin(th) * Math.sin(ph), Math.cos(th), Math.sin(th) * Math.cos(ph));
-      return v;
-    },
-    u = new T.Vector3();
-  sheet(out, local, rings, seg, (row, col, v) => {
+/** An ellipsoid of radii r at `at`, turned by `turn`: `cols` round and `rows` from its top (+y) down; `paint` sees unit coordinates. */
+function blob(out: Soup, m: T.Matrix4 | null, at: V3, r: V3, paint: Paint, turn: V3 = [0, 0, 0], cols = 8, rows = 4, shape?: (v: T.Vector3) => unknown) {
+  const local = place(at, turn);
+  if (m) local.premultiply(m);
+  const unit = (row: number, col: number, v: T.Vector3) => {
+    const th = (Math.PI * row) / rows, ph = (TAU * col) / cols;
+    return v.set(Math.sin(th) * Math.sin(ph), Math.cos(th), Math.sin(th) * Math.cos(ph));
+  };
+  skin(out, local, rows, cols, (row, col, v) => {
     unit(row, col, v);
     shape?.(v);
     v.set(v.x * r[0], v.y * r[1], v.z * r[2]);
-  }, (row, col, _r, _c, into) => {
-    if (typeof paint === 'string') return into.copy(lin(paint));
-    unit(row, col, u);
-    return paint(u.x, u.y, u.z, into);
-  }, { wrap: true, from: [0, 0, 0] });
-}
-/** A shallow dome facing +z: `r` its half width and height and how far its middle stands out; its rim lies at z 0. */
-function button(out: Soup, m: T.Matrix4, r: V3, colour: string, seg = 8, rings = 2) {
-  sheet(out, m, rings, seg, (row, col, v) => {
-    const t = (Math.PI / 2) * (row / rings), a = (TAU * col) / seg;
-    v.set(Math.sin(t) * Math.sin(a) * r[0], Math.sin(t) * Math.cos(a) * r[1], Math.cos(t) * r[2]);
-  }, (_r, _c, _row, _col, into) => into.copy(lin(colour)), { wrap: true, from: [0, 0, -1] });
-}
-/**
- * A lock of hair lying on a coat: from its root at `root` along `dir`, `len` long and `w` across at
- * its shoulder, its middle raised `lift` along `up` (the coat's own outward), its tip drawn down a
- * little. Its normals lean far toward `up`, so it shades as one soft clump. Six triangles.
- */
-function lock(out: Soup, m: T.Matrix4, root: T.Vector3, dir: T.Vector3, up: T.Vector3, len: number, w: number, lift: number, base: T.Color, tip: T.Color, curl = 0) {
-  const d = dir.clone().addScaledVector(up, -dir.dot(up)).normalize(),
-    a = new T.Vector3().crossVectors(up, d).normalize(),
-    mid = root.clone().addScaledVector(d, len * 0.42),
-    R = root.clone(),
-    L = mid.clone().addScaledVector(a, w / 2),
-    Q = mid.clone().addScaledVector(a, -w / 2),
-    M = mid.clone().addScaledVector(up, lift),
-    E = root.clone().addScaledVector(d, len).addScaledVector(up, curl);
-  const n = (v: T.Vector3) => (v === L ? a.clone().multiplyScalar(0.55).add(up) : v === Q ? a.clone().multiplyScalar(-0.55).add(up) : v === E ? d.clone().multiplyScalar(0.45).add(up) : v === R ? d.clone().multiplyScalar(-0.3).add(up) : up.clone()).normalize();
-  tmp.nm.getNormalMatrix(m);
-  const side = tmp.c.crossVectors(tmp.a.subVectors(L, R), tmp.b.subVectors(M, R)).dot(up) >= 0;
-  for (const [p, q, s] of [[R, L, M], [R, M, Q], [L, E, M], [M, E, Q]] as const)
-    for (const v of side ? [p, q, s] : [p, s, q]) {
-      const x = v.clone().applyMatrix4(m), k = n(v).applyMatrix3(tmp.nm).normalize(), c = v === E ? tip : v === R ? base.clone().multiplyScalar(0.86) : base.clone().lerp(tip, 0.35);
-      out.p.push(x.x, x.y, x.z);
-      out.n.push(k.x, k.y, k.z);
-      out.c.push(c.r, c.g, c.b);
-    }
+  }, typeof paint === 'string' ? paint : (row, col, into) => {
+    unit(row, col, v1);
+    paint(v1.x, v1.y, v1.z, into);
+  }, { wrap: true, from: [0, 0, 0], weld: poles(rows) });
 }
 /** A soup's own foot shade: darker toward the ground, from `low` at y 0 to full at `reach`. */
 function footShade(s: Soup, low: number, reach: number) {
@@ -189,55 +168,63 @@ function footShade(s: Soup, low: number, reach: number) {
 /* ------------------------------------------------------------------ */
 /* The cuy                                                             */
 /* ------------------------------------------------------------------ */
-/** The furs, judged after the town's 0.72 grade: none more saturated than the Highland coats (HSV s 0.61). */
+/** The furs, judged after the town's 0.72 grade: none more saturated than the Highland coats (HSV s 0.61). Each with its tips' tone. */
 const FUR = {
-  white: '#f3ead9', caramel: '#b5814a', caramelDark: '#9a6b45', chocolate: '#644a3b', chocolateTip: '#8a6a54', cream: '#ead8b3', honey: '#cfa76f',
-  silver: '#a5a5a3', silverTip: '#d2cec4', slate: '#73747a', slateTip: '#8f9094', dark: '#4b403a', darkTip: '#6e5e54', ginger: '#b47640', gingerTip: '#cf9c64',
-  pink: '#d7a596', paw: '#e0bca6', pawDark: '#8d6a5c', eye: '#2a221e', nose: '#a8786c', noseDark: '#4a3a35', leaf: '#5f8a3e', leafTip: '#86a853',
-};
+  white: ['#f3ead9', '#f7f0e2'], caramel: ['#b5814a', '#cfa76f'], caramelDark: ['#9a6b45', '#b5814a'], chocolate: ['#644a3b', '#8a6a54'], cream: ['#ead8b3', '#f3ead9'], honey: ['#cfa76f', '#ead8b3'],
+  silver: ['#a5a5a3', '#d2cec4'], slate: ['#73747a', '#8f9094'], dark: ['#4b403a', '#6e5e54'], ginger: ['#b47640', '#cf9c64'], pale: ['#d2cec4', '#e2ded4'],
+} as const;
 type Fur = keyof typeof FUR;
+const SKIN = { pink: '#d7a596', paw: '#e0bca6', pawDark: '#8d6a5c', eye: '#2a221e', glint: '#fbf4e6', nose: '#a8786c', noseDark: '#4a3a35', leaf: '#5f8a3e', leafTip: '#86a853' };
+/** Which of a fur's two tones: 0 its own, 1 its tips'. */
+type Tone = 0 | 1;
+const furTone = (f: Fur, tone: Tone) => lin(FUR[f][tone]);
+/** From one fur to another where `v` passes `edge`, over a soft hand's breadth. */
+const patch = (into: T.Color, to: Fur, v: number, edge: number, tone: Tone, soft = 0.08) => into.lerp(furTone(to, tone), sstep(v, edge - soft, edge + soft));
 /**
- * A coat. `body` picks a lock's fur from where it grows: `along` the back (1 at the shoulders, -1 at
- * the rump), `side` (-1 left to 1 right) and `wob`, a small number of the lock's own, so patches end
- * raggedly between locks. `head` picks a face cell's: `side` as before, `from` 0 at the nose to 1 at
- * the crown. `tuft` is the crown's: a rosette (the crest of a crested guinea pig), a fringe falling
- * over the brow or a short swept tuft. `long` hangs the coat lower and parts it down the back.
+ * A coat. `body` paints a place on the body: `along` the back (1 at the shoulders, -1 at the rump),
+ * `side` (-1 left to 1 right), either strayed a little by each lock, so patches end raggedly between
+ * locks and softly along them. The face: its blaze (or none), its muzzle, and each cheek by its side.
+ * `tuft` is the crown's: a crest (a crested guinea pig's one pale mop), a fringe over the brow, or the
+ * ruff alone. `long` hangs the coat lower.
  */
 type CoatLook = {
-  body: (along: number, side: number, wob: number) => Fur;
-  tip: Partial<Record<Fur, Fur>>;
+  body: (into: T.Color, along: number, side: number, tone: Tone) => void;
   blaze: Fur | null;
   muzzle: Fur;
   cheek: (side: number, from: number) => Fur;
   belly: Fur;
   ear: Fur;
-  nose: Fur;
-  paw: Fur;
-  lid: Fur;
-  tuft: { kind: 'rosette' | 'fringe' | 'swept'; fur: Fur };
+  lid: string;
+  nose: string;
+  paw: string;
+  ruff: Fur | null;
+  tuft: 'crest' | 'fringe' | null;
   long?: boolean;
-  /** The ruff's fur where it is not the cheeks' own (a white collar behind the ears). */
-  ruff?: Fur;
 };
-const TIPS: Partial<Record<Fur, Fur>> = { white: 'white', caramel: 'honey', chocolate: 'chocolateTip', cream: 'white', honey: 'cream', silver: 'silverTip', slate: 'slateTip', dark: 'darkTip', ginger: 'gingerTip' };
 const LOOKS: Record<CuyCoat, CoatLook> = {
   // Caramel and white: a white collar and blaze between caramel cheeks and a caramel saddle.
-  caramel: { body: (a, s, w) => (a + 0.12 * s + w > 0.3 ? 'white' : 'caramel'), tip: TIPS, blaze: 'white', muzzle: 'white', cheek: () => 'caramel', belly: 'white', ear: 'caramelDark', nose: 'nose', paw: 'paw', lid: 'caramelDark', tuft: { kind: 'swept', fur: 'white' }, ruff: 'white' },
-  // Dark chocolate all over, with the crested guinea pig's one pale rosette on its brow.
-  chocolate: { body: () => 'chocolate', tip: TIPS, blaze: null, muzzle: 'chocolate', cheek: () => 'chocolate', belly: 'chocolate', ear: 'chocolate', nose: 'noseDark', paw: 'pawDark', lid: 'chocolateTip', tuft: { kind: 'rosette', fur: 'white' } },
-  // Cream, long-haired: a parting down the back and a fringe, honey at the roots, the ears and the rump.
-  cream: { body: (a, _s, w) => (a + w < -0.5 ? 'honey' : 'cream'), tip: TIPS, blaze: null, muzzle: 'cream', cheek: (_s, f) => (f > 0.55 ? 'honey' : 'cream'), belly: 'cream', ear: 'honey', nose: 'nose', paw: 'paw', lid: 'honey', tuft: { kind: 'fringe', fur: 'cream' }, long: true },
-  // Silver grey: slate at the roots with silver tips, a slate head and a pale muzzle.
-  silver: { body: (a, _s, w) => (a + w > 0.45 ? 'slate' : 'silver'), tip: TIPS, blaze: null, muzzle: 'silverTip', cheek: () => 'slate', belly: 'silverTip', ear: 'slate', nose: 'nose', paw: 'paw', lid: 'silver', tuft: { kind: 'swept', fur: 'slate' } },
-  // Tricolour: one ginger and one dark cheek either side of a blaze, white shoulders, patches behind.
-  tricolour: { body: (a, s, w) => (a + w > 0.42 ? 'white' : a + 0.55 * s + w < -0.28 ? 'dark' : s + w > 0.05 ? 'ginger' : a + w < -0.2 ? 'dark' : 'white'), tip: TIPS, blaze: 'white', muzzle: 'white', cheek: (s) => (s > 0 ? 'ginger' : 'dark'), belly: 'white', ear: 'dark', nose: 'nose', paw: 'paw', lid: 'darkTip', tuft: { kind: 'swept', fur: 'white' }, ruff: 'white' },
+  caramel: { body: (c, a, s, t) => patch(c.copy(furTone('caramel', t)), 'white', a + 0.12 * s, 0.3, t), blaze: 'white', muzzle: 'white', cheek: () => 'caramel', belly: 'white', ear: 'caramelDark', lid: '#9a6b45', nose: SKIN.nose, paw: SKIN.paw, ruff: 'white', tuft: null },
+  // Dark chocolate all over, with the crested guinea pig's one pale mop on its crown.
+  chocolate: { body: (c, _a, _s, t) => c.copy(furTone('chocolate', t)), blaze: null, muzzle: 'chocolate', cheek: () => 'chocolate', belly: 'chocolate', ear: 'chocolate', lid: '#8a6a54', nose: SKIN.noseDark, paw: SKIN.pawDark, ruff: null, tuft: 'crest' },
+  // Cream, long-haired: a fringe, honey at the ears, the crown and the rump.
+  cream: { body: (c, a, _s, t) => patch(c.copy(furTone('honey', t)), 'cream', a, -0.5, t, 0.2), blaze: null, muzzle: 'cream', cheek: (_s, f) => (f > 0.55 ? 'honey' : 'cream'), belly: 'cream', ear: 'honey', lid: '#cfa76f', nose: SKIN.nose, paw: SKIN.paw, ruff: null, tuft: 'fringe', long: true },
+  // Silver grey: a silver saddle, slate shoulders and head and a pale muzzle.
+  silver: { body: (c, a, _s, t) => patch(c.copy(furTone('silver', t)), 'slate', a, 0.45, t), blaze: null, muzzle: 'pale', cheek: () => 'slate', belly: 'pale', ear: 'slate', lid: '#a5a4a0', nose: SKIN.nose, paw: SKIN.paw, ruff: null, tuft: null },
+  // Tricolour: one ginger and one dark cheek either side of a blaze, white shoulders, two patches behind.
+  tricolour: {
+    body: (c, a, s, t) => {
+      patch(c.copy(furTone('ginger', t)), 'dark', -a - 0.75 * s, 0.32, t, 0.1);
+      patch(c, 'white', a - 0.1 * s, 0.34, t);
+    },
+    blaze: 'white', muzzle: 'white', cheek: (s) => (s > 0 ? 'ginger' : 'dark'), belly: 'white', ear: 'dark', lid: '#6e5e54', nose: SKIN.nose, paw: SKIN.paw, ruff: 'white', tuft: null,
+  },
 };
-/** The ponchos' cloths: the field, the stepped band and its outline; the fringe is always cream. */
-const WOVEN: Record<CuyPoncho, { field: string; band: string; edge: string }> = {
-  crimson: { field: '#a8564c', band: '#eee3cd', edge: '#cf9f52' },
-  teal: { field: '#5c8f8a', band: '#eee3cd', edge: '#a8564c' },
-  mustard: { field: '#cf9f52', band: '#a8564c', edge: '#eee3cd' },
-  charcoal: { field: '#5a5450', band: '#cf9f52', edge: '#a8564c' },
+/** The ponchos' cloths: the field's stepped diamond, the ground it stands on and the hem; the fringe is always cream. */
+const WOVEN: Record<CuyPoncho, { field: string; ground: string; hem: string }> = {
+  crimson: { field: '#a8564c', ground: '#eee3cd', hem: '#cf9f52' },
+  teal: { field: '#5c8f8a', ground: '#eee3cd', hem: '#a8564c' },
+  mustard: { field: '#cf9f52', ground: '#a8564c', hem: '#eee3cd' },
+  charcoal: { field: '#5a5450', ground: '#cf9f52', hem: '#a8564c' },
 };
 
 /**
@@ -259,7 +246,7 @@ function loafAt(theta: number, phi: number, out: T.Vector3) {
     up = pow(Math.cos(theta), 0.9);
   return out.set(LOAF.ax * (1 - 0.13 * c) * pow(Math.sin(phi), 0.86) * h, LOAF.y + (up > 0 ? LOAF.ay * lift : LOAF.under) * up, LOAF.z + z);
 }
-const probe = [new T.Vector3(), new T.Vector3(), new T.Vector3(), new T.Vector3()];
+const probe = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
 function loafNormal(theta: number, phi: number, out: T.Vector3) {
   const e = 2e-3,
     t = Math.max(e * 2, theta);
@@ -285,56 +272,55 @@ function coatPoint(theta: number, phi: number, puff: number, down: T.Vector3, ou
   return out;
 }
 /**
- * One drape of hair (town-country's drape): from `top` to a ragged edge of `locks` locks, each a
- * clump combed down and back (`sweep` carries its tip toward the rump), its middle standing proud and
- * its edges in shade all the way up, so it reads as combed hair and not as a row of scales.
+ * The coat's rows, from the parting down: how far round the body a row lies in its valleys and on its
+ * ridges, how far each stands off the body, how much of the comb's sweep toward the rump it has, and its
+ * tone in either. Two tiers of locks: the upper's (its ridges on the odd columns) runs out in tips at
+ * `lip`, the skin tucks in under them, and the lower's ridges come out between them, on the even ones.
  */
-type Drape = { top: number; edge: number; teeth: number; locks: number; puff: number; ridge: number; sweep: number; rows: number; gap: number };
-const DRAPES: Drape[] = [
-  { top: 0.0, edge: 0.82, teeth: 0.62, locks: 10, puff: 0.01, ridge: 0.0065, sweep: 0.42, rows: 3, gap: 0.62 },
-  { top: 0.6, edge: HANG + 0.4, teeth: 0.38, locks: 12, puff: 0.013, ridge: 0.007, sweep: 0.22, rows: 3, gap: 0 },
+type Row = { at: [number, number]; puff: [number, number]; sweep: number; tone: [number, number]; stray: number };
+const COAT: Row[] = [
+  { at: [0, 0], puff: [0.003, 0.003], sweep: 0, tone: [0.98, 0.98], stray: 0 },
+  { at: [0.4, 0.44], puff: [0.007, 0.012], sweep: 0.1, tone: [0.96, 1.02], stray: 0 },
+  { at: [0.74, 1.02], puff: [0.011, 0.016], sweep: 0.3, tone: [0.95, 1.04], stray: 0.26 },
+  { at: [0.79, 1.03], puff: [0.011, 0.004], sweep: 0.3, tone: [0.92, 0.83], stray: 0.26 },
+  { at: [1.34, 1.34], puff: [0.018, 0.011], sweep: 0.34, tone: [1.0, 0.92], stray: 0 },
+  { at: [HANG + 0.64, HANG + 0.36], puff: [0.018, 0.012], sweep: 0.46, tone: [0.98, 0.86], stray: 0.24 },
 ];
-/** The long coat: the same drapes, longer and closer to the ground. */
-const LONG: Drape[] = [
-  { top: 0.0, edge: 1.02, teeth: 0.66, locks: 10, puff: 0.015, ridge: 0.009, sweep: 0.26, rows: 3, gap: 0.62 },
-  { top: 0.78, edge: HANG + 0.5, teeth: 0.36, locks: 12, puff: 0.018, ridge: 0.008, sweep: 0.14, rows: 3, gap: 0 },
-];
-/** A lock's shape across its four columns: the notch, a flank, the tip, a flank. */
-const TOOTH = [0, 0.62, 1, 0.56];
-function drape(out: Soup, m: T.Matrix4, look: CoatLook, seed: number, d: Drape, down: T.Vector3, fly = 0) {
-  const n = d.locks * 4,
-    closed = d.gap === 0,
-    span = TAU - 2 * d.gap,
-    // Locks of uneven width: each notch strays from its even place.
-    notch = (k: number) => d.gap + (span * (k + (k % d.locks ? (hash(seed + k * 7) - 0.5) * 0.45 : 0))) / d.locks,
-    phiOf = (c: number) => {
-      const k = Math.floor(c / 4), f = (c % 4) / 4;
-      return notch(k) + (notch(k + 1) - notch(k)) * f;
+function coat(out: Soup, m: T.Matrix4, look: CoatLook, seed: number, down: T.Vector3, locks: number, bare?: (theta: number, phi: number) => boolean) {
+  const N = locks * 2,
+    jitter = (c: number) => hash(seed + c * 7) - 0.5,
+    // Locks of uneven width: a column strays from its even place, more the further down it is.
+    phiOf = (r: number, c: number) => {
+      const even = (TAU * c) / N,
+        t = Math.min(1, r / 3),
+        ph = even + (c % locks ? 0.3 * jitter(c) * (TAU / N) * t : 0),
+        k = c % 2 ? 1 : 0;
+      return ph + COAT[r].sweep * Math.sin(ph) * (r > 3 ? 1 - 0.3 * k : 0.7 + 0.3 * k);
     },
-    reach = (c: number) => TOOTH[c % 4] * d.teeth * (0.4 + 0.9 * hash(seed + Math.floor(c / 4) * 13 + 1)),
-    base = new T.Color(),
+    rough = new T.Color(),
     tip = new T.Color();
-  sheet(out, m, d.rows, n, (r, c, v) => {
-    const t = r / d.rows,
-      cc = closed ? c % n : c,
-      ph0 = phiOf(cc),
-      s = TOOTH[cc % 4],
-      th = d.top + (d.edge + reach(cc) - d.top) * t;
-    // Swept toward the rump (phi pi), more the further down the lock.
-    const ph = ph0 + d.sweep * t ** 1.6 * (0.55 + 0.45 * s) * Math.sin(ph0);
-    // A lower drape starts inside the body, so it never shows through the one above it.
-    coatPoint(th, ph, (d.top ? -0.008 * (1 - t) ** 2 : 0.002) + (d.puff + fly) * t ** 1.3 + d.ridge * (1.5 * s - 0.55) * (d.top ? t : 0.35 + 0.65 * t), down, v);
-  }, (r, c, _row, col, into) => {
-    const k = Math.floor(col / 4),
-      ph = phiOf(k * 4 + 2),
-      fur = look.body(Math.cos(ph), Math.sin(ph), (hash(seed + k * 31 + 5) - 0.5) * 0.24),
-      t = r / d.rows,
-      s = c % 4 === 0 ? 0 : TOOTH[c % 4],
-      own = 0.96 + 0.08 * hash(seed + k * 17 + 2);
-    base.copy(lin(FUR[fur])).multiplyScalar(mix(d.top > 0 ? 0.84 : 0.97, 1.0, sstep(t, 0, 0.5)) * mix(0.88, 1.03, s) * own);
-    tip.copy(lin(FUR[look.tip[fur] ?? fur])).multiplyScalar(own);
-    into.copy(base).lerp(tip, 0.42 * t * t * (0.25 + 0.75 * s));
-  }, { wrap: closed, from: [0, LOAF.y * 0.6, LOAF.z], lean: (r, c, nn) => nn.addScaledVector(loafNormal(Math.min(HANG, d.top + (d.edge - d.top) * (r / d.rows)), phiOf(closed ? c % n : c), outward), 0.5) });
+  skin(out, m, COAT.length - 1, N, (r, c, v) => {
+    const R = COAT[r], k = c % 2,
+      stray = R.stray * (hash(seed + (r > 3 ? 40 : 0) + c * 13) - 0.5),
+      long = look.long ? (r > 4 ? 0.12 : r > 1 && r < 4 ? 0.1 * k : 0) : 0,
+      th = R.at[k] + stray + long;
+    coatPoint(th, phiOf(r, c), R.puff[k] * (look.long ? 1.25 : 1), down, v);
+  }, (r, c, into) => {
+    const R = COAT[r], k = c % 2,
+      ph = phiOf(r, c),
+      a = Math.cos(ph) + 0.14 * jitter(c + 50),
+      s = Math.sin(ph) + 0.1 * jitter(c + 80),
+      own = 0.97 + 0.06 * hash(seed + c * 17 + 2);
+    look.body(rough, a, s, 0);
+    look.body(tip, a, s, 1);
+    into.copy(rough).lerp(tip, (r === 2 && k) || (r === 5 && !k) ? 0.55 : r === 1 || r === 4 ? 0.2 : 0).multiplyScalar(R.tone[k] * own);
+  }, {
+    wrap: true,
+    from: [0, LOAF.y * 0.6, LOAF.z],
+    weld: (r, c) => (r ? c : Math.min(c, N - c)),
+    skip: bare && ((row, col) => [0, 1].every((r) => [0, 1].every((c) => bare(COAT[row + r].at[(col + c) % 2], phiOf(row + r, (col + c) % N))))),
+    lean: (r, c, n) => n.addScaledVector(loafNormal(Math.min(HANG, COAT[r].at[c % 2]), phiOf(r, c), outward), 0.55),
+  });
 }
 
 /**
@@ -342,22 +328,22 @@ function drape(out: Soup, m: T.Matrix4, look: CoatLook, seed: number, d: Drape, 
  * nape as [z, middle y, up, down, half width]. No neck: the last rings sit in the body.
  */
 const HEAD: number[][] = [
-  [0.1835, -0.001, 0.001, 0.001, 0.001],
+  [0.1835, -0.001, 0, 0, 0],
   [0.177, 0.0, 0.032, 0.03, 0.041],
   [0.157, 0.006, 0.055, 0.046, 0.064],
   [0.12, 0.013, 0.075, 0.057, 0.082],
   [0.076, 0.017, 0.088, 0.064, 0.095],
   [0.032, 0.018, 0.092, 0.065, 0.099],
   [-0.03, 0.018, 0.071, 0.052, 0.077],
-  [-0.06, 0.018, 0.001, 0.001, 0.001],
+  [-0.06, 0.018, 0, 0, 0],
 ];
 /** The head's surface at ring position u (0 the nose to 7 the nape) and angle v from its top. */
 function headAt(u: number, v: number, out: T.Vector3) {
   const i = Math.min(HEAD.length - 2, Math.max(0, Math.floor(u))),
     f = u - i,
-    ring = HEAD[i].map((a, k) => {
+    ring = HEAD[i].map((p1, k) => {
       // Catmull-Rom through the rings, so features may sit between them.
-      const p0 = HEAD[Math.max(0, i - 1)][k], p1 = a, p2 = HEAD[i + 1][k], p3 = HEAD[Math.min(HEAD.length - 1, i + 2)][k];
+      const p0 = HEAD[Math.max(0, i - 1)][k], p2 = HEAD[i + 1][k], p3 = HEAD[Math.min(HEAD.length - 1, i + 2)][k];
       return f === 0 ? p1 : 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f + (3 * p1 - p0 - 3 * p2 + p3) * f * f * f);
     }),
     s = Math.sin(v),
@@ -373,359 +359,302 @@ function headNormal(u: number, v: number, out: T.Vector3) {
   if (out.x * probe[1].x + out.y * (probe[1].y - 0.01) + out.z * (probe[1].z - 0.06) < 0) out.negate();
   return out;
 }
-/** Head columns: the top's middle, the blaze's two edges and four a side below them, the blaze wide at the nose and narrow at the crown. */
-const blazeAt = (r: number) => [1.5, 1.35, 0.85, 0.46, 0.34, 0.32, 0.36, 0.4][r];
+/** The face's rings (places in HEAD) and, at each, half the blaze's angle: wide at the nose, narrow at the crown. */
+const RINGS = [0, 1, 2, 3.1, 4.5, 6],
+  BLAZE = [1.4, 1.3, 0.85, 0.46, 0.35, 0.36];
+/** The head's columns: the top's middle, the blaze's soft edge (two of them, close), two down the cheek, the jowl, the chin. */
 const headColumn = (r: number, c: number) => {
-  const b = blazeAt(r),
-    side = c <= 6 ? 1 : -1,
-    k = c <= 6 ? c : 12 - c; // 0 the top .. 6 under the chin
-  return side * (k === 0 ? 0 : k === 6 ? Math.PI : b + ((Math.PI - b) * (k - 1)) / 5);
+  const k = c <= 6 ? c : 12 - c, b = BLAZE[r];
+  return (c <= 6 ? 1 : -1) * [0, b - 0.06, b + 0.07, Math.max(b + 0.2, 1.0), Math.max(b + 0.35, 1.6), 2.25, Math.PI][k];
 };
-function headOf(out: Soup, m: T.Matrix4, look: CoatLook, seed: number, shut: boolean, ruff: boolean, fall = 0) {
-  const white = lin(FUR[look.muzzle]);
-  sheet(out, m, 7, 12, (r, c, v) => headAt(r, headColumn(r, c), v), (r, _c, row, col, into) => {
-    const k = col < 6 ? col : 11 - col, // 0 the blaze's half .. 5 under the chin
-      side = col < 6 ? 1 : -1,
-      from = row / 6;
-    if (row > 4 && look.ruff) into.copy(lin(FUR[look.ruff]));
-    else if (row < 1 || (row < 2 && (k > 1 || look.blaze)) || k > 3) into.copy(white);
-    else if (k === 0 && look.blaze) into.copy(lin(FUR[look.blaze]));
-    else into.copy(lin(FUR[look.cheek(side, from)]));
-    into.multiplyScalar((k > 3 ? 0.86 : 1) * mix(1.03, 0.93, sstep(r, 3, 6)));
-  }, { wrap: true, from: [0, 0.01, 0.06] });
+function headOf(out: Soup, m: T.Matrix4, look: CoatLook, seed: number, shut: boolean) {
+  skin(out, m, RINGS.length - 1, 12, (r, c, v) => headAt(RINGS[r], headColumn(r, c), v), (r, c, into) => {
+    const k = c <= 6 ? c : 12 - c, from = r / 5;
+    if (r === 5 && look.ruff) into.copy(furTone(look.ruff, 0));
+    else if (r < 2 && (k > 2 || look.blaze)) into.copy(furTone(look.muzzle, 0));
+    else if (r < 1 || k > 4) into.copy(furTone(look.muzzle, 0));
+    else into.copy(furTone(k < 2 && look.blaze ? look.blaze : look.cheek(c <= 6 ? 1 : -1, from), 0));
+    into.multiplyScalar((k > 4 ? 0.84 : 1) * mix(1.03, 0.94, from));
+  }, { wrap: true, from: [0, 0.01, 0.06], weld: (r, c) => (r ? c : 0) });
   // The nose: a small soft triangle at the tip.
-  blob(out, m, [0, 0.013, 0.178], [0.0145, 0.0095, 0.0085], FUR[look.nose], [-0.35, 0, 0], 6, 4, (v) => (v.x *= 1 + 0.35 * v.y));
-  const at = new T.Vector3(),
-    n = new T.Vector3(),
-    q = new T.Quaternion();
+  skin(out, m, 1, 6, (r, c, v) => {
+    const a = (TAU * c) / 6;
+    if (r) v.set(Math.sin(a) * 0.018 * (1 + 0.3 * Math.cos(a)), 0.014 + Math.cos(a) * 0.012, 0.177 - 0.006 * Math.cos(a));
+    else v.set(0, 0.016, 0.1885);
+  }, look.nose, { wrap: true, from: [0, 0.013, 0.16], weld: poles(1, true) });
+  const at = new T.Vector3(), n = new T.Vector3(), x = new T.Vector3(), y = new T.Vector3(), frame = new T.Matrix4();
   for (const s of [-1, 1]) {
-    // The eye: a dark dot in a soft lid, looking out and a little up and forward; shut, a curved lash.
-    const u = 2.9, v = s * 1.04;
-    headAt(u, v, at);
-    headNormal(u, v, n);
-    // Its own frame: +z out of the head, +y as near up as the head allows.
-    const x = new T.Vector3(0, 1, 0).cross(n).normalize(), y = new T.Vector3().crossVectors(n, x);
-    q.setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, n));
-    const eye = (out_: number, dx = 0, dy = 0) => m.clone().multiply(new T.Matrix4().compose(at.clone().addScaledVector(n, out_).addScaledVector(x, dx).addScaledVector(y, dy), q, new T.Vector3(1, 1, 1)));
-    if (shut) button(out, eye(-0.002), [0.021, 0.018, 0.006], FUR[look.lid], 8, 2);
-    if (shut) blob(out, eye(0.0035, 0, -0.003), [0, 0, 0], [0.0175, 0.0042, 0.004], FUR.eye, [0, 0, 0], 6, 4, (p) => (p.y -= 1.1 * (1 - p.x * p.x)));
-    else {
-      button(out, eye(-0.002), [0.0222, 0.0212, 0.0068], FUR[look.lid], 9, 2);
-      button(out, eye(0.0005), [0.0172, 0.0172, 0.0118], FUR.eye, 9, 2);
-      button(out, eye(0.0092, 0.0035, 0.0068), [0.0045, 0.0045, 0.0028], '#fbf4e6', 6, 1);
-    }
+    // The eye: a dark dome in a soft lid with one glint, looking out and a little up and forward; shut, a curved lash on the lid.
+    headAt(2.9, s * 1.04, at);
+    headNormal(2.9, s * 1.04, n);
+    x.set(0, 1, 0).cross(n).normalize();
+    y.crossVectors(n, x);
+    const eye = m.clone().multiply(frame.makeBasis(x, y, n).setPosition(at));
+    skin(out, eye, 2, 8, (r, c, v) => {
+      const a = (TAU * (c + 0.5)) / 8, q = [0.0225, 0.0172, 0][r];
+      v.set(Math.sin(a) * q, Math.cos(a) * q * 0.96, [-0.003, 0.0045, 0.0112][r]);
+    }, '#000000', {
+      wrap: true, from: [0, 0, -0.03], weld: (r, c) => (r === 2 ? 0 : c),
+      lean: (r, c, k) => r === 1 && k.lerp(v1.set(Math.sin((TAU * (c + 0.5)) / 8), Math.cos((TAU * (c + 0.5)) / 8), 0.9).normalize(), 0.5),
+      cell: (row, _col, into) => {
+        into.copy(lin(row && !shut ? SKIN.eye : look.lid));
+        // (Shut, the lid is nearly the cheek's own colour: a pale one on a dark face looks like a blank eye.)
+        if (shut) into.lerp(furTone(look.cheek(s, 0.5), 0), 0.65);
+      },
+    });
+    if (shut)
+      skin(out, eye, 1, 4, (r, c, v) => {
+        const u = c / 2 - 1;
+        v.set(u * 0.0175, -0.002 - 0.006 * (1 - u * u) - r * 0.0062 * (1.25 - u * u), 0.0135 - 0.006 * u * u - r * 0.0015);
+      }, SKIN.eye, { from: [0, 0, -0.03] });
+    else
+      skin(out, eye, 1, 2, (r, c, v) => v.set(0.0005 + (c === 1 ? (r ? 0.003 : 0.0038) : c * 0.0034), 0.0038 + r * 0.0068 - (c === 1 ? (r ? -0.0012 : 0.0012) : 0), 0.0122), SKIN.glint, { from: [0, 0, -0.03], lean: (_r, _c, k) => k.set(0, 0.4, 1) });
     // The ear: a soft rose petal set low behind the eye, its back up, drooping out and a little forward.
     headAt(4.25, s * 1.12, at);
     const long = new T.Vector3(s * 0.76, shut ? -0.7 : -0.56, 0.16).normalize(),
-      under = new T.Vector3(s * -0.45, -0.5, 0.72).addScaledVector(long, -new T.Vector3(s * -0.45, -0.5, 0.72).dot(long)).normalize(),
-      ear = m.clone().multiply(new T.Matrix4().makeBasis(new T.Vector3().crossVectors(long, under), long, under).setPosition(at));
-    blob(out, ear, [0, 0.021, 0], [0.032, 0.0335, 0.0085], (x, y, z, into) => into.copy(lin(z > 0.2 ? FUR.pink : FUR[look.ear])).multiplyScalar(z > 0.2 ? 0.9 : mix(0.86, 1.12, sstep(y, -0.7, 0.7)) * (1 - 0.1 * x * x)), [0, 0, 0], 6, 6, (p) => {
-      p.x *= (1 - 0.36 * Math.max(0, -p.y) ** 1.5) * (1 - 0.3 * Math.max(0, p.y) ** 2); // narrow at its root, softly pointed
-      p.z += 1.9 * p.x * p.x + 1.0 * Math.max(0, p.y) ** 2; // cupped, its tip curling under
-    });
+      under = new T.Vector3(s * -0.45, -0.5, 0.72);
+    under.addScaledVector(long, -under.dot(long)).normalize();
+    skin(out, m.clone().multiply(frame.makeBasis(x.crossVectors(long, under), long, under).setPosition(at)), 2, 8, (r, c, v) => {
+      const a = (TAU * c) / 8, up = -Math.cos(a), px = Math.sin(a) * 0.031 * (1 - 0.3 * Math.max(0, -up)), py = 0.021 + up * (up > 0 ? 0.036 : 0.033);
+      if (r === 1) v.set(px, py, 9 * px * px + 0.011 * Math.max(0, up) ** 2);
+      else v.set(0, 0.023, r ? -0.0085 : 0.0);
+    }, (r, c, into) => into.copy(r ? furTone(look.ear, r === 2 ? 0 : 1) : lin(SKIN.pink)).multiplyScalar(r === 1 ? (c > 1 && c < 7 ? 1.0 : 0.84) : 0.95), { wrap: true, from: [0, 0.023, -0.004], weld: (r, c) => (r === 1 ? c : 0) });
   }
-  // The crown: a rosette, a fringe or a swept tuft.
-  const fur = lin(FUR[look.tuft.fur]),
-    tip = lin(FUR[look.tip[look.tuft.fur] ?? look.tuft.fur]),
-    dir = new T.Vector3();
-  const shaded = new T.Color(),
-    tuftLock = (u: number, v: number, lift: number, len: number, w: number, k: number, curl: number, ridge = 0.012) => {
-      headAt(u, v, at);
-      headNormal(u, v, n);
-      const own = 0.93 + 0.1 * hash(seed + k * 29);
-      lock(out, m, at.clone().addScaledVector(n, lift), dir, n.clone(), len, w, ridge, shaded.copy(fur).multiplyScalar(own).clone(), tip.clone().multiplyScalar(own), curl);
-    };
-  if (look.tuft.kind === 'rosette') {
-    headAt(3.85, 0, at);
-    headNormal(3.85, 0, n);
-    button(out, m.clone().multiply(new T.Matrix4().compose(at.clone().addScaledVector(n, -0.002), q.setFromUnitVectors(new T.Vector3(0, 0, 1), n), new T.Vector3(1, 1, 1))), [0.03, 0.032, 0.0115], FUR.white, 7, 2);
-    // A whorl: uneven locks spun out round one point (not a star), the outer lying down, the inner standing.
-    for (let i = 0; i < 14; i++) {
-      const low = i < 9, h = hash(seed + i * 3), a = low ? (TAU * (i + 0.5 * hash(seed + i))) / 9 : (TAU * (i - 9 + 0.5 * hash(seed + i))) / 5;
-      dir.set(Math.sin(a + 0.45), 0, Math.cos(a + 0.45)); // spun off the radius
-      headAt(3.85 + (low ? 0.3 : 0.12) * Math.cos(a) * -1, (low ? 0.16 : 0.07) * Math.sin(a), at);
-      headNormal(3.85, 0, n);
-      const own = 0.9 + 0.12 * hash(seed + i * 29);
-      lock(out, m, at.clone().addScaledVector(n, low ? 0.002 : 0.01), dir, n.clone().addScaledVector(dir, low ? 0.25 : -0.5).normalize(), (low ? 0.05 : 0.034) * (0.75 + 0.5 * h), low ? 0.034 : 0.028, 0.012, fur.clone().multiplyScalar(own * 0.86), tip.clone().multiplyScalar(own), low ? -0.008 : 0.014);
-    }
-  } else if (look.tuft.kind === 'fringe') {
-    for (let i = 0; i < 6; i++) {
-      const v = (i - 2.5) * 0.24;
-      dir.set(v * 0.55 + (hash(seed + i) - 0.5) * 0.3, -0.2, 1);
-      tuftLock(4.3 - 0.25 * hash(seed + i * 5), v, 0.008, 0.082 * (0.8 + 0.35 * hash(seed + i * 9)), 0.036, i, -0.006);
-    }
-  } else {
-    // Swept: a few flat strands combed back over the crown into the ruff.
-    for (let i = 0; i < 5; i++) {
-      const v = (i - 2) * 0.27;
-      dir.set(v * 0.35 + (hash(seed + i) - 0.5) * 0.35, 0.05, -1);
-      tuftLock(3.75 + 0.35 * hash(seed + i * 7), v, 0.001, 0.088 * (0.85 + 0.3 * hash(seed + i * 9)), 0.034, i, ruff && !fall ? -0.006 : -0.03, 0.006);
-    }
-  }
-  // The ruff: a cape of locks from the crown and the cheeks back over the shoulders.
-  if (!ruff) return;
-  const locks = 9,
-    rows = fall ? 2 : 1,
-    span = 2.15,
-    vOf = (c: number) => -span + (2 * span * (c + (c % 2 ? (hash(seed + c * 3) - 0.5) * 0.6 : 0))) / (locks * 2);
-  sheet(out, m, rows, locks * 2, (r, c, v) => {
-    const t = r / rows,
-      a = vOf(c),
-      len = 0.052 + (c % 2 ? 0.03 + 0.03 * hash(seed + c * 11) : 0);
-    headAt(4.9, a, v);
-    const k = 1.01 + 0.1 * t + (c % 2 ? 0.03 : 0) * t,
-      back = Math.max(0, Math.cos(a)); // the crown's locks, which fall when it sits up
-    v.set(v.x * k, 0.018 + (v.y - 0.018) * (k + 0.05 * t) - fall * back * t * t * 0.075, v.z - len * t * (1 - 0.1 * fall * back));
-  }, (r, c, _row, col, into) => {
-    const k = Math.floor(col / 2),
-      a = vOf(k * 2 + 1),
-      f: Fur = look.ruff ?? (Math.abs(a) < 0.36 && look.blaze ? look.blaze : look.cheek(Math.sign(a) || 1, 1));
-    into.copy(lin(FUR[f])).multiplyScalar((0.9 + 0.1 * (r / rows)) * (0.95 + 0.1 * hash(seed + k * 5))).lerp(lin(FUR[look.tip[f] ?? f]), 0.4 * (r / rows) * (c % 2));
+  // The crown's tuft: a crest's pale mop, its locks falling all round and long over the brow, or a fringe over it.
+  if (look.tuft === 'crest')
+    skin(out, m, 2, 18, (r, c, v) => {
+      const a = (TAU * (c + (r > 1 ? 0.5 * (hash(seed + c) - 0.5) : 0))) / 18, ahead = 0.5 + 0.5 * Math.cos(a), h = hash(seed + c * 3),
+        reach = r === 0 ? 0 : r === 1 ? 0.024 : (c % 2 ? 0.05 + 0.02 * h : 0.032) * mix(0.72, 1.3, ahead ** 1.5),
+        u = 4.05 - (Math.cos(a) * reach) / 0.045,
+        w = (Math.sin(a) * reach) / 0.1;
+      headAt(u, w, v).addScaledVector(headNormal(u, w, n), [0.017, 0.0135, 0.003][r]);
+    }, (r, c, into) => into.copy(furTone('cream', r === 2 ? 1 : 0)).multiplyScalar(r === 1 ? 0.99 : r === 2 && c % 2 === 0 ? 0.92 : 1.05), { wrap: true, from: [0, 0.03, 0.03], weld: (r, c) => (r ? c : 0) });
+  else if (look.tuft === 'fringe')
+    skin(out, m, 2, 12, (r, c, v) => {
+      const e = c / 6 - 1, k = c % 2, h = hash(seed + c * 5), // e: -1 .. 1 across the brow
+        u = r === 0 ? 4.9 - 1.5 * e * e + (k ? 0.25 : -0.1) : r === 1 ? 3.75 - 0.45 * e * e : 2.95 + 0.25 * e * e - (k ? 0.45 + 0.35 * h : -0.15),
+        w = (e + (r === 2 ? 0.12 * (h - 0.5) : 0)) * [0.62, 0.8, 0.95][r];
+      headAt(u, w, v).addScaledVector(headNormal(u, w, n), [0.001, 0.012, 0.005][r] * (r === 1 ? 1 - 0.7 * e * e : 1));
+    }, (r, c, into) => into.copy(furTone(r ? 'cream' : 'honey', r === 2 ? 1 : 0)).multiplyScalar([1, 1.03, c % 2 ? 1.05 : 0.93][r]), { from: [0, 0, 0] });
+}
+/** The ruff: a cape of locks from the crown and the cheeks back over the shoulders, where the head meets the coat. */
+function ruff(out: Soup, m: T.Matrix4, look: CoatLook, seed: number) {
+  const C = 16, span = 2.2,
+    vOf = (c: number) => -span + (2 * span * (c + (c % 2 ? (hash(seed + c * 3) - 0.5) * 0.5 : 0))) / C;
+  skin(out, m, 1, C, (r, c, v) => {
+    const a = vOf(c), k = c % 2;
+    headAt(r ? 4.7 : 4.62 + (k ? 0.36 : -0.1) + 0.3 * (hash(seed + c * 19) - 0.5), a, v);
+    const f = r ? 1.09 + 0.02 * k : 1.006;
+    v.set(v.x * f, 0.018 + (v.y - 0.018) * (r ? f + 0.03 - 0.02 * k : f), v.z - (r ? 0.05 + (k ? 0.03 + 0.03 * hash(seed + c * 11) : 0) : 0));
+  }, (r, c, into) => {
+    const a = vOf(c), f: Fur = look.ruff ?? (Math.abs(a) < 0.36 && look.blaze ? look.blaze : look.cheek(Math.sign(a) || 1, 1));
+    into.copy(furTone(f, 0)).lerp(furTone(f, 1), r * (c % 2) * 0.6).multiplyScalar(r && c % 2 === 0 ? 0.9 : 0.99);
   }, { from: [0, 0.01, 0.03] });
 }
 
-/**
- * Where a pose puts the parts. The body and the head turn about their own frames' origins (`body.at`
- * the ground under it, `head.at` the neck); feet are [x, y, z, toes' turn, toes' pitch]; a leg shows
- * where the feet leave the coat. `fly` lifts the hem's locks (in the air).
- */
-type Stance = {
-  body: { at: V3; turn: V3; size?: V3 };
-  head: { at: V3; turn: V3 };
-  feet: { at: V3; turn: V3; hind: boolean; hip?: V3 }[];
-  shut?: boolean;
-  fly?: number;
-  grass?: boolean;
-  drop?: number;
-  /** Haunches: soft thighs showing at the foot of a body sat up on them. */
-  haunch?: { at: V3; r: V3; turn: V3 }[];
+/** The poncho on the back: how far along the spine its front and rear corners reach, where its side corners hang, and how many squares each way it is woven in. */
+const CLOTH = { front: 0.98, rear: -0.86, across: -0.12, side: HANG + 0.12, puff: 0.026, cells: 8 };
+/** Whether the cloth covers a place on the coat. */
+const covered = (theta: number, phi: number) => {
+  const a = Math.cos(phi), x = a > CLOTH.across ? (a - CLOTH.across) / (CLOTH.front - CLOTH.across) : (CLOTH.across - a) / (CLOTH.across - CLOTH.rear);
+  return x + theta / CLOTH.side < (a > CLOTH.across ? 0.86 : 0.98);
 };
-const feetAt = (front: V3, hind: V3, yaw = 0.18): Stance['feet'] =>
+/**
+ * The poncho: a square of cloth laid as a soft diamond over the back, its corners at the nape, the
+ * rump and either flank, woven square by square: a plain hem, a ground, and on it one stepped diamond
+ * (the plaza's own figure) round a small one. A cream fringe finishes it and a rolled collar holds it.
+ */
+function poncho(out: Soup, m: T.Matrix4, neck: T.Matrix4, cloth: CuyPoncho, down: T.Vector3, seed: number, on?: (x: number, y: number, proud: number, v: T.Vector3) => unknown) {
+  const W = WOVEN[cloth], N = CLOTH.cells, mid = (N - 1) / 2;
+  /** The cloth at (p, q), each -1..1 along its own two edges: (1, 1) the front corner, (-1, -1) the rear. */
+  const at = (p: number, q: number, proud: number, v: T.Vector3) => {
+    const x = (p + q) / 2, y = (p - q) / 2, fold = 0.004 * Math.sin(5.5 * x + seed) * Math.abs(y) * 2;
+    if (on) return on(x, y, proud + fold, v);
+    const along = Math.min(0.995, Math.max(-0.995, CLOTH.across + x * (x > 0 ? CLOTH.front - CLOTH.across : CLOTH.across - CLOTH.rear)));
+    return coatPoint(Math.abs(y) * CLOTH.side, (y < 0 ? -1 : 1) * Math.acos(along), CLOTH.puff + proud + fold, down, v);
+  };
+  const from: V3 = [0, LOAF.y * 0.5, LOAF.z], course = (i: number) => (2 * i) / N - 1;
+  skin(out, m, N, N, (r, c, v) => at(course(r), course(c), 0, v), '#000000', {
+    from,
+    cell: (row, col, into) => {
+      const hem = row === 0 || col === 0 || row === N - 1 || col === N - 1, d = Math.abs(row - mid) + Math.abs(col - mid);
+      into.copy(lin(hem || d < 1.5 ? W.hem : d < 3.5 ? W.field : W.ground));
+    },
+  });
+  // The fringe: short fat tassels all round, hanging a little below the hem.
+  const T4 = 4 * N, rim = (k: number, o: number): [number, number] => {
+    const i = ((k % T4) + T4) % T4, e = Math.floor(i / N), f = -1 + (2 * (i % N)) / N;
+    return e === 0 ? [o, -f] : e === 1 ? [-f, -o] : e === 2 ? [-o, f] : [f, o];
+  };
+  skin(out, m, 1, T4, (r, c, v) => at(...rim(c, r ? (c % 2 ? 1.2 : 1.03) : 0.99), r ? -0.01 : -0.001, v), (r, c, into) => into.copy(lin('#eadfc8')).multiplyScalar(r ? (c % 2 ? 1 : 0.88) : 0.86), { wrap: true, from });
+  // The collar: a rolled band round the neck.
+  const S = 10, ring = new T.Vector3();
+  skin(out, neck, 2, S, (r, c, v) => {
+    const t = -1.5 + r * 1.55, a = (TAU * c) / S;
+    headAt(5.35, a, ring);
+    v.set(ring.x * (1.02 + 0.075 * Math.cos(t)), 0.018 + (ring.y - 0.018) * (1.02 + 0.09 * Math.cos(t)), ring.z - 0.014 + 0.0145 * Math.sin(t));
+  }, W.hem, { wrap: true, from: [0, 0.018, -0.03] });
+}
+
+/** A paw: where it stands and how it is turned, the hind ones longer; `hip`, where its leg leaves the coat (none where no leg shows). */
+type Foot = { at: V3; turn: V3; hind: boolean; hip?: V3 };
+const feetAt = (front: V3, hind: V3, yaw = 0.18): Foot[] =>
   [-1, 1].flatMap((s) => [
     { at: [s * front[0], front[1], front[2]] as V3, turn: [0, s * yaw, 0] as V3, hind: false, hip: [s * (front[0] - 0.004), 0.075, front[2] - 0.028] as V3 },
     { at: [s * hind[0], hind[1], hind[2]] as V3, turn: [0, s * (yaw + 0.12), 0] as V3, hind: true, hip: [s * (hind[0] - 0.014), 0.075, hind[2] - 0.006] as V3 },
   ]);
-function stanceOf(pose: CuyPose, seed: number): Stance {
-  const j = (n: number) => hash(seed * 7 + n) - 0.5; // the animal's own small differences
-  if (pose === 'nibble') return { body: { at: [0, -0.004, 0], turn: [0.07, 0, 0] }, head: { at: [0, 0.092, 0.07], turn: [0.42, 0.25 * j(1), 0.1 * j(2)] }, feet: feetAt([0.064, 0, 0.08], [0.09, 0, -0.108]), grass: true };
-  if (pose === 'trot') {
-    // Diagonal pairs: one front foot and the other hind foot forward together.
-    const s = hash(seed * 3 + 1) < 0.5 ? -1 : 1, k = 0.75 + 0.5 * hash(seed * 5 + 2);
-    return {
-      body: { at: [0, 0.016 + 0.006 * j(3), 0], turn: [-0.03, 0, 0.03 * s] },
-      head: { at: [0, 0.137 + 0.008 * j(4), 0.066], turn: [-0.02 + 0.08 * j(5), 0.12 * j(6), 0] },
-      feet: [
-        { at: [s * 0.055, 0.01, 0.1 * k + 0.04], turn: [-0.3, 0, 0], hind: false, hip: [s * 0.055, 0.075, 0.07] },
-        { at: [-s * 0.055, 0.004, 0.045], turn: [0.45, 0, 0], hind: false, hip: [-s * 0.055, 0.075, 0.07] },
-        { at: [-s * 0.082, 0.006, -0.055 * k - 0.02], turn: [-0.15, 0, 0], hind: true, hip: [-s * 0.078, 0.08, -0.13] },
-        { at: [s * 0.08, 0.012, -0.155 * k - 0.04], turn: [0.6, 0, 0], hind: true, hip: [s * 0.076, 0.08, -0.13] },
-      ],
-      drop: 0.06,
-    };
+/** A small soft paw, its sole at its own origin. */
+function paw(out: Soup, m: T.Matrix4, hind: boolean, tone: string) {
+  const [w, h, l] = hind ? [0.021, 0.026, 0.037] : [0.0195, 0.026, 0.028];
+  skin(out, m, 2, 5, (r, c, v) => {
+    const a = (TAU * c) / 5, k = [0, 1, 0.86][r];
+    v.set(Math.sin(a) * w * 1.05 * k, [h, h * 0.44, 0.001][r], 0.012 + Math.cos(a) * l * k);
+  }, (r, _c, into) => into.copy(lin(tone)).multiplyScalar([1.02, 1, 0.82][r]), { wrap: true, from: [0, h * 0.4, 0.012], weld: poles(2, true) });
+}
+/** A short furry leg from the hip to the paw. */
+function leg(out: Soup, hip: V3, foot: T.Vector3, hind: boolean, paint: (into: T.Color) => unknown) {
+  const a = new T.Vector3(...hip), d = foot.clone().sub(a), side = new T.Vector3(1, 0, 0), front = new T.Vector3().crossVectors(side, d).normalize();
+  skin(out, null, 1, 5, (r, c, v) => {
+    const g = (TAU * c) / 5, rad = r ? 0.0192 : hind ? 0.037 : 0.03;
+    v.copy(a).addScaledVector(d, r).addScaledVector(side, Math.sin(g) * rad).addScaledVector(front, Math.cos(g) * rad);
+  }, (r, _c, into) => (paint(into), into.multiplyScalar(0.84 + 0.1 * r)), { wrap: true, from: a.clone().addScaledVector(d, 0.5).toArray() as V3 });
+}
+/** A few broad blades of green on the ground round `at`, their ends in a mouth. */
+function greens(out: Soup, at: T.Vector3, seed: number) {
+  for (let i = 0; i < 4; i++) {
+    const a = -1.2 + i * 0.78 + 0.3 * hash(seed + i), l = 0.1 + 0.02 * hash(seed + i * 5);
+    skin(out, place([at.x, 0.013 + 0.005 * (i % 2), at.z], [0, a, 0]), 2, 2, (r, c, v) => v.set((c - 1) * [0.007, 0.0165, 0.0][r], (c === 1 ? 0.007 : 0) * (r < 2 ? 1 : 0), (r / 2) * l), (r, _c, into) => into.copy(lin(SKIN.leaf)).lerp(lin(SKIN.leafTip), r * 0.42), { from: [0, -1, 0.05] });
   }
-  if (pose === 'upright') {
-    // Sat up on its haunches, the paws at its chest: the body's shoulders swing up over its rump.
-    return {
-      body: { at: [0, 0.156, 0.1], turn: [-1.13, 0, 0] },
-      head: { at: [0, 0.292, 0.034], turn: [-0.04 + 0.1 * j(1), 0.35 * j(2), 0] },
-      feet: [
-        { at: [-0.072, 0, 0.038], turn: [0, -0.3, 0], hind: true },
-        { at: [0.072, 0, 0.038], turn: [0, 0.3, 0], hind: true },
-        { at: [-0.03, 0.186, 0.112], turn: [1.0, 0.35, 0], hind: false, hip: [-0.062, 0.222, 0.066] },
-        { at: [0.03, 0.186, 0.112], turn: [1.0, -0.35, 0], hind: false, hip: [0.062, 0.222, 0.066] },
-      ],
-      haunch: [-1, 1].map((s) => ({ at: [s * 0.062, 0.062, -0.006] as V3, r: [0.052, 0.062, 0.068] as V3, turn: [-0.3, s * 0.3, 0] as V3 })),
-    };
-  }
-  if (pose === 'sleep') return { body: { at: [0, -0.012, 0], turn: [0.02, 0, 0], size: [1.07, 0.84, 1.0] }, head: { at: [0.004, 0.062, 0.076], turn: [0.1, 0.42 * (hash(seed) < 0.5 ? -1 : 1), 0.12 * j(2)] }, feet: feetAt([0.05, 0, 0.12], [0.1, 0, -0.1], 0.3).map((f, i) => (i === 1 ? { ...f, at: [-0.135, 0.004, -0.165] as V3, turn: [0, -1.9, 0] as V3, hip: [-0.085, 0.04, -0.12] as V3 } : { ...f, hip: undefined })), shut: true };
-  if (pose === 'popcorn') {
-    // Straight up off all four feet with a twist, the hind legs kicked out behind.
-    const s = hash(seed * 3 + 1) < 0.5 ? -1 : 1;
-    return {
-      body: { at: [0, 0.125, 0], turn: [-0.3, s * 0.12, s * 0.2] },
-      head: { at: [s * -0.018, 0.275, 0.052], turn: [-0.42, s * 0.38, s * 0.1] },
-      feet: [
-        { at: [-0.066, 0.17, 0.115], turn: [0.7, -0.2, 0], hind: false, hip: [-0.055, 0.225, 0.06] },
-        { at: [0.07, 0.19, 0.12], turn: [0.5, 0.2, 0], hind: false, hip: [0.055, 0.23, 0.06] },
-        { at: [-0.1, 0.112, -0.235], turn: [1.25, -0.25, 0], hind: true, hip: [-0.07, 0.165, -0.13] },
-        { at: [0.105, 0.128, -0.245], turn: [1.1, 0.3, 0], hind: true, hip: [0.07, 0.175, -0.13] },
-      ],
-      fly: 0.014,
-    };
-  }
-  return { body: { at: [0, 0, 0], turn: [0, 0, 0] }, head: { at: [0, 0.124, 0.064], turn: [0.04 + 0.12 * j(1), 0.3 * j(2), 0] }, feet: feetAt([0.062, 0, 0.088], [0.09, 0, -0.108]) };
 }
 
-/** The poncho on the back: how far along the spine its front and rear corners reach and where its side corners hang; its weave is CLOTH.cells square. */
-const CLOTH = { front: 0.98, rear: -0.86, across: -0.12, side: HANG + 0.12, puff: 0.022, cells: 10 };
-/** The motif along each edge, two small stepped pyramids standing on the hem's stripe: the cells filled in the second and third courses in. */
-const MOTIF = [[1, 2, 3, 6, 7, 8], [2, 7]];
-/**
- * The poncho: a square of cloth laid as a soft diamond over the back, its corners at the nape, the
- * rump and either flank. A plain stripe runs round its hem with two small stepped pyramids on
- * each edge, woven square by square, and a chunky cream fringe finishes it; a rolled collar holds
- * it round the neck.
- */
-function poncho(out: Soup, m: T.Matrix4, head: T.Matrix4, cloth: CuyPoncho, down: T.Vector3, upright: boolean, seed: number) {
-  const W = WOVEN[cloth],
-    N = CLOTH.cells;
-  /** The cloth at (p, q), each -1..1 along its own two edges: (1, 1) the front corner, (-1, -1) the rear. */
-  const at = (p: number, q: number, proud: number, v: T.Vector3) => {
-    const x = (p + q) / 2, y = (p - q) / 2,
-      fold = 0.0035 * Math.sin(5.5 * x + seed) * Math.abs(y) * 2;
-    if (upright) return robe(Math.atan2(y, -x), Math.hypot(x, y) * 0.2, CLOTH.puff * 0.6 + proud + fold, v);
-    const along = Math.min(0.995, Math.max(-0.995, CLOTH.across + x * (x > 0 ? CLOTH.front - CLOTH.across : CLOTH.across - CLOTH.rear)));
-    return coatPoint(Math.abs(y) * CLOTH.side, (y < 0 ? -1 : 1) * Math.acos(along), CLOTH.puff + proud + fold, down, v);
-  };
-  const from: V3 = [0, LOAF.y * 0.5, LOAF.z],
-    course = (i: number) => (2 * i) / N - 1;
-  sheet(out, m, N, N, (r, c, v) => at(course(r), course(c), 0, v), (_r, _c, row, col, into) => {
-    const in_ = Math.min(row, col, N - 1 - row, N - 1 - col), // courses in from the hem
-      along = row === in_ || row === N - 1 - in_ ? col : row,
-      on = in_ > 0 && in_ < 3 && MOTIF[in_ - 1].includes(along);
-    into.copy(lin(in_ === 0 ? W.edge : on ? W.band : W.field));
-  }, { from });
-  // The fringe: short fat tassels all round, hanging a little below the cloth's edge.
-  const T_ = 12,
-    rim = (c: number, out_: number): [number, number] => {
-      const k = ((c % (4 * T_)) + 4 * T_) % (4 * T_), e = Math.floor(k / T_), f = -1 + (2 * (k % T_)) / T_, o = 1 + out_;
-      return e === 0 ? [o, -f] : e === 1 ? [-f, -o] : e === 2 ? [-o, f] : [f, o];
-    };
-  sheet(out, m, 1, 4 * T_, (r, c, v) => {
-    const [p, q] = rim(c, r ? (c % 2 ? 0.17 : 0.03) : -0.01);
-    at(p, q, r ? -0.011 : 0, v);
-  }, (r, c, _row, _col, into) => into.copy(lin('#eadfc8')).multiplyScalar(r ? (c % 2 ? 1 : 0.88) : 0.84), { wrap: true, from });
-  // The collar: a rolled band round the neck (round the body's own when it sits up).
-  const S = 12,
-    ring = new T.Vector3(),
-    band = soup();
-  sheet(band, upright ? m : head, 2, S, (r, c, v) => {
-    const a = (TAU * c) / S, t = -1.5 + r * 1.55, roll = 0.0135;
-    if (upright) {
-      robe(a, 0.012, 0.004, ring);
-      const k = 1 + (roll * (0.4 + Math.cos(t))) / Math.hypot(ring.x, ring.y - LOAF.y);
-      v.set(ring.x * k, LOAF.y + (ring.y - LOAF.y) * k, ring.z + roll * Math.sin(t));
-      return;
-    }
-    headAt(5.35, a, ring);
-    v.set(ring.x * (1.02 + 0.09 * Math.cos(t)), 0.018 + (ring.y - 0.018) * (1.02 + 0.1 * Math.cos(t)), ring.z - 0.012 + roll * Math.sin(t));
-  }, (_r, c, _row, _col, into) => into.copy(lin(W.edge)).multiplyScalar(0.96 + 0.05 * Math.cos(c)), { wrap: true });
-  outside(band, upright ? new T.Vector3(0, LOAF.y, LOAF.z + LOAF.az * 0.8).applyMatrix4(m) : new T.Vector3(0, 0.018, 0).applyMatrix4(head), out);
+/** A cuy's own coat: which side its patches fall on, how far back its collar runs. */
+function lookOf(name: CuyCoat, seed: number): CoatLook {
+  const kind = LOOKS[name], sided = hash(seed * 11 + 3) < 0.5 ? -1 : 1, shift = (hash(seed * 13 + 5) - 0.5) * 0.26;
+  return { ...kind, body: (into, a, s, t) => kind.body(into, a + shift, s * sided, t), cheek: (s, f) => kind.cheek(s * sided, f) };
 }
-/** Add a ring-shaped soup to another, wound so that on the whole it faces away from `from`. */
-function outside(ring: Soup, from: T.Vector3, out: Soup) {
-  let facing = 0;
-  for (let i = 0; i < ring.p.length; i += 3) facing += ring.n[i] * (ring.p[i] - from.x) + ring.n[i + 1] * (ring.p[i + 1] - from.y) + ring.n[i + 2] * (ring.p[i + 2] - from.z);
-  append(out, ring, facing < 0);
-}
-/** Add one soup to another, turned inside out when `flip`. */
-function append(out: Soup, part: Soup, flip = false) {
-  const order = flip ? [0, 2, 1] : [0, 1, 2];
-  for (let i = 0; i < part.p.length; i += 9)
-    for (const k of order)
-      for (let j = 0; j < 3; j++) {
-        out.p.push(part.p[i + k * 3 + j]);
-        out.n.push(flip ? -part.n[i + k * 3 + j] : part.n[i + k * 3 + j]);
-        out.c.push(part.c[i + k * 3 + j]);
-      }
-}
-/** A point `len` down from the neck on the upright body at angle a round its long axis (0 the back, pi the belly), hanging clear of it. */
-function robe(a: number, len: number, puff: number, out: T.Vector3) {
-  const z0 = LOAF.z + LOAF.az * 0.86,
-    z = z0 - len;
-  // The widest the body is at or above this height, in this direction.
-  let best = 0;
-  for (let k = 0; k <= 4; k++) {
-    const zz = Math.min(LOAF.az * 0.93, z0 - (len * k) / 4 - LOAF.z),
-      kk = zz / LOAF.az,
-      sq = Math.sqrt(Math.max(0, 1 - Math.min(1, Math.abs(kk)) ** 2.4)),
-      ca = Math.cos(a),
-      sa = Math.sin(a),
-      up = ca > 0 ? LOAF.ay : LOAF.under;
-    best = Math.max(best, sq / Math.hypot(sa / (LOAF.ax * (1 - 0.13 * kk)), ca / up));
-  }
-  const r = best + puff + 0.05 * len;
-  return out.set(Math.sin(a) * r, LOAF.y + Math.cos(a) * r, z);
-}
-
-function buildCuy(coat: CuyCoat, pose: CuyPose, cloth: CuyPoncho | null, seed: number): Soup {
-  const kind = LOOKS[coat],
-    // Its own markings: which side the patches fall on, how far back the collar runs.
-    side_ = hash(seed * 11 + 3) < 0.5 ? -1 : 1,
-    shift = (hash(seed * 13 + 5) - 0.5) * 0.26,
-    out = soup(),
-    look: CoatLook = { ...kind, body: (a, s, w) => kind.body(a, s * side_, w + shift), cheek: (s, f) => kind.cheek(s * side_, f) },
-    st = stanceOf(pose, seed),
-    body = place(st.body.at, st.body.turn, st.body.size ?? 1),
-    head = place(st.head.at, st.head.turn, 1.0),
-    down = new T.Vector3(0, -1, 0).applyQuaternion(new T.Quaternion().setFromEuler(new T.Euler(...st.body.turn, 'YXZ')).invert()),
-    upright = pose === 'upright';
-  // The core: the body under the drapes, darker toward the belly (paler on the belly of a pale one).
-  const core = new T.Vector3();
-  sheet(out, body, 6, 14, (r, c, v) => {
-    const th = (Math.PI * (r + 0.35 * (r === 0 ? -1 : 0))) / 6;
-    loafAt(Math.max(0, th), (TAU * c) / 14, v);
-    core.set(0, LOAF.y, LOAF.z);
-    v.sub(core).multiplyScalar(0.97).add(core);
-  }, (r, c, _row, col, into) => {
-    const ph = (TAU * (col + 0.5)) / 14,
-      belly = sstep(r / 6, 0.55, 0.8);
-    into.copy(lin(FUR[look.body(Math.cos(ph), Math.sin(ph), 0)])).multiplyScalar(0.82).lerp(tmp.a && lin(FUR[look.belly]), belly * (upright ? 0.95 : 0.6)).multiplyScalar(upright ? 1 : mix(1, 0.72, belly));
-    void c;
-  }, { wrap: true, from: [0, LOAF.y, LOAF.z] });
-  const drapes = (look.long ? LONG : DRAPES).map((d, k) => ({
-      ...d,
-      // Stepping out, the hem rides a little higher; sat up, the coat falls down the back to the haunches.
-      edge: d.edge > HANG ? (upright ? 1.16 : d.edge - (st.drop ?? 0)) : d.edge,
-      sweep: d.sweep * (upright ? (cloth ? 0.5 : 2.4) : 1),
-      teeth: d.teeth * (upright ? 0.7 : 1),
-      // Under a cloth only the hem shows, and the rump behind it.
-      gap: cloth && (upright || !k) ? 2.0 : upright ? (d.gap ? 1.05 : 0.8) : d.gap,
-      locks: cloth && (upright || !k) ? 4 : d.locks,
-    }));
-  drapes.forEach((d, k) => {
-    if (!(cloth && upright && !k)) drape(out, body, look, seed * 101 + k * 211, d, down, st.fly ?? 0);
-  });
-  headOf(out, head, look, seed * 53 + 7, !!st.shut, !cloth, upright ? 1 : 0);
-  if (cloth) poncho(out, body, head, cloth, down, upright, seed);
-  for (const h of st.haunch ?? []) blob(out, new T.Matrix4(), h.at, h.r, (_x, y, z, into) => into.copy(lin(FUR[look.body(-0.8, Math.sign(h.at[0]), 0)])).multiplyScalar(mix(0.86, 1, sstep(y, -0.6, 0.4)) * (z > 0.6 ? 1.03 : 1)), h.turn, 9, 6);
-  // Feet: small soft paws, the hind ones longer; a short furry leg where they leave the coat.
-  for (const f of st.feet) {
-    const foot = place(f.at, f.turn),
-      size: V3 = f.hind ? [0.021, 0.0135, 0.037] : [0.0195, 0.0135, 0.028];
-    sheet(out, foot.clone().multiply(place([0, 0.011, 0.012])), 4, 6, (r, c, v) => {
-      const th = (Math.PI * r) / 4, ph = (TAU * c) / 6;
-      v.set(Math.sin(th) * Math.sin(ph) * size[0], Math.cos(th) * size[1] * (r > 2 ? 0.8 : 1), Math.sin(th) * Math.cos(ph) * size[2]);
-    }, (_r, c, _row, _col, into) => into.copy(lin(FUR[look.paw])).multiplyScalar(c % 6 === 0 ? 0.93 : 1), { wrap: true, from: [0, 0, 0] });
-    if (f.hip) {
-      const a = new T.Vector3(...f.hip), b = new T.Vector3(0, 0.014, 0).applyMatrix4(foot),
-        d = b.clone().sub(a),
-        side = new T.Vector3(1, 0, 0), front = new T.Vector3().crossVectors(side, d).normalize(),
-        fur = FUR[look.body(f.hind ? -0.7 : 0.8, Math.sign(f.at[0]), 0)];
-      sheet(out, new T.Matrix4(), 1, 6, (r, c, v) => {
-        const g = (TAU * c) / 6, rad = r ? 0.0185 : f.hind ? 0.036 : 0.029;
-        v.copy(a).addScaledVector(d, r).addScaledVector(side, Math.sin(g) * rad).addScaledVector(front, Math.cos(g) * rad);
-      }, (r, _c, _row, _col, into) => into.copy(lin(fur)).multiplyScalar(0.84 + 0.1 * r), { wrap: true, from: a.clone().addScaledVector(d, 0.5).toArray() as V3 });
-    }
-  }
-  // Nibbling: a few broad blades of green, their ends in its mouth.
-  if (st.grass)
-    for (let i = 0; i < 4; i++) {
-      const root = new T.Vector3(0, -0.02, 0.17).applyMatrix4(head), a = -1.15 + i * 0.75 + 0.3 * hash(seed + i),
-        blade = place([root.x, 0.014 + 0.006 * i, root.z], [0.05, a, 0.2 * (hash(seed + i * 3) - 0.5)]);
-      blob(out, blade, [0, 0, 0.05], [0.0125, 0.0045, 0.056], (_x, _y, z, into) => into.copy(lin(FUR.leaf)).lerp(lin(FUR.leafTip), 0.6 * sstep(z, -0.2, 1)), [0, 0, 0], 6, 4);
-    }
-  // Nothing through the ground, unless it is in the air.
-  if (pose !== 'popcorn') for (let i = 1; i < out.p.length; i += 3) if (out.p[i] < 0.003) out.p[i] = 0.003;
-  footShade(out, pose === 'popcorn' ? 1 : 0.74, 0.085);
-  const own = 0.95 + 0.08 * hash(seed * 17 + 9); // no two quite the same tone
+/** What every cuy ends with: nothing through the ground, its foot shade, and a tone of its own. */
+function finish(out: Soup, seed: number) {
+  for (let i = 1; i < out.p.length; i += 3) if (out.p[i] < 0.003) out.p[i] = 0.003;
+  footShade(out, 0.74, 0.085);
+  const own = 0.95 + 0.08 * hash(seed * 17 + 9);
   for (let i = 0; i < out.c.length; i++) out.c[i] *= own;
   return out;
+}
+/**
+ * A cuy on its four feet, standing, nibbling with its head down or asleep. The legs are the last of its
+ * triangles, so a herd can move them (`legs`, what app/cuy-herd.ts steps with).
+ */
+function buildCuy(name: CuyCoat, pose: Exclude<CuyPose, 'upright'>, cloth: CuyPoncho | null, seed: number, locks: number) {
+  const out = soup(), look = lookOf(name, seed),
+    j = (n: number) => hash(seed * 7 + n) - 0.5, // the animal's own small differences
+    [at, turn, size, neck, nod, feet]: [V3, V3, V3 | number, V3, V3, Foot[]] =
+      pose === 'nibble' ? [[0, -0.004, 0], [0.07, 0, 0], 1, [0, 0.092, 0.07], [0.42, 0.25 * j(1), 0.1 * j(2)], feetAt([0.064, 0, 0.08], [0.09, 0, -0.108])]
+      : pose === 'sleep' ? [[0, -0.012, 0], [0.02, 0, 0], [1.07, 0.84, 1], [0.004, 0.062, 0.076], [0.1, 0.42 * (hash(seed) < 0.5 ? -1 : 1), 0.12 * j(2)], feetAt([0.05, 0, 0.12], [0.1, 0, -0.1], 0.3).map((f) => ({ ...f, hip: undefined }))]
+      : [[0, 0, 0], [0, 0, 0], 1, [0, 0.124, 0.064], [0.04 + 0.12 * j(1), 0.3 * j(2), 0], feetAt([0.062, 0, 0.088], [0.09, 0, -0.108])],
+    body = place(at, turn, size),
+    head = place(neck, nod),
+    down = new T.Vector3(0, -1, 0).applyQuaternion(new T.Quaternion().setFromEuler(new T.Euler(...turn, 'YXZ')).invert());
+  coat(out, body, look, seed * 101, down, locks, cloth ? covered : undefined);
+  // Its underside, in the coat's shade: nobody sees it, but without it its shadow would have a hole in it.
+  skin(out, body, 1, 7, (r, c, v) => {
+    const a = (TAU * c) / 7;
+    v.set(Math.sin(a) * 0.134 * r, 0.112, LOAF.z + Math.cos(a) * 0.194 * r);
+  }, (_r, _c, into) => into.copy(furTone(look.belly, 0)).multiplyScalar(0.5), { wrap: true, from: [0, 0.2, LOAF.z], weld: poles(1, true) });
+  headOf(out, head, look, seed * 53 + 7, pose === 'sleep');
+  if (cloth) poncho(out, body, head, cloth, down, seed);
+  else ruff(out, head, look, seed * 53 + 7);
+  if (pose === 'nibble') greens(out, new T.Vector3(0, -0.02, 0.17).applyMatrix4(head), seed);
+  const legs = feet.map((f) => {
+    const m = place(f.at, f.turn), from = out.p.length / 3;
+    if (f.hip) leg(out, f.hip, new T.Vector3(0, 0.014, 0).applyMatrix4(m), f.hind, (into) => look.body(into, f.hind ? -0.7 : 0.8, Math.sign(f.at[0]), 0));
+    const foot = out.p.length / 3;
+    paw(out, m, f.hind, look.paw);
+    return { at: f.at, hip: f.hip ?? f.at, from, foot, to: out.p.length / 3 };
+  });
+  return { soup: finish(out, seed), legs };
+}
+/**
+ * A leg of a cuy that walks: where its paw stands (in the cuy's own frame), and its corners in the
+ * mesh from the `from`th on: where each is at rest (`rest`, x y z) and whether it goes with the paw
+ * (`goes`, 1) or stays at the hip (0).
+ */
+export type CuyLeg = { at: V3; from: number; rest: Float32Array; goes: Uint8Array };
+function legsOf({ soup: { p }, legs }: ReturnType<typeof buildCuy>): CuyLeg[] {
+  return legs.map(({ at, hip, from, foot, to }) => {
+    const rest = new Float32Array(p.slice(from * 3, to * 3)), d = [at[0] - hip[0], 0.014 - hip[1], at[2] - hip[2]], l = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
+    return { at, from, rest, goes: Uint8Array.from({ length: to - from }, (_, i) => (from + i >= foot || ((rest[i * 3] - hip[0]) * d[0] + (rest[i * 3 + 1] - hip[1]) * d[1] + (rest[i * 3 + 2] - hip[2]) * d[2]) / l > 0.5 ? 1 : 0)) };
+  });
+}
+/**
+ * A cuy sat up on its haunches, 0.41 tall: a pear of a body, its belly pale and smooth before and its
+ * coat combed down its back and sides in the same two tiers, soft thighs, and its paws at its chest.
+ */
+function buildUpright(name: CuyCoat, seed: number): Soup {
+  const out = soup(), look = lookOf(name, seed), s0 = seed * 101,
+    j = (n: number) => hash(seed * 7 + n) - 0.5,
+    N = 20,
+    // From the neck down: its height, its middle's z, its half width, its depth before and behind, and the coat's tone.
+    B: [number, number, number, number, number, number][] = [[0.3, 0.03, 0.06, 0.055, 0.06, 0.94], [0.235, 0.02, 0.096, 0.08, 0.09, 1], [0.15, 0.008, 0.11, 0.094, 0.114, 1.03], [0.147, 0.008, 0.107, 0.094, 0.11, 0.86], [0.085, 0.0, 0.112, 0.092, 0.132, 0.98], [0.02, -0.01, 0.1, 0.06, 0.142, 0.95]];
+  skin(out, null, 5, N, (r, c, v) => {
+    const a = (TAU * c) / N, back = sstep(-Math.cos(a), -0.55, 0), k = c % 2, [y, z, w, f, b] = B[r],
+      upper = r === 2 || r === 3, ridge = r > 3 ? 1 - k : k,
+      out_ = back * (r === 3 ? (k ? 0 : 0.009) : 0.004 + 0.009 * ridge) + (r === 5 ? 0.006 * back * ridge : 0),
+      drop = back * (upper ? (k ? -0.045 - 0.03 * hash(s0 + c * 13) : 0.02) : r === 5 ? (ridge ? -0.012 : 0.022) : 0);
+    v.set(Math.sin(a) * (w + out_), Math.max(0.004, y + drop), z + Math.cos(a) * ((Math.cos(a) > 0 ? f : b) + out_));
+  }, (r, c, into) => {
+    const a = (TAU * c) / N, along = mix(0.95, -0.7, (0.3 - B[r][0]) / 0.29) + 0.12 * (hash(s0 + c * 7) - 0.5);
+    look.body(into, along, Math.sin(a), r === 2 && c % 2 ? 1 : 0);
+    into.lerp(furTone(look.belly, 1), 0.94 * sstep(Math.cos(a), 0.25, 0.7)).multiplyScalar(mix(1, B[r][5], sstep(-Math.cos(a), -0.4, 0.2)) * (r === 5 ? 0.9 : 1));
+  }, { wrap: true, from: [0, 0.15, 0] });
+  const head = place([0, 0.292, 0.034], [-0.04 + 0.1 * j(1), 0.35 * j(2), 0]);
+  headOf(out, head, look, seed * 53 + 7, false);
+  for (const s of [-1, 1]) {
+    // The thigh, the long foot under it, and the arm with its paw drawn up.
+    blob(out, null, [s * 0.078, 0.06, 0.03], [0.051, 0.06, 0.066], (_x, y, z, into) => {
+      look.body(into, -0.75, s, 0);
+      into.multiplyScalar(mix(0.86, 1.02, sstep(y, -0.6, 0.4)) * (z > 0.6 ? 1.03 : 1));
+    }, [-0.3, s * 0.3, 0], 7, 3);
+    paw(out, place([s * 0.08, 0, 0.064], [0, s * 0.3, 0]), true, look.paw);
+    const m = place([s * 0.031, 0.18, 0.115], [0.75, -s * 0.35, 0]);
+    leg(out, [s * 0.068, 0.222, 0.06], new T.Vector3(0, 0.012, 0).applyMatrix4(m), false, (into) => look.body(into, 0.8, s, 0));
+    paw(out, m, false, look.paw);
+  }
+  return finish(out, seed);
 }
 
 /* ------------------------------------------------------------------ */
 /* The supporting cast                                                 */
 /* ------------------------------------------------------------------ */
+const UP = new T.Vector3(0, 1, 0);
+/**
+ * A smooth bright eye lying on a head: its middle at `at` on the skin, looking along `look`, `r` round.
+ * The dome's sides run on under the skin, so on an uneven cheek it is still round and none of it
+ * stands off; one glint lies on it.
+ */
+function bead(out: Soup, m: T.Matrix4 | null, at: V3, look: V3, r: number, tone: string, glint = 0.3) {
+  const n = new T.Vector3(...look).normalize(), x = new T.Vector3(0, 1, 0).cross(n).normalize(), y = new T.Vector3().crossVectors(n, x),
+    f = new T.Matrix4().makeBasis(x, y, n).setPosition(...at);
+  if (m) f.premultiply(m);
+  const on = (px: number, py: number, over: number, v: T.Vector3) => v.set(px * r, py * r, r * (0.75 * (1 - Math.hypot(px, py)) + over));
+  skin(out, f, 1, 7, (row, c, v) => {
+    const a = (TAU * c) / 7, q = row ? 0 : 1.15;
+    on(Math.sin(a) * q, Math.cos(a) * q, 0, v);
+  }, tone, { wrap: true, from: [0, 0, -r], weld: (row, c) => (row ? 0 : c), lean: (row, c, k) => !row && k.set(Math.sin((TAU * c) / 7), Math.cos((TAU * c) / 7), 0.4) });
+  if (glint) skin(out, f, 1, 1, (row, c, v) => on(0.08 + c * glint, 0.2 + row * glint, 0.06, v), SKIN.glint, { from: [0, 0, -r] });
+}
+/** A petal two-sided leaf (an ear, a flipper): a rim of `rim` points round a middle before and one behind, `inside` the tone of its front. */
+function petal(out: Soup, m: T.Matrix4, rim: V3[], front: V3, back: V3, inside: string, tone: string) {
+  const n = rim.length;
+  skin(out, m, 2, n, (r, c, v) => v.set(...(r === 1 ? rim[c] : r ? back : front)), (r, _c, into) => into.copy(lin(r ? tone : inside)), { wrap: true, from: [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2, (front[2] + back[2]) / 2], weld: (r, c) => (r === 1 ? c : 0) });
+}
+/**
+ * One ring of a body or a limb: its middle's height and place along z, the way the body runs there
+ * (radians up from +z; a leg's runs down), its half width, and how far it reaches over (toward the
+ * back, or before, for a leg) and under its middle.
+ */
+type Ring = [number, number, number, number, number, number];
+/** Fleece: soft curls `pitch` apart, standing out by `amp`. */
+type Wool = { pitch: number; amp: number; seed: number };
 /** A soft cell field: 1 in the middle of a curl of wool, falling to 0 in the valleys between curls about 1 apart. */
 function curlAt(x: number, y: number, z: number, seed: number) {
   const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
@@ -742,114 +671,68 @@ function curlAt(x: number, y: number, z: number, seed: number) {
       }
   return Math.max(0, 1 - best / 0.66);
 }
-type Wool = { pitch: number; amp: number; seed: number };
-/** How far a curl stands out, and how light it is: the valleys between curls in soft shade. */
-const curlOut = (c: number, w: Wool) => w.amp * (c ** 0.75 - 0.3),
-  curlTone = (c: number) => mix(0.85, 1.03, sstep(c, 0.0, 0.5));
-const balls = new Map<number, { pts: T.Vector3[]; tri: number[] }>();
-/** A unit icosphere with shared corners. */
-function ball(detail: number) {
-  let b = balls.get(detail);
-  if (!b) {
-    const p = new T.IcosahedronGeometry(1, detail).getAttribute('position'), ids = new Map<string, number>(), pts: T.Vector3[] = [], tri: number[] = [];
-    for (let i = 0; i < p.count; i++) {
-      const v = new T.Vector3().fromBufferAttribute(p, i), key = `${Math.round(v.x * 1e4)},${Math.round(v.y * 1e4)},${Math.round(v.z * 1e4)}`;
-      let k = ids.get(key);
-      if (k === undefined) {
-        ids.set(key, (k = pts.length));
-        pts.push(v);
-      }
-      tri.push(k);
-    }
-    balls.set(detail, (b = { pts, tri }));
-  }
-  return b;
-}
 /**
- * A lump of fleece: a ball of radii r at `at`, its surface swelling into the animal's own field of
- * soft curls, so neighbouring lumps read as one coat; paler on top, its valleys in shade, and its
- * normals leant back to the ball's, so the curls shade softly and never as facets.
+ * A body through rings, its surface swelling into the animal's own field of soft curls when it is
+ * `wool` (so neighbouring parts read as one coat). `x` is its middle's place across. Closed at an end
+ * whose ring has no width; open at one that has, and at its first the wool may hang over what is under
+ * it in soft points (`lip`, how far).
  */
-function fleece(out: Soup, m: T.Matrix4, at: V3, r: V3, tone: string, top: string, w: Wool, detail: number, turn: V3 = [0, 0, 0]) {
-  const { pts, tri } = ball(detail),
-    local = m.clone().multiply(place(at, turn)),
-    curl: number[] = [],
-    base = pts.map((u) => new T.Vector3(u.x / r[0], u.y / r[1], u.z / r[2]).normalize()),
-    v = pts.map((u, i) => {
-      const p = new T.Vector3(u.x * r[0], u.y * r[1], u.z * r[2]), c = curlAt((p.x + at[0]) / w.pitch, (p.y + at[1]) / w.pitch, (p.z + at[2]) / w.pitch, w.seed);
-      curl.push(c);
-      return p.addScaledVector(base[i], curlOut(c, w));
-    }),
-    sums = pts.map(() => new T.Vector3()),
-    e1 = new T.Vector3(), e2 = new T.Vector3();
-  for (let i = 0; i < tri.length; i += 3) {
-    const [a, b, c] = [tri[i], tri[i + 1], tri[i + 2]];
-    e1.subVectors(v[b], v[a]).cross(e2.subVectors(v[c], v[a]));
-    for (const k of [a, b, c]) sums[k].add(e1);
-  }
-  tmp.nm.getNormalMatrix(local);
-  for (const k of tri) {
-    tmp.a.copy(v[k]).applyMatrix4(local);
-    out.p.push(tmp.a.x, tmp.a.y, tmp.a.z);
-    tmp.b.copy(sums[k]).normalize().addScaledVector(base[k], 0.3).applyMatrix3(tmp.nm).normalize();
-    out.n.push(tmp.b.x, tmp.b.y, tmp.b.z);
-    tmp.col.copy(lin(tone)).lerp(lin(top), 0.6 * sstep(tmp.b.y, 0.1, 0.9) * sstep(curl[k], 0.1, 0.7)).multiplyScalar(curlTone(curl[k]) * mix(0.84, 1, sstep(tmp.b.y, -0.9, 0.1)));
-    out.c.push(tmp.col.r, tmp.col.g, tmp.col.b);
-  }
-}
-/** A round, tapering limb through points, closed at its end. */
-function limb(out: Soup, m: T.Matrix4, points: V3[], radii: number[], paint: (t: number, into: T.Color) => unknown, seg = 8, steps = 6, wool?: Wool, top?: string) {
-  const curve = new T.CatmullRomCurve3(points.map((p) => new T.Vector3(...p)), false, 'centripetal'),
-    frames = curve.computeFrenetFrames(steps, false),
-    rad = (t: number) => {
-      const f = t * (radii.length - 1), i = Math.min(radii.length - 2, Math.floor(f));
-      return mix(radii[i], radii[i + 1], f - i);
-    };
-  const curls = new Map<number, number>();
-  // Faces are wound from the curve itself: a tube's outside is away from its own middle line.
-  const tube = soup();
-  sheet(tube, m, steps + 1, seg, (r, c, v) => {
-    const t = Math.min(1, r / steps), a = (TAU * c) / seg, end = r > steps ? 0.02 : 1;
-    curve.getPointAt(t, v);
-    const k = rad(t) * end * (wool && !r ? 0.3 : 1), // wool's first ring drawn in, so its root never shows a rim
-      j = Math.min(steps, r),
-      out_ = new T.Vector3().addScaledVector(frames.normals[j], Math.cos(a)).addScaledVector(frames.binormals[j], Math.sin(a));
-    v.addScaledVector(out_, k);
-    if (r > steps) v.addScaledVector(frames.tangents[steps], rad(1) * 0.55);
-    if (wool) {
-      const q = curlAt(v.x / wool.pitch, v.y / wool.pitch, v.z / wool.pitch, wool.seed);
-      curls.set(r * 100 + (c % seg), q);
-      v.addScaledVector(out_, r ? curlOut(q, wool) * end : 0);
+function through(out: Soup, m: T.Matrix4 | null, rings: Ring[], cols: number, tone: (r: number, c: number, into: T.Color) => unknown, o: { wool?: Wool; x?: number; lip?: number } = {}) {
+  const R = rings.length - 1, w = o.wool, curls: number[] = [],
+    shut = (r: number) => rings[r][3] === 0;
+  // Wound outward from its own middle line, ring by ring: a bent body's outside is not away from any one point.
+  const part = soup();
+  skin(part, null, R, cols, (r, c, v) => {
+    const [cy, cz, run, hw, over, under] = rings[r], even = (TAU * (c + (w ? 0.5 * (r % 2) : 0))) / cols, a = even - (w ? 0.32 * Math.sin(even) : 0), ca = Math.cos(a), sa = Math.sin(a),
+      set = (l: number) => {
+        const n = ca * ((ca > 0 ? over : under) + l);
+        return v.set((o.x ?? 0) + sa * (hw + l), cy + n * Math.cos(run), cz - n * Math.sin(run));
+      };
+    set(0);
+    const q = w && !shut(r) ? sstep(curlAt(v.x / w.pitch, v.y / w.pitch, v.z / w.pitch, w.seed), 0.3, 0.98) : 0.5;
+    curls[r * cols + c] = q;
+    if (w && !shut(r)) set(w.amp * (q - 0.5));
+    if (o.lip && !r) {
+      const l = o.lip * hash(c * 7 + (w?.seed ?? 0));
+      v.y -= l * Math.sin(run);
+      v.z -= l * Math.cos(run);
     }
-  }, (r, c, _row, _col, into) => {
-    paint(Math.min(1, r / steps), into);
-    if (wool) into.multiplyScalar(curlTone(curls.get(r * 100 + (c % seg)) ?? 1));
-  }, { wrap: true, from: undefined });
-  // One global check of the winding against the curve.
+  }, (r, c, into) => {
+    tone(r, c, into);
+    if (w) into.multiplyScalar(mix(0.62, 1.1, curls[r * cols + c]));
+  }, { wrap: true, weld: (r, c) => (shut(r) ? 0 : c) });
   let facing = 0;
-  const p = new T.Vector3(), n = new T.Vector3(), inv = m.clone().invert(), near = new T.Vector3();
-  for (let i = 0; i < tube.p.length; i += 27) {
-    p.set(tube.p[i], tube.p[i + 1], tube.p[i + 2]).applyMatrix4(inv);
-    n.set(tube.n[i], tube.n[i + 1], tube.n[i + 2]);
-    let best = Infinity;
-    for (let s = 0; s <= 8; s++) {
-      curve.getPointAt(s / 8, tmp.a);
-      const d = tmp.a.distanceToSquared(p);
-      if (d < best) {
-        best = d;
-        near.copy(tmp.a);
-      }
+  for (let i = 0; i < part.p.length; i += 9) {
+    // The nearest ring's middle.
+    let best = Infinity, by = 0, bz = 0;
+    for (const k of rings) {
+      const d = (part.p[i + 1] - k[0]) ** 2 + (part.p[i + 2] - k[1]) ** 2;
+      if (d < best) { best = d; by = k[0]; bz = k[1]; }
     }
-    facing += n.dot(p.sub(near));
+    facing += part.n[i] * (part.p[i] - (o.x ?? 0)) + part.n[i + 1] * (part.p[i + 1] - by) + part.n[i + 2] * (part.p[i + 2] - bz);
   }
-  // Wool is lit like the fleece it grows out of: paler on top, in shade beneath.
-  if (top)
-    for (let i = 0; i < tube.c.length; i += 3) {
-      const up = facing < 0 ? -tube.n[i + 1] : tube.n[i + 1];
-      tmp.col.setRGB(tube.c[i], tube.c[i + 1], tube.c[i + 2]).lerp(lin(top), 0.5 * sstep(up, 0.1, 0.9)).multiplyScalar(mix(0.84, 1, sstep(up, -0.9, 0.1)));
-      tmp.col.toArray(tube.c, i);
+  const order = facing < 0 ? [0, 2, 1] : [0, 1, 2], sign = facing < 0 ? -1 : 1;
+  if (m) nm.getNormalMatrix(m);
+  for (let i = 0; i < part.p.length; i += 9)
+    for (const k of order) {
+      const q = i + k * 3;
+      v0.set(part.p[q], part.p[q + 1], part.p[q + 2]);
+      v1.set(part.n[q] * sign, part.n[q + 1] * sign, part.n[q + 2] * sign);
+      if (m) {
+        v0.applyMatrix4(m);
+        v1.applyMatrix3(nm).normalize();
+      }
+      out.p.push(v0.x, v0.y, v0.z);
+      out.n.push(v1.x, v1.y, v1.z);
+      out.c.push(part.c[q], part.c[q + 1], part.c[q + 2]);
     }
-  append(out, tube, facing < 0);
+}
+/** Fleece from `from` on in the soup, lit as fleece is: paler where it faces up, in soft shade beneath. */
+function fleeceLight(s: Soup, from: number, top: string) {
+  for (let i = from; i < s.c.length; i += 3) {
+    const up = s.n[i + 1];
+    colour.setRGB(s.c[i], s.c[i + 1], s.c[i + 2]).lerp(lin(top), 0.55 * sstep(up, 0.1, 0.9)).multiplyScalar(mix(0.82, 1, sstep(up, -0.9, 0.15))).toArray(s.c, i);
+  }
 }
 
 export type AlpacaTone = 'cream' | 'fawn';
@@ -857,35 +740,65 @@ const ALPACA = {
   cream: { wool: '#e6dac1', top: '#f6eedd', face: '#e9dcc3', leg: '#dccdb0', ear: '#d9c7a8' },
   fawn: { wool: '#ab855f', top: '#cbab84', face: '#bd9670', leg: '#987353', ear: '#987353' },
 };
-function buildAlpaca(tone: AlpacaTone, grazing: boolean, seed: number): Soup {
-  const out = soup(), I = new T.Matrix4(), A = ALPACA[tone], dark = '#3a302b',
-    wool: Wool = { pitch: 0.118, amp: 0.05, seed: seed * 7 + 1 };
-  // The fleece: a deep barrel, fuller at the shoulders, and a soft tuft of a tail.
-  fleece(out, I, [0, 0.555, -0.085], [0.187, 0.175, 0.3], A.wool, A.top, wool, 6);
-  fleece(out, I, [0, 0.555, -0.395], [0.048, 0.092, 0.042], A.wool, A.top, { ...wool, amp: 0.024 }, 1, [0.35, 0, 0]);
+/** Where an alpaca's head sits on its neck, standing and grazing: the pivot its head turns about. */
+export const ALPACA_HEAD: Record<'standing' | 'grazing', { at: V3; pitch: number }> = { standing: { at: [0, 1.0, 0.345], pitch: 0.1 }, grazing: { at: [0, 0.2, 0.562], pitch: 1.02 } };
+/** The trunk, from the rump to under the shoulders' wool; and the neck, from that wool's hem (it lies over the trunk like a cape) up to the head. */
+const TRUNK: Ring[] = [[0.575, -0.425, 0, 0, 0, 0], [0.575, -0.385, 0, 0.1, 0.1, 0.11], [0.562, -0.32, 0, 0.158, 0.153, 0.157], [0.553, -0.235, 0, 0.186, 0.177, 0.18], [0.55, -0.14, 0, 0.194, 0.18, 0.19], [0.55, -0.045, 0, 0.19, 0.172, 0.19], [0.553, 0.05, 0.03, 0.178, 0.16, 0.184]],
+  NECK: Record<'standing' | 'grazing', Ring[]> = {
+    standing: [[0.555, 0.02, 0.05, 0.2, 0.177, 0.206], [0.566, 0.112, 0.18, 0.194, 0.17, 0.203], [0.612, 0.192, 0.6, 0.168, 0.143, 0.178], [0.685, 0.242, 1.02, 0.138, 0.119, 0.142], [0.765, 0.276, 1.2, 0.114, 0.102, 0.114], [0.845, 0.302, 1.28, 0.1, 0.092, 0.099], [0.925, 0.322, 1.34, 0.09, 0.084, 0.09], [1.0, 0.338, 1.36, 0.066, 0.06, 0.064]],
+    grazing: [[0.555, 0.02, 0.04, 0.2, 0.176, 0.206], [0.564, 0.112, 0.04, 0.192, 0.165, 0.2], [0.562, 0.19, -0.1, 0.17, 0.149, 0.177], [0.55, 0.285, -0.38, 0.138, 0.125, 0.14], [0.495, 0.375, -0.75, 0.113, 0.107, 0.112], [0.42, 0.45, -0.98, 0.099, 0.095, 0.098], [0.335, 0.505, -1.1, 0.09, 0.086, 0.089], [0.245, 0.545, -1.16, 0.066, 0.064, 0.066]],
+  };
+const LEGS = [[-0.094, 0.14], [0.094, 0.14], [-0.1, -0.25], [0.1, -0.25]] as const;
+function alpacaBody(out: Soup, tone: AlpacaTone, grazing: boolean, seed: number) {
+  const A = ALPACA[tone], wool = lin(A.wool), W: Wool = { pitch: 0.17, amp: 0.036, seed: seed * 7 + 1 }, down = -Math.PI / 2,
+    plain = (_r: number, _c: number, into: T.Color) => into.copy(wool);
+  through(out, null, TRUNK, 16, (r, _c, into) => into.copy(wool).multiplyScalar(r > 5 ? 0.62 : r > 4 ? 0.9 : 1), { wool: W });
+  through(out, null, NECK[grazing ? 'grazing' : 'standing'], 14, plain, { wool: { ...W, amp: 0.02 }, lip: 0.045 });
+  through(out, null, [[0.61, -0.4, -1.1, 0.035, 0.03, 0.03], [0.55, -0.432, -1.35, 0.052, 0.045, 0.045], [0.475, -0.448, -1.5, 0.036, 0.034, 0.034], [0.445, -0.45, -1.5, 0, 0, 0]], 6, plain, { wool: { pitch: 0.09, amp: 0.02, seed: seed * 7 + 2 } });
   // Legs: full woolly breeches to the knee, slim and clean below, on dark two-toed feet.
-  for (const [x, z] of [[-0.094, 0.14], [0.094, 0.14], [-0.1, -0.25], [0.1, -0.25]]) {
-    const hind = z < 0;
-    limb(out, I, [[x, 0.47, z], [x * 1.03, 0.36, z], [x * 1.03, 0.205, z - (hind ? 0.008 : 0)]], [0.07, hind ? 0.092 : 0.082, 0.056], (t, c) => c.copy(lin(A.wool)).multiplyScalar(mix(0.96, 0.88, t)), 10, 6, { ...wool, amp: 0.03 });
-    limb(out, I, [[x, 0.25, z - (hind ? 0.006 : 0)], [x, 0.13, z - (hind ? 0.012 : 0)], [x, 0.03, z + 0.004]], [0.038, 0.032, 0.037], (t, c) => c.copy(lin(A.leg)).multiplyScalar(mix(0.92, 0.82, t)), 7, 3);
-    for (const s of [-1, 1]) blob(out, I, [x + s * 0.017, 0.018, z + 0.022], [0.0195, 0.02, 0.037], dark, [0, s * 0.12, 0], 6, 4);
+  for (const [x, z] of LEGS) {
+    const h = z < 0 ? 1 : 0;
+    through(out, null, [[0.52, z, down, 0.066, 0.08, 0.075], [0.385, z - 0.004 * h, down, 0.088, 0.092, 0.094 + 0.014 * h], [0.295, z - 0.006 * h, down, 0.086, 0.088, 0.09 + 0.008 * h], [0.215, z - 0.008 * h, down, 0.069, 0.069, 0.071], [0.172, z - 0.01 * h, down, 0.031, 0.033, 0.033]], 9, plain, { wool: { ...W, pitch: 0.14, amp: 0.016 }, x: x * 1.03 });
   }
-  // The neck, long and woolly, and the head on it.
-  const neck: V3[] = grazing ? [[0, 0.5, -0.02], [0, 0.585, 0.16], [0, 0.585, 0.33], [0, 0.43, 0.475], [0, 0.25, 0.54]] : [[0, 0.5, -0.01], [0, 0.575, 0.13], [0, 0.725, 0.25], [0, 0.87, 0.31], [0, 0.99, 0.335]];
-  limb(out, I, neck, [0.13, 0.158, 0.12, 0.092, 0.08], (_t, c) => c.copy(lin(A.wool)), 16, 15, { ...wool, amp: 0.044 }, A.top);
-  const head = grazing ? place([0, 0.2, 0.562], [1.02, 0, 0]) : place([0, 1.0, 0.345], [0.1, 0.3 * (hash(seed) - 0.5), 0]),
-    fine: Wool = { pitch: 0.072, amp: 0.03, seed: seed * 7 + 4 };
-  fleece(out, head, [0, 0.01, -0.008], [0.079, 0.08, 0.074], A.wool, A.top, fine, 2); // the woolly cheeks
-  fleece(out, head, [0, 0.092, 0.014], [0.064, 0.056, 0.064], A.top, A.top, fine, 3); // the topknot
+  fleeceLight(out, 0, A.top);
+  for (const [x, z] of LEGS) {
+    const back = z < 0 ? 0.008 : 0;
+    through(out, null, [[0.24, z - back, down, 0.037, 0.039, 0.039], [0.12, z - back * 1.5, down, 0.031, 0.033, 0.033], [0.03, z + 0.004, down, 0.037, 0.043, 0.035]], 6, (r, _c, into) => into.copy(lin(A.leg)).multiplyScalar(mix(0.94, 0.8, r / 2)), { x });
+    for (const s of [-1, 1])
+      skin(out, null, 1, 5, (r, c, v) => {
+        const a = (TAU * c) / 5;
+        if (r) v.set(x + s * 0.018, 0.038, z + 0.02);
+        else v.set(x + s * 0.019 + Math.sin(a) * 0.021, 0.001, z + 0.026 + Math.cos(a) * 0.036);
+      }, '#3a302b', { wrap: true, from: [x + s * 0.018, 0.005, z + 0.02], weld: (r, c) => (r ? 0 : c) });
+  }
+}
+/** An alpaca's head, in its own frame (the pivot on its neck at the origin, its nose along +z). */
+function alpacaHead(out: Soup, m: T.Matrix4 | null, tone: AlpacaTone, seed: number) {
+  const A = ALPACA[tone], from = out.c.length, face = lin(A.face), up = Math.PI / 2;
+  // The woolly cap in one: the cheeks, a soft waist and the topknot over the brow.
+  through(out, m, [[-0.085, -0.012, up, 0, 0, 0], [-0.058, -0.012, up, 0.058, 0.056, 0.054], [0.0, -0.01, up, 0.084, 0.078, 0.076], [0.052, -0.002, up, 0.07, 0.066, 0.068], [0.096, 0.012, up, 0.074, 0.07, 0.074], [0.138, 0.016, up, 0.055, 0.052, 0.055], [0.158, 0.016, up, 0, 0, 0]], 10, (r, _c, into) => into.copy(lin(A.wool)).lerp(lin(A.top), r > 3 ? 0.7 : 0), { wool: { pitch: 0.085, amp: 0.016, seed: seed * 7 + 4 } });
+  fleeceLight(out, from, A.top);
   // The clean face: a short wedge with a soft muzzle, dark nostrils and a gentle mouth.
-  limb(out, head, [[0, 0.026, 0.02], [0, 0.012, 0.1], [0, -0.006, 0.158]], [0.062, 0.05, 0.037], (_t, c) => c.copy(lin(A.face)), 10, 5);
-  blob(out, head, [0, -0.012, 0.163], [0.036, 0.029, 0.026], (_x, y, z, c) => c.copy(lin(A.face)).multiplyScalar(y < -0.3 && z > 0.2 ? 0.82 : 1.02), [0, 0, 0], 9, 6);
-  blob(out, head, [0, 0.0, 0.187], [0.019, 0.011, 0.007], '#6d5449', [-0.2, 0, 0], 7, 4);
+  through(out, m, [[0.026, 0.03, 0, 0.06, 0.05, 0.062], [0.016, 0.092, 0, 0.051, 0.043, 0.05], [0.0, 0.142, 0, 0.0385, 0.033, 0.036], [-0.007, 0.176, 0, 0.034, 0.028, 0.03], [-0.006, 0.193, 0, 0, 0, 0]], 8, (r, c, into) => into.copy(face).multiplyScalar(r > 2 ? (c > 2 && c < 6 ? 0.78 : 1.03) : 1));
+  skin(out, m, 1, 5, (r, c, v) => {
+    const a = (TAU * c) / 5;
+    if (r) v.set(0, 0.003, 0.1965);
+    else v.set(Math.sin(a) * 0.021, 0.004 + Math.cos(a) * 0.012, 0.1875);
+  }, '#6d5449', { wrap: true, from: [0, 0, 0.1], weld: (r, c) => (r ? 0 : c) });
   for (const s of [-1, 1]) {
-    blob(out, head, [s * 0.05, 0.035, 0.075], [0.011, 0.0165, 0.0155], '#2a221e', [0, s * 0.2, 0], 8, 5);
-    blob(out, head, [s * 0.0585, 0.042, 0.083], [0.0035, 0.005, 0.0045], '#fbf4e6', [0, 0, 0], 5, 3);
+    bead(out, m, [s * 0.0431, 0.0344, 0.0763], [s, 0.533, 0.24], 0.019, SKIN.eye);
     // Spear-shaped ears, upright and a little apart.
-    blob(out, head, [s * 0.062, 0.122, -0.022], [0.018, 0.052, 0.012], (_x, _y, z, c) => c.copy(lin(z > 0.2 ? '#caa596' : A.ear)), [-0.15, s * 0.3, s * -0.32], 7, 6, (v) => (v.x *= 1 - 0.45 * Math.max(0, v.y) ** 2));
+    const ear = place([s * 0.058, 0.075, -0.024], [-0.12, s * 0.35, s * -0.34]);
+    petal(out, m ? ear.premultiply(m) : ear, [[0, -0.01, 0], [0.021, 0.03, 0.004], [0.018, 0.074, 0.004], [0, 0.116, 0.0], [-0.018, 0.074, 0.004], [-0.021, 0.03, 0.004]], [0, 0.048, -0.002], [0, 0.048, -0.014], '#caa596', A.ear);
+  }
+}
+/** An alpaca, 1.17 to its ears: whole, or its body alone, whose head (alpacaHead) turns by itself on ALPACA_HEAD. */
+function buildAlpaca(tone: AlpacaTone, grazing: boolean, seed: number, headless: boolean): Soup {
+  const out = soup();
+  alpacaBody(out, tone, grazing, seed);
+  if (!headless) {
+    const H = ALPACA_HEAD[grazing ? 'grazing' : 'standing'];
+    alpacaHead(out, place(H.at, [H.pitch, grazing ? 0 : 0.3 * (hash(seed) - 0.5), 0]), tone, seed);
   }
   footShade(out, 0.8, 0.22);
   return out;
@@ -893,57 +806,59 @@ function buildAlpaca(tone: AlpacaTone, grazing: boolean, seed: number): Soup {
 
 export type PenguinPose = 'stand' | 'turn' | 'flap';
 /**
- * A Humboldt penguin, 0.42 tall: a dark grey-brown back, a white front with the one black band that
+ * A Humboldt penguin, 0.41 tall: a dark grey-brown back, a white front with the one black band that
  * loops over the breast and down each flank, a black head with a white line from the bill over the
- * eye and round to the throat, and bare pink skin at the foot of its heavy bill.
+ * eye and round to the throat, and bare pink skin at the foot of its heavy bill. Body and head are one
+ * skin, its markings cut along its columns.
  */
 function buildPenguin(pose: PenguinPose, seed: number): Soup {
-  const out = soup(), I = new T.Matrix4(), DARK = '#3f3f44', WHITE = '#efe9dc', PINK = '#d8a093';
-  // The body's rings from the feet up: [y, half width, half depth, middle z].
-  const B = [[0.026, 0.02, 0.02, -0.008], [0.04, 0.066, 0.062, -0.006], [0.085, 0.09, 0.086, 0.002], [0.145, 0.098, 0.095, 0.006], [0.205, 0.092, 0.089, 0.005], [0.245, 0.079, 0.076, 0.003], [0.275, 0.064, 0.062, 0.002], [0.305, 0.052, 0.052, 0.002]];
-  // Columns by the angle from the breast: the band's two edges are columns of their own.
-  const cols = [0, 0.5, 0.82, 1.08, 1.4, 1.95, 2.55, Math.PI],
-    angle = (c: number) => (c <= 7 ? cols[c] : -cols[14 - c]);
-  sheet(out, I, 7, 14, (r, c, v) => {
-    const a = angle(c % 14), [y, w, d, z] = B[r];
-    v.set(Math.sin(a) * w, y, z + Math.cos(a) * d);
-  }, (r, _c, row, col, into) => {
-    const k = col < 7 ? col : 13 - col;
-    const band = (k === 2 && row >= 1 && row <= 5) || (row === 5 && k < 3);
-    into.copy(lin(band ? DARK : k <= 3 ? WHITE : DARK)).multiplyScalar(mix(0.92, 1.04, r / 7));
-  }, { wrap: true, from: [0, 0.16, 0] });
-  // The head, on its own turn.
-  const head = place([0, 0.305, 0.002], [0.04, pose === 'turn' ? 0.95 : pose === 'flap' ? -0.2 : 0.35 * (hash(seed) - 0.5), 0]),
-    H = [[-0.018, 0.054, 0.053, 0], [0.008, 0.05, 0.05, 0.002], [0.034, 0.055, 0.056, 0.006], [0.062, 0.055, 0.058, 0.008], [0.088, 0.042, 0.045, 0.005], [0.104, 0.0005, 0.0005, 0.0]],
-    hc = [0, 0.55, 0.95, 1.3, 1.75, 2.4, Math.PI];
-  sheet(out, head, 5, 12, (r, c, v) => {
-    const k = c % 12, a = k <= 6 ? hc[k] : -hc[12 - k], [y, w, d, z] = H[r];
-    v.set(Math.sin(a) * w, y, z + Math.cos(a) * d);
-  }, (_r, _c, row, col, into) => {
-    const k = col < 6 ? col : 11 - col,
-      white = (k === 2 && row <= 3) || (row === 0 && k < 3) || (row === 3 && k === 1);
-    into.copy(lin(white ? WHITE : DARK));
-  }, { wrap: true, from: [0, 0.04, 0] });
-  blob(out, head, [0, 0.042, 0.056], [0.024, 0.021, 0.018], PINK, [0, 0, 0], 8, 5); // the bare skin round the bill
-  limb(out, head, [[0, 0.043, 0.06], [0, 0.04, 0.088], [0, 0.029, 0.11]], [0.017, 0.0145, 0.007], (t, c) => c.copy(lin(t > 0.45 && t < 0.7 ? '#a59c90' : '#35322f')), 7, 6);
+  const out = soup(), DARK = lin('#3f3f44'), WHITE = lin('#efe9dc'),
+    // From the feet up: [y, half width, half depth, middle z]; the neck is the seventh, the head the last four.
+    B = [[0.02, 0.05, 0.048, -0.006], [0.06, 0.083, 0.078, -0.002], [0.135, 0.098, 0.095, 0.006], [0.205, 0.092, 0.089, 0.005], [0.243, 0.08, 0.077, 0.003], [0.272, 0.065, 0.063, 0.002], [0.304, 0.052, 0.052, 0.002], [0.338, 0.0555, 0.057, 0.008], [0.368, 0.055, 0.059, 0.01], [0.394, 0.041, 0.045, 0.007], [0.409, 0, 0, 0.004]],
+    // By the angle from the breast: the band's two edges are columns of their own.
+    cols = [0, 0.45, 0.82, 1.08, 1.42, 2.2, Math.PI],
+    turn = pose === 'turn' ? 0.95 : pose === 'flap' ? -0.2 : 0.35 * (hash(seed) - 0.5);
+  skin(out, null, 10, 12, (r, c, v) => {
+    // (The head turns as one, about the neck: its eyes and its bill lie on it the same whichever way it looks.)
+    const [y, w, d, z] = B[r], a = c <= 6 ? cols[c] : -cols[12 - c];
+    v.set(Math.sin(a) * w, y, z - 0.002 + Math.cos(a) * d).applyAxisAngle(UP, turn * sstep(r, 5.4, 7)).z += 0.002;
+  }, '#000000', {
+    wrap: true, from: [0, 0.2, 0], weld: (r, c) => (r === 10 ? 0 : c),
+    cell: (row, col, into) => {
+      const k = col < 6 ? col : 11 - col,
+        band = (k === 2 && row >= 1 && row <= 4) || (row === 4 && k < 3),
+        white = row < 6 ? !band && k <= 3 : (k === 2 && row <= 8) || (row === 6 && k < 3) || (row === 8 && k === 1);
+      into.copy(white ? WHITE : DARK).multiplyScalar(row < 1 ? 0.9 : 1);
+    },
+  });
+  const head = place([0, 0.304, 0.002], [0, turn, 0]);
+  // The bill: heavy, hooked at its tip, on bare pink skin.
+  through(out, head, [[0.039, 0.0515, -0.04, 0.026, 0.022, 0.022], [0.037, 0.0725, -0.09, 0.0165, 0.016, 0.016], [0.033, 0.0955, -0.29, 0.013, 0.013, 0.012], [0.0215, 0.114, -0.84, 0, 0, 0]], 6, (r, _c, into) => into.copy(lin(r < 1 ? '#d8a093' : r === 2 ? '#6f675f' : '#35322f')));
   for (const s of [-1, 1]) {
-    blob(out, head, [s * 0.046, 0.056, 0.036], [0.0075, 0.0085, 0.0085], '#241f1d', [0, 0, 0], 7, 4);
-    blob(out, head, [s * 0.0515, 0.0595, 0.0405], [0.0024, 0.003, 0.003], '#fbf4e6', [0, 0, 0], 5, 3);
-    // The flipper: a flat paddle, dark outside and pale within, held in or out.
-    const open = pose === 'flap' ? 1.15 : 0.16 + 0.1 * hash(seed + s),
-      wing = place([s * 0.088, 0.235, -0.004], [0, 0, s * open]);
-    blob(out, wing, [s * 0.006, -0.075, 0], [0.013, 0.088, 0.034], (x, _y, _z, c) => c.copy(lin(x * s < -0.25 ? '#d8d1c4' : DARK)), [0.12, 0, 0], 8, 6, (v) => (v.z *= 1 - 0.3 * Math.max(0, -v.y) ** 2));
-    blob(out, I, [s * 0.042, 0.015, 0.034], [0.031, 0.015, 0.046], '#6e5a55', [0, s * 0.22, 0], 7, 4);
+    bead(out, head, [s * 0.0463, 0.0579, 0.0352], [s, 0.081, 0.506], 0.0112, '#241f1d', 0.36);
+    // The flipper: a flat paddle, dark outside and pale within, held in or out; the foot under it.
+    const open = pose === 'flap' ? 1.15 : 0.16 + 0.1 * hash(seed + s);
+    const wing = place([s * 0.086, 0.236, -0.004], [0.12, 0, s * open]).multiply(new T.Matrix4().makeBasis(new T.Vector3(0, 0, s), new T.Vector3(0, 1, 0), new T.Vector3(-s, 0, 0)));
+    petal(out, wing, ([[0, 0.014, 0], [0.028, -0.025, 0], [0.035, -0.085, 0], [0.024, -0.142, 0], [-0.002, -0.162, 0], [-0.023, -0.115, 0], [-0.03, -0.04, 0]] as V3[]).map(([x, y, z]): V3 => [s * x, y, z]), [0, -0.07, 0.006], [0, -0.07, -0.014], '#d8d1c4', '#3f3f44');
+    skin(out, place([s * 0.042, 0, 0.034], [0, s * 0.22, 0]), 1, 6, (r, c, v) => {
+      const a = (TAU * c) / 6;
+      if (r) v.set(0, 0.03, -0.012);
+      else v.set(Math.sin(a) * 0.031, 0.002, Math.cos(a) * 0.046);
+    }, '#6e5a55', { wrap: true, from: [0, 0.005, 0], weld: (r, c) => (r ? 0 : c) });
   }
-  blob(out, I, [0, 0.05, -0.078], [0.036, 0.022, 0.042], DARK, [0.5, 0, 0], 7, 4); // the tail
+  skin(out, null, 1, 4, (r, c, v) => { // the tail
+    const a = (TAU * c) / 4;
+    if (r) v.set(0, 0.03, -0.125);
+    else v.set(Math.sin(a) * 0.036, 0.06 + Math.cos(a) * 0.026, -0.06);
+  }, '#3f3f44', { wrap: true, from: [0, 0.05, -0.07], weld: (r, c) => (r ? 0 : c) });
   footShade(out, 0.8, 0.12);
   return out;
 }
 
 export type MacawKind = 'blue' | 'scarlet';
 const MACAW = {
-  blue: { back: '#4f86a8', chest: '#d9a648', crown: '#7f9d5c', throat: '#3f3a36', mid: '#5b93ad', flight: '#3f6a8c', tail: '#4b7fa0', tailUnder: '#d9a648', bill: '#3b3632', bill2: '#3b3632' },
-  scarlet: { back: '#b1483d', chest: '#b1483d', crown: '#b1483d', throat: '#b1483d', mid: '#d9a648', flight: '#4b7fa0', tail: '#a8443a', tailUnder: '#8f3b34', bill: '#e2d5bd', bill2: '#3b3632' },
+  blue: { back: '#4f86a8', chest: '#d9a648', crown: '#7f9d5c', throat: '#3f3a36', mid: '#5b93ad', flight: '#3f6a8c', tail: '#4b7fa0', bill: '#3b3632' },
+  scarlet: { back: '#b1483d', chest: '#b1483d', crown: '#b1483d', throat: '#b1483d', mid: '#d9a648', flight: '#4b7fa0', tail: '#a8443a', bill: '#e2d5bd' },
 };
 /**
  * A macaw on its perch (the origin, the top of the bar it grips), 0.24 above it and its tail 0.15
@@ -951,42 +866,45 @@ const MACAW = {
  * wings folded flat along its sides in broad bands of feathers, and a long tapering tail.
  */
 function buildMacaw(kind: MacawKind, seed: number): Soup {
-  const out = soup(), I = new T.Matrix4(), M = MACAW[kind];
-  // Head and body as one: rings from the tail's root to the crown [y, middle z, half width, front, back].
-  const B = [[-0.016, -0.036, 0.004, 0.004, 0.004], [0.006, -0.032, 0.034, 0.032, 0.026], [0.05, -0.014, 0.053, 0.05, 0.036], [0.096, 0.002, 0.06, 0.056, 0.042], [0.136, 0.016, 0.055, 0.047, 0.043], [0.163, 0.027, 0.0475, 0.04, 0.043], [0.19, 0.035, 0.0495, 0.044, 0.047], [0.218, 0.037, 0.043, 0.041, 0.043], [0.236, 0.034, 0.022, 0.022, 0.024], [0.241, 0.032, 0.001, 0.001, 0.001]],
-    cols = [0, 0.42, 0.95, 1.5, 2.05, 2.6, Math.PI],
+  const out = soup(), M = MACAW[kind],
+    // From the tail's root to the crown: [y, middle z, half width, front, back].
+    B = [[-0.014, -0.036, 0, 0, 0], [0.012, -0.03, 0.038, 0.036, 0.028], [0.066, -0.008, 0.057, 0.053, 0.038], [0.122, 0.012, 0.057, 0.05, 0.043], [0.16, 0.026, 0.048, 0.041, 0.043], [0.192, 0.035, 0.0495, 0.044, 0.047], [0.222, 0.037, 0.041, 0.039, 0.041], [0.241, 0.033, 0, 0, 0]],
+    cols = [0, 0.5, 1.15, 1.85, 2.5, Math.PI],
     turn = 0.55 * (hash(seed + 3) - 0.5);
-  sheet(out, I, B.length - 1, 12, (r, c, v) => {
-    const k = c % 12, a = k <= 6 ? cols[k] : -cols[12 - k], [y, z, w, f, b] = B[r], ca = Math.cos(a), twist = turn * sstep(r, 4, 6);
-    v.set(Math.sin(a) * w, 0, ca * (ca > 0 ? f : b));
-    v.applyAxisAngle(tmp.a.set(0, 1, 0), twist).add(tmp.b.set(0, y, z));
-  }, (r, _c, row, col, into) => {
-    const k = col < 6 ? col : 11 - col,
-      cheek = row >= 5 && row <= 6 && (k === 1 || k === 2);
-    into.copy(lin(cheek ? '#efe7d8' : row >= 7 && k < 3 ? M.crown : row >= 5 ? (row === 5 && k < 3 ? M.throat : M.back) : k < 3 ? M.chest : M.back)).multiplyScalar(mix(0.86, 1.04, sstep(r, 0, 5)));
-  }, { wrap: true, from: [0, 0.1, 0] });
+  skin(out, null, 7, 10, (r, c, v) => {
+    const a = c <= 5 ? cols[c] : -cols[10 - c], [y, z, w, f, b] = B[r], ca = Math.cos(a);
+    v.set(Math.sin(a) * w, y, z - 0.036 + ca * (ca > 0 ? f : b)).applyAxisAngle(UP, turn * sstep(r, 3.4, 5)).z += 0.036;
+  }, '#000000', {
+    wrap: true, from: [0, 0.1, 0], weld: (r, c) => (r === 0 || r === 7 ? 0 : c),
+    cell: (row, col, into) => {
+      const k = col < 5 ? col : 9 - col;
+      into.copy(lin((row === 4 || row === 5) && k === 1 ? '#efe7d8' : row >= 5 && k < 2 ? M.crown : row === 4 && k < 2 ? M.throat : row < 4 && k < 2 ? M.chest : M.back)).multiplyScalar(row < 1 ? 0.86 : 1);
+    },
+  });
   const head = place([0, 0.196, 0.036], [0, turn, 0]);
   // The bill: a deep hook over a short dark lower half.
-  limb(out, head, [[0, 0.006, 0.026], [0, 0.007, 0.056], [0, -0.012, 0.079], [0, -0.04, 0.076]], [0.0265, 0.0235, 0.0155, 0.0045], (_t, c) => c.copy(lin(M.bill)), 9, 6);
-  blob(out, head, [0, -0.024, 0.047], [0.0165, 0.0135, 0.018], M.bill2, [0.35, 0, 0], 7, 4);
+  through(out, head, [[0.006, 0.03, 0.1, 0.0255, 0.026, 0.026], [0.007, 0.057, -0.25, 0.021, 0.0225, 0.022], [-0.01, 0.077, -1.0, 0.0145, 0.0155, 0.015], [-0.042, 0.077, -1.6, 0, 0, 0]], 6, (_r, _c, into) => into.copy(lin(M.bill)));
+  blob(out, head, [0, -0.024, 0.047], [0.016, 0.0135, 0.019], '#3b3632', [0.35, 0, 0], 5, 2);
   for (const s of [-1, 1]) {
-    blob(out, head, [s * 0.0425, 0.008, 0.02], [0.0065, 0.0088, 0.0088], '#241f1d', [0, s * 0.3, 0], 7, 4);
-    blob(out, head, [s * 0.0482, 0.0115, 0.024], [0.0024, 0.003, 0.003], '#fbf4e6', [0, 0, 0], 5, 3);
+    bead(out, head, [s * 0.0358, 0.0075, 0.0223], [s, 0.242, 0.939], 0.0097, '#241f1d', 0.4);
     // The wing, shoulder to tip, lying on the flank: small feathers, a middle band, the long flights.
-    const S = new T.Vector3(s * 0.05, 0.158, 0.006), E = new T.Vector3(s * 0.02, -0.062, -0.077),
-      L = E.clone().sub(S), dir = L.clone().normalize(),
-      O = new T.Vector3(s, 0.12, -0.3).addScaledVector(dir, -new T.Vector3(s, 0.12, -0.3).dot(dir)).normalize(),
-      W = new T.Vector3().crossVectors(dir, O),
-      width = [0.002, 0.036, 0.043, 0.041, 0.034, 0.022, 0.001];
-    sheet(out, I, 6, 8, (r, c, v) => {
-      const a = (TAU * c) / 8, t = Math.min(1, r / 6 + (r > 1 && r < 6 && c % 2 ? 0.035 : 0));
-      v.copy(S).addScaledVector(L, t).addScaledVector(W, Math.cos(a) * width[r]).addScaledVector(O, Math.sin(a) * width[r] * 0.42 + 0.004);
-    }, (r, _c, row, _col, into) => into.copy(lin(row < 2 ? M.back : row === 2 ? M.mid : M.flight)).multiplyScalar(row > 2 ? mix(1.05, 0.88, (r - 3) / 3) : 1), { wrap: true, from: S.clone().addScaledVector(L, 0.5).toArray() as V3 });
-    blob(out, I, [s * 0.023, 0.004, 0.004], [0.0135, 0.0135, 0.023], '#6a625c', [0.1, s * 0.12, 0], 6, 4); // the foot round its perch
+    const S = new T.Vector3(s * 0.043, 0.168, 0.008), E = new T.Vector3(s * 0.018, -0.066, -0.078), L = E.clone().sub(S), dir = L.clone().normalize(),
+      O = new T.Vector3(s, 0.12, -0.3);
+    O.addScaledVector(dir, -O.dot(dir)).normalize();
+    const W = new T.Vector3().crossVectors(dir, O), width = [0.004, 0.038, 0.043, 0.032, 0.002], along = [0, 0.18, 0.44, 0.76, 1];
+    skin(out, null, 4, 4, (r, c, v) => {
+      const e = c / 2 - 1; // -1 .. 1 across the wing, its middle standing out
+      v.copy(S).addScaledVector(L, along[r]).addScaledVector(W, e * width[r]).addScaledVector(O, 0.02 * (1 - e * e) * Math.min(1, width[r] / 0.03) - 0.004 * Math.abs(e));
+    }, '#000000', { from: [0, 0.08, 0], cell: (row, _col, into) => into.copy(lin(row < 1 ? M.back : row === 1 ? M.mid : M.flight)).multiplyScalar(row > 2 ? 0.92 : 1), lean: (_r, _c, n) => n.addScaledVector(O, 0.35) });
+    skin(out, place([s * 0.024, 0, 0.004], [0, s * 0.12, 0]), 1, 5, (r, c, v) => { // the foot round its perch
+      const a = (TAU * c) / 5;
+      if (r) v.set(0, 0.02, 0);
+      else v.set(Math.sin(a) * 0.0135, -0.004, Math.cos(a) * 0.024);
+    }, '#6a625c', { wrap: true, from: [0, 0, 0], weld: (r, c) => (r ? 0 : c) });
   }
   // The long tail: tapering feathers hanging below the perch.
-  for (const [x, len, w, colour] of [[-0.014, 0.115, 0.0165, M.flight], [0.014, 0.115, 0.0165, M.flight], [0, 0.155, 0.018, M.tail]] as const)
-    blob(out, I, [x, 0.004 - len / 2, -0.046 - len * 0.19], [w, len / 2, 0.0095], (_x, _y, z, c) => c.copy(lin(z > 0.2 ? M.tailUnder : colour)), [0.36, 0, x * 4], 6, 6, (v) => (v.x *= 1 - 0.5 * Math.max(0, -v.y)));
+  for (const [x, len, w, tone] of [[-0.015, 0.12, 0.0165, M.flight], [0.015, 0.12, 0.0165, M.flight], [0, 0.165, 0.018, M.tail]] as const)
+    through(out, place([x, 0.004, -0.04], [0.36, 0, x * 4]), [[0, 0, -Math.PI / 2, w * 0.8, 0.0085, 0.0085], [-len * 0.6, 0, -Math.PI / 2, w, 0.0085, 0.0085], [-len, 0, -Math.PI / 2, 0, 0, 0]], 4, (r, _c, into) => into.copy(lin(tone)).multiplyScalar(r === 2 ? 0.9 : 1));
   return out;
 }
 
@@ -997,17 +915,20 @@ export function createCuyAnimals(ctx: TownContext, _kit?: Kit) {
   const { material } = ctx;
   void _kit;
   const built = new Map<string, T.BufferGeometry>();
+  function geometryOf(s: Soup) {
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.Float32BufferAttribute(s.p, 3));
+    geometry.setAttribute('normal', new T.Float32BufferAttribute(s.n, 3));
+    geometry.setAttribute('color', new T.Float32BufferAttribute(s.c, 3));
+    return geometry;
+  }
   /** One mesh of a soup, its geometry shared by every animal built the same. */
   function animal(name: string, key: string, make: () => Soup, scale: number) {
     let geometry = built.get(key);
-    if (!geometry) {
-      const s = make();
-      geometry = new T.BufferGeometry();
-      geometry.setAttribute('position', new T.Float32BufferAttribute(s.p, 3));
-      geometry.setAttribute('normal', new T.Float32BufferAttribute(s.n, 3));
-      geometry.setAttribute('color', new T.Float32BufferAttribute(s.c, 3));
-      built.set(key, geometry);
-    }
+    if (!geometry) built.set(key, (geometry = geometryOf(make())));
+    return grouped(name, geometry, scale);
+  }
+  function grouped(name: string, geometry: T.BufferGeometry, scale: number) {
     // Drawn on its own (before batching) it needs its vertex colours; batch() gives it the town's.
     const m = new T.Mesh(geometry, material('#ffffff', 'fabric'));
     m.castShadow = m.receiveShadow = true;
@@ -1020,12 +941,27 @@ export function createCuyAnimals(ctx: TownContext, _kit?: Kit) {
   }
   return {
     /** A guinea pig: 0.47 nose to rump and 0.25 high at scale 1 (upright 0.4). `seed` varies its locks, its patches' edges and its head's turn. */
-    cuy({ coat = 'caramel', pose = 'stand', poncho: cloth = false, seed = 1, scale = 1 }: CuyOptions = {}) {
-      const weave = cloth === true ? (['crimson', 'teal', 'mustard', 'charcoal'] as const)[Math.floor(hash(seed + 91) * 4)] : cloth || null;
-      return animal('cuy', `cuy|${coat}|${pose}|${weave}|${seed}`, () => buildCuy(coat, pose, weave, seed), scale);
+    cuy({ coat: fur = 'caramel', pose = 'stand', poncho: cloth = false, seed = 1, scale = 1 }: CuyOptions = {}) {
+      return animal('cuy', `cuy|${fur}|${pose}|${cloth}|${seed}`, () => (pose === 'upright' ? buildUpright(fur, seed) : buildCuy(fur, pose, cloth || null, seed, 12).soup), scale);
     },
-    alpaca({ tone = 'cream', grazing = false, seed = 1, scale = 1 }: { tone?: AlpacaTone; grazing?: boolean; seed?: number; scale?: number } = {}) {
-      return animal('alpaca', `alpaca|${tone}|${grazing}|${seed}`, () => buildAlpaca(tone, grazing, seed), scale);
+    /** A guinea pig that walks (app/cuy-herd.ts): standing, its coat two locks fuller, a mesh of its own whose `legs` can step. */
+    walker({ coat: fur = 'caramel', poncho: cloth = false, seed = 1, scale = 1 }: Omit<CuyOptions, 'pose'> = {}) {
+      const cuy = buildCuy(fur, 'stand', cloth || null, seed, 14),
+        root = grouped('cuy', geometryOf(cuy.soup), scale);
+      // The batched mesh that takes this one's place has its corners in the same order, none welded: the legs are found in it by them.
+      root.children[0].userData.keepCorners = true;
+      return { root, legs: legsOf(cuy) };
+    },
+    alpaca({ tone = 'cream', grazing = false, headless = false, seed = 1, scale = 1 }: { tone?: AlpacaTone; grazing?: boolean; headless?: boolean; seed?: number; scale?: number } = {}) {
+      return animal('alpaca', `alpaca|${tone}|${grazing}|${headless}|${seed}`, () => buildAlpaca(tone, grazing, seed, headless), scale);
+    },
+    /** An alpaca's head by itself, its pivot on the neck at its origin (ALPACA_HEAD: where it goes on a `headless` one). */
+    alpacaHead({ tone = 'cream', seed = 1, scale = 1 }: { tone?: AlpacaTone; seed?: number; scale?: number } = {}) {
+      return animal('alpaca-head', `alpaca-head|${tone}|${seed}`, () => {
+        const out = soup();
+        alpacaHead(out, null, tone, seed);
+        return out;
+      }, scale);
     },
     penguin({ seed = 1, pose = 'stand', scale = 1 }: { seed?: number; pose?: PenguinPose; scale?: number } = {}) {
       return animal('penguin', `penguin|${pose}|${seed}`, () => buildPenguin(pose, seed), scale);
