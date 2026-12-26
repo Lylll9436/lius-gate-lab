@@ -309,8 +309,6 @@ export function createCuyHouse(ctx: TownContext) {
         }
       }
     }
-    // Two stone spouts that drain the terrace.
-    for (const z of [-0.98, 0.0]) block(west.at(z, F - 0.02, A.x), -0.075, 0.075, -0.05, 0.05, -0.02, 0.3, tone(W.stone[1]), { bevel: 0.02, hide: 'b' });
     yield;
 
     /* ---- the south front, on the walk ---- */
