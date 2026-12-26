@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { createCuyAnimals, type AlpacaTone, type CuyCoat, type CuyPoncho, type CuyPose, type MacawKind, type PenguinPose, type Slope, type Stayer } from './cuy-animals';
+import { bend, createCuyAnimals, type AlpacaTone, type CuyCoat, type CuyPoncho, type CuyPose, type Joint, type MacawKind, type PenguinPose, type Slope, type Stayer } from './cuy-animals';
 import { groundAt } from './cuy-land';
 import * as C from './cuy-plan';
 import { figureClock, smooth } from './figure-rig';
@@ -192,35 +192,9 @@ export type Member = Pick<Stayer, 'name' | 'scale'> & {
   corners: readonly [from: number, to: number];
   rest: Float32Array;
   lit: Float32Array;
-  joints: { key: string; at: T.Vector3; goes: Float32Array }[];
+  joints: (Joint & { key: string })[];
   turns: Turn[];
 };
-const spin = new T.Matrix4(),
-  own = new T.Matrix4(),
-  euler = new T.Euler();
-/** Moves one's corners from their rest into `p` and what they face into `n`: about each joint in turn, the outermost first, each corner as far as it goes with it. */
-function bend({ rest, lit, joints, turn }: Member, hold: readonly (readonly number[])[], p: Float32Array, n: Float32Array) {
-  p.set(rest);
-  n.set(lit);
-  joints.forEach(({ at, goes }, j) => {
-    const [nod, way, tilt, lift] = hold[j];
-    if (!nod && !way && !tilt && !lift) return;
-    // (Its own ahead and across, turned on the island as it is.)
-    const e = spin.makeRotationFromEuler(euler.set(nod, turn + way, tilt, 'YXZ')).multiply(own.makeRotationY(-turn)).elements;
-    for (let v = 0, k = 0; v < goes.length; v++, k += 3) {
-      const w = goes[v];
-      if (!w) continue;
-      const [x, y, z] = [p[k] - at.x, p[k + 1] - at.y, p[k + 2] - at.z],
-        [a, b, c] = [n[k], n[k + 1], n[k + 2]];
-      p[k] += w * (e[0] * x + e[4] * y + e[8] * z - x);
-      p[k + 1] += w * (e[1] * x + e[5] * y + e[9] * z - y + lift);
-      p[k + 2] += w * (e[2] * x + e[6] * y + e[10] * z - z);
-      n[k] += w * (e[0] * a + e[4] * b + e[8] * c - a);
-      n[k + 1] += w * (e[1] * a + e[5] * b + e[9] * c - b);
-      n[k + 2] += w * (e[2] * a + e[6] * b + e[10] * c - c);
-    }
-  });
-}
 /** How one holds itself at `t` seconds of the day, joint by joint; and, once its turn is over, that turn (it stays so until the next). */
 export function holdAt({ joints, turns }: Pick<Member, 'joints' | 'turns'>, t: number) {
   const turn = turns.findLast((q) => q.t0 <= t);
@@ -247,7 +221,7 @@ export function* companySteps(ctx: TownContext, parent: T.Object3D, perch: reado
     geometry.applyMatrix4(on);
     const [rest, lit] = ['position', 'normal'].map((key) => geometry.getAttribute(key).array as Float32Array);
     kinds[company].push(kind);
-    members.push({ name, scale, kind, at, turn, geometry, from: vertices, corners: [corners, corners + count], rest, lit, joints: Object.entries(joints).map(([key, j]) => ({ key, at: new T.Vector3(...j.at).applyMatrix4(on), goes: j.goes })), turns: [] });
+    members.push({ name, scale, kind, at, turn, geometry, from: vertices, corners: [corners, corners + count], rest, lit, joints: Object.entries(joints).map(([key, j]) => ({ key, at: new T.Vector3(...j.at).applyMatrix4(on).toArray(), goes: j.goes })), turns: [] });
     vertices += rest.length / 3;
     corners += count;
   };
@@ -345,7 +319,10 @@ function companyClock(root: T.Group, members: readonly Member[], period: number)
         const { hold, done } = holdAt(m, t);
         if (done !== undefined && ended[k] === done) return;
         ended[k] = done;
-        bend(m, hold, at, facing);
+        // (From their rest, about each joint in turn, the outermost first.)
+        at.set(m.rest);
+        facing.set(m.lit);
+        m.joints.forEach((j, i) => bend(at, facing, j, hold[i], m.turn));
         const count = m.rest.length / 3;
         for (let v = 0; v < count; v++) {
           p.setXYZ(m.from + v, at[v * 3], at[v * 3 + 1], at[v * 3 + 2]);

@@ -7,22 +7,30 @@ import * as T from 'three';
 import { timeSteps } from './pace.mjs';
 
 // The cuy island's animals (app/cuy-animals.ts: what they look like; app/cuy-herd.ts: the eight that go about,
-// and app/cuy-company.ts: all those that stay, where they are and what they do), held to the island as it is built:
+// with app/cuy-feeding.ts: what goes on round their keeper's hand; and app/cuy-company.ts: all those that stay,
+// where they are and what they do), held to the island as it is built:
 // - their weight: 18,000 triangles and 9 meshes at most, each of the eight cuys that go about one mesh and all
 //   those that stay one; built in steps, none longer than 8 ms;
-// - the eight's day: pure and periodic; over their bridge in a line when he sits down to play, and home until
-//   he stops; back over it the other way round; all eight round him by the twelfth second he feeds them, until
-//   he has done;
+// - the eight's day: pure and periodic; over their bridge when he sits down to play, and home until he stops;
+//   back over it the other way round; both ways strung out unevenly, one stopping to look at the water and the
+//   pup late, at a run;
+// - while he feeds them, all eight round him by the twelfth second: three or four at the leaves at any time and
+//   each in its turn, something begun every few seconds and never two things in one half second, once a rest in
+//   which only noses move; those at the leaves nibble each to its own beat, those behind chew on nothing;
+// - while he plays: the five nearest turned half to him and their heads farther, one come up to listen, which
+//   nods to his tune now and then;
 // - his day's start, which is the zoo's still too: two or three at his feet, and the others on the bridge in one
-//   close file, no two of the eight alike;
+//   file, unevenly, no two of the eight alike;
 // - their motion, a sixtieth of a second at a time, the day round: how fast they go and turn, and no jump in
-//   how a body is held; on their way two paws or more always down, and none farther from its body than it goes;
+//   how a body or a head is held; on their way two paws or more always down, and none farther from its body than
+//   it goes; and where one stays its paws stay;
 // - no two of them overlap, nor one of them and one of the ten that stay;
 // - on the island as it is drawn (its meshes, read back from the town): every paw on the ground, the bridge
 //   and the ramp included, and nothing in their way; those that stay on the ground too, and clear of what
 //   stands by them; the alpacas of an alpaca's size, each hoof on the slope under it, no two coats alike;
 //   and no clay jar that seems to stand on a cuy's head, from the file's camera or a Rotate stop;
-// - as the town batches them: a paw that is down stays where it is; no part of a cuy jumps;
+// - as the town batches them: a paw that is down stays where it is; a nose goes where the day has it; no part of
+//   a cuy jumps;
 // - those that stay do something small, one at a time in each company of them and never two neighbours at once, at
 //   uneven times: the cuys' town is never still for longer than 6 s, and each alpaca and each penguin does something
 //   within any half minute; none jumps, leans into what stands by it, or is not back as it was built when the day ends;
@@ -45,6 +53,7 @@ const H = await load('cuy-herd'),
   { STAYING, holdAt } = await load('cuy-company'),
   A = await load('cuy-animals'),
   C = await load('cuy-plan'),
+  { FEED, REACH } = await load('cuy-feeding'),
   { angleDiff, chapterBearings } = await load('town-plan'),
   { animationFrame } = await load('town-shared'),
   { createCityMaterials } = await load('city-materials'),
@@ -64,7 +73,7 @@ const { abs, cos, hypot, max, min, sin } = Math,
   },
   told = (most, key) => (most[key] ? `${f3(most[key][0])} (${most[key][1]})` : 'none'),
   /** How far two moments of a cuy are apart, in all their numbers. */
-  apart = (a, b) => max(...['x', 'y', 'z', 'pitch', 'roll', 'squash'].map((key) => abs(a[key] - b[key])), abs(angleDiff(a.heading, b.heading)), ...a.feet.map((p, i) => abs(p - b.feet[i])));
+  apart = (a, b) => max(...['x', 'y', 'z', 'pitch', 'roll', 'squash', 'nod', 'look'].map((key) => abs(a[key] - b[key])), abs(angleDiff(a.heading, b.heading)), ...a.feet.map((p, i) => abs(p - b.feet[i])));
 
 /* ---- what they weigh, and the steps they are built in ---- */
 const library = createCityMaterials(),
@@ -159,8 +168,13 @@ const ROUND = [
     [0.155, 0.082, 0.13],
     [0.2, 0.045, 0.11],
   ],
-  /** Each at its place on the island: x, z, how wide, how high its middle. */
-  rounds = (x, y, z, heading, size) => ROUND.map(([ahead, r, up]) => [x + ahead * size * sin(heading), z + ahead * size * cos(heading), r * size, y + up * size]),
+  /** Each at its place on the island (x, z, how wide, how high its middle), its head turned by `look` about its neck. */
+  rounds = (x, y, z, heading, size, look = 0) =>
+    ROUND.map(([ahead, r, up], k) => {
+      const [neck, far] = k < 3 ? [ahead, 0] : [0.064, ahead - 0.064];
+      return [x + size * (neck * sin(heading) + far * sin(heading + look)), z + size * (neck * cos(heading) + far * cos(heading + look)), r * size, y + up * size];
+    }),
+  roundsOf = (m, k) => rounds(m.x, m.y, m.z, m.heading, sizes[k], m.look),
   between = (a, b) => {
     let least = Infinity;
     for (const p of a) for (const q of b) least = min(least, hypot(p[0] - q[0], p[1] - q[1]) - p[2] - q[2]);
@@ -188,17 +202,14 @@ const cuys = members
   .map((m, i) => {
     const { pose, scale = 1 } = STAYING[i],
       { x, y, z } = m.at,
-      still = pose === 'upright' ? [[x, z, 0.14 * scale, y + 0.15 * scale]] : rounds(x, y, z, m.turn, scale),
-      neck = [x + 0.064 * scale * sin(m.turn), z + 0.064 * scale * cos(m.turn)];
+      still = pose === 'upright' ? [[x, z, 0.14 * scale, y + 0.15 * scale]] : rounds(x, y, z, m.turn, scale);
     return {
       i,
       x,
       z,
       at: (t) => {
         if (pose === 'upright' || t === null) return still;
-        const [, way] = holdAt(m, t).hold[m.joints.findIndex((j) => j.key === 'head')],
-          [s, c] = [sin(way), cos(way)];
-        return still.map(([a, b, ...rest], k) => (k < 3 ? [a, b, ...rest] : [neck[0] + (a - neck[0]) * c + (b - neck[1]) * s, neck[1] - (a - neck[0]) * s + (b - neck[1]) * c, ...rest]));
+        return rounds(x, y, z, m.turn, scale, holdAt(m, t).hold[m.joints.findIndex((j) => j.key === 'head')][1]);
       },
     };
   });
@@ -232,7 +243,8 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
       at = `On ${of}, as he kneels down${as === 'still' ? ' and they are held' : ''},`;
     assert(here === 2 || here === 3, `${at} ${here} of the eight are at his feet, not two or three.`);
     assert(file.every((p) => p.off <= C.CUY_BRIDGE.half - 0.12 && p.at > 0.3 && p.at < bridgeLong - 0.3), `${at} one of the others is not on the boards of their bridge (${file.map((p) => `${f3(p.at)}, ${f3(p.off)} off its middle`).join('; ')}).`);
-    assert(min(...gaps) >= 0.44 && max(...gaps) <= 0.85 && max(...gaps) - min(...gaps) >= 0.04, `${at} those on the bridge are not one close file, a little uneven (${gaps.map(f3).join(', ')} apart).`);
+    assert(min(...gaps) >= 0.6 && max(...gaps) <= 1.3 && max(...gaps) - min(...gaps) >= 0.2, `${at} those on the bridge are not one file, unevenly strung out (${gaps.map(f3).join(', ')} apart).`);
+    assert(now.filter((m, k) => far[k] >= 1.35 && D.act(k, from).act.kind === 'look' && abs(m.look) > 0.5).length === 1, `${at} none of those on the bridge has stopped to look at the water.`);
     if (as === 'day') continue;
     // Standing, every paw down; on the bridge in the middle of a stride; and no two of them alike.
     const own = now.map((m, k) => {
@@ -241,42 +253,121 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
     });
     now.forEach((m, k) => {
       for (const i of [0, 3, 6, 9]) assert(abs(m.feet[i + 1] - D.floor(m.feet[i], m.feet[i + 2])) <= 0.012, `${at} cuy ${k} has a paw ${f3(m.feet[i + 1] - D.floor(m.feet[i], m.feet[i + 2]))} off the floor.`);
-      assert(far[k] < 1.35 || max(...own[k].slice(1).map(abs)) > 0.045, `${at} cuy ${k} is not in its stride: it stands square.`);
+      assert(D.act(k, from).act.kind !== 'go' || max(...own[k].slice(1).map(abs)) > 0.045, `${at} cuy ${k} is not in its stride: it stands square.`);
       for (let j = 0; j < k; j++) {
         const off = max(...own[k].map((v, i) => abs(v - own[j][i])), abs(angleDiff(m.heading, now[j].heading)) / 6);
         assert(off > 0.02, `${at} cuys ${j} and ${k} stand alike (${f3(off)} apart in all they do).`);
-        const clear = between(...[m, now[j]].map((n, i) => rounds(n.x, n.y, n.z, n.heading, sizes[i ? j : k])));
+        const clear = between(roundsOf(m, k), roundsOf(now[j], j));
         assert(clear > 0.01, `${at} cuys ${j} and ${k} stand ${f3(clear)} apart.`);
       }
     });
   }
-  // With him while he feeds them; home, all of them, for his playing.
-  const walks = D.acts.map((acts) => acts.filter((a) => a.kind === 'go' && a.track.q > 6)),
+  const walks = D.over.map(({ home, back }) => [home, back].map(([t0, t1]) => ({ t0, t1 }))),
     home = max(...walks.map(([w]) => w.t1)),
     away = min(...walks.map(([, w]) => w.t0)),
-    back = max(...walks.map(([, w]) => w.t1)) - P;
-  assert(walks.every((w) => w.length === 2), `On ${of} the eight do not each go home once and come back once.`);
+    back = max(...walks.map(([, w]) => w.t1)) - P,
+    /** How far from him a cuy is at a time of its day. */
+    off = (k, t) => ((m) => hypot(m.x - K.at[0], m.z - K.at[1]))(D.day(k, from + t));
   assert(back <= 12, `On ${of} the last is in its place ${f3(back)} s after he begins to feed them.`);
-  D.acts.forEach((acts, k) => {
-    const until = acts.findIndex((a) => a.t1 >= fed);
-    assert(acts.slice(0, until + 1).every((a) => a.kind === 'stay' && hypot(a.at.x - K.at[0], a.at.z - K.at[1]) < 1.35) && acts[until].mood === 'feed', `On ${of} cuy ${k} is not with him, once it is there, all the while he feeds them.`);
-  });
+  // While he feeds them: all with him, three or four of them at the leaves (and the pup squeezed in between two), each in its turn; something always about to happen, one thing after another, and once a rest.
+  {
+    const doing = D.acts.flatMap((acts, k) => acts.filter((a) => a.kind !== 'stay' && a.t1 > 0 && a.t0 < fed).map((a) => ({ k, kind: a.kind, t0: a.t0, t1: a.t1 }))).sort((a, b) => a.t0 - b.t0),
+      starts = doing.filter((a) => a.t0 > 0),
+      // (A shorter feeding goes the same way, sooner.)
+      haste = min(1, fed / FEED),
+      turn = H.HERD.map(() => 0);
+    const quiet = [];
+    let until = 0;
+    for (const a of doing) {
+      if (a.t0 > until) quiet.push(a.t0 - until);
+      until = max(until, a.t1);
+    }
+    quiet.push(fed - until);
+    for (let t = 0; t < fed; t += 0.1) {
+      // (Once it is there: they come past his side.)
+      const at = H.HERD.map((_, k) => t >= walks[k][1].t1 - P && off(k, t) < REACH),
+        n = at.filter(Boolean).length;
+      at.forEach((is, k) => (turn[k] += is ? 0.1 : 0));
+      assert(n >= 3 && n <= (at[7] ? 5 : 4), `On ${of} ${n} of them are at the leaves ${f3(t)} s after he has knelt down: three or four, and the pup.`);
+      for (const k of H.HERD.keys()) if (t > walks[k][1].t1 - P) assert(off(k, t) < (k === 7 ? 1.8 : 1.35), `On ${of} ${when(k, t)} is ${f3(off(k, t))} from him who feeds them.`);
+    }
+    assert(min(...turn) >= 3 * haste, `On ${of} cuy ${turn.indexOf(min(...turn))} is at the leaves for ${f3(min(...turn))} s: each has its turn.`);
+    if (day === times) starts.slice(1).forEach((a, i) => assert(a.t0 - starts[i].t0 >= 0.5, `On ${of} cuys ${starts[i].k} and ${a.k} start in the same half second, ${f3(a.t0)} s after he has knelt down.`));
+    assert(max(...quiet) <= 4 && (day !== times || max(...quiet) >= 3), `On ${of} only noses move for ${f3(max(...quiet))} s at the longest while he feeds them: three or so, once.`);
+    const kinds = ['go', 'pull', 'sit', 'hop'].map((kind) => doing.filter((a) => a.kind === kind).length);
+    assert(starts.length >= 18 && kinds.every(Boolean) && kinds[1] >= 6, `On ${of} the eight do ${starts.length} things while he feeds them (${kinds.join(', ')} ways, pulls, one sitting back and hops).`);
+    // At the leaves they nibble, each to a beat of its own; those behind them do not chew on nothing.
+    const beats = H.HERD.map((_, k) => {
+      const [ups, tops, long] = [[], { true: -9, false: -9 }, { true: 0, false: 0 }];
+      for (const a of D.acts[k].filter((q) => q.kind === 'stay' && q.t1 > 0.5 && q.t0 < fed)) {
+        const [t0, t1] = [max(a.t0, 0) + 0.5, min(a.t1, fed) - 0.5],
+          near = t1 > t0 && off(k, t0) < REACH,
+          nod = Array.from({ length: max(0, Math.floor((t1 - t0) * 120)) }, (_, i) => D.day(k, from + t0 + i / 120).nod);
+        tops[near] = max(tops[near], ...nod);
+        long[near] += nod.length / 120;
+        if (near) nod.slice(1, -1).map((n, i) => (n > nod[i] && n >= nod[i + 2] && n > 0.07 ? i : null)).filter((i) => i !== null).forEach((i, n, all) => n && ups.push((i - all[n - 1]) / 120));
+      }
+      assert((tops.true > 0.07 || long.true < 2) && tops.false < 0, `On ${of} cuy ${k} ${tops.true > 0.07 ? `behind the others chews on nothing (its nose down by ${f3(tops.false)})` : 'at the leaves does not nibble'}.`);
+      return ups.length > 2 ? 1 / ups.sort((a, b) => a - b)[Math.floor(ups.length / 2)] : null;
+    }).filter(Boolean);
+    assert(beats.length >= 5, `On ${of} only ${beats.length} of them nibble for a while.`);
+    for (const [k, a] of beats.entries()) for (const b of beats.slice(0, k)) assert(max(a, b) / min(a, b) > 1.03, `On ${of} two of them nibble in step (${beats.map((n) => n.toFixed(2)).join(', ')} times a second).`);
+    if (day === times) said.push(`while he feeds them ${starts.length} things done by the eight, all of them at the leaves for ${min(...turn).toFixed(0)} s or more, nothing but noses for ${max(...quiet).toFixed(1)} s at the longest, nibbling ${min(...beats).toFixed(1)} to ${max(...beats).toFixed(1)} times a second`);
+  }
+  // Home, all of them, for his playing; the nearest turned half to him, and one come up to listen, nodding to his tune.
   assert(walks.every(([w]) => w.t0 >= plays) && home <= plays + 24, `On ${of} they are home ${f3(home - plays)} s after he sits down to play.`);
   assert(away >= played, `On ${of} the first leaves home ${f3(played - away)} s before he stops playing.`);
-  // In a line over the bridge: past its middle one after another, and the other way round as they come back.
+  {
+    const [bx, bz] = C.KEEPER.bass.at,
+      near = H.HERD.map((_, k) => {
+        const when = Array.from({ length: 40 }, (_, i) => mix(home, played, (i + 0.5) / 40)).map((t) => {
+            const m = D.day(k, from + t),
+              to = Math.atan2(bx - m.x, bz - m.z);
+            return { far: hypot(bx - m.x, bz - m.z), body: abs(angleDiff(m.heading, to)), head: abs(angleDiff(m.heading + m.look, to)), shown: abs(angleDiff(m.heading, chapterBearings['cuy-island'])) };
+          }),
+          of = (key) => when.map((w) => w[key]).sort((a, b) => a - b)[20];
+        return { k, far: of('far'), body: of('body'), head: of('head'), shown: of('shown') };
+      }).sort((a, b) => a.far - b.far),
+      deg = (a) => Math.round((a * 180) / Math.PI);
+    for (const n of near.slice(0, 5)) assert(n.body <= 1.8 && n.head < n.body - 0.2 && n.shown <= 1.7, `On ${of} cuy ${n.k}, ${f3(n.far)} from him as he plays, is turned ${deg(n.body)} degrees from him, its head ${deg(n.head)}, and ${deg(n.shown)} from who looks from the file's camera.`);
+    const beat = 60 / C.ZOO_TEMPO,
+      [on, off] = [0, 0.5].map((u) => {
+        const n = Math.ceil((home + 1 - plays) / beat);
+        return Array.from({ length: Math.floor((played - 1.5 - plays) / beat) - n }, (_, i) => max(...near.slice(0, 5).map(({ k }) => D.day(k, from + plays + (n + i + u) * beat).nod)));
+      }),
+      nods = on.filter((v, i) => v > off[i] + 0.15).length;
+    assert(nods >= 10 && nods < on.length - 4, `On ${of} ${nods ? `one nods to ${nods} of the ${on.length} beats of his tune` : 'none nods to his tune'}: now and then, a good ten times.`);
+    if (day === times) said.push(`the five nearest him as he plays ${near.slice(0, 5).map((n) => deg(n.body)).join(', ')} degrees off him, one nodding to ${nods} beats of ${on.length}`);
+  }
+  // Over the bridge one after another, and the other way round as they come back: strung out as animals are, one stopping to look at the water, the pup late and at a run.
   const mid = [0, 1].map((i) => (C.CUY_BRIDGE.line[1][i] + C.CUY_BRIDGE.line[2][i]) / 2),
     past = [0, 1].map((n) =>
-      walks.map((w, k) => {
-        let [d, at] = [Infinity, 0];
-        for (let t = w[n].t0; t < w[n].t1; t += 0.05) {
-          const m = D.day(k, from + t),
-            off = hypot(m.x - mid[0], m.z - mid[1]);
-          if (off < d) [d, at] = [off, t];
-        }
-        return at;
-      }),
-    );
-  for (let k = 1; k < 8; k++) assert(past[0][k] - past[0][k - 1] > 0.7 && past[1][k - 1] - past[1][k] > 0.7, `On ${of} cuys ${k - 1} and ${k} are not one behind the other on the bridge.`);
+      walks
+        .map((w, k) => {
+          let [d, at] = [Infinity, 0];
+          for (let t = w[n].t0; t < w[n].t1; t += 0.05) {
+            const m = D.day(k, from + t),
+              off = hypot(m.x - mid[0], m.z - mid[1]);
+            if (off < d) [d, at] = [off, t];
+          }
+          return { k, at };
+        })
+        .sort((a, b) => a.at - b.at),
+    ),
+    apartBy = past.map((list) => list.slice(1).map((p, i) => p.at - list[i].at));
+  assert.deepEqual(past.map((list) => list.map((p) => p.k)), [[0, 1, 2, 3, 4, 5, 6, 7], [6, 5, 7, 4, 3, 2, 1, 0]], `On ${of} the eight do not go over the bridge in their order.`);
+  for (const gaps of apartBy) assert(min(...gaps) >= 0.7, `On ${of} two are ${f3(min(...gaps))} s one behind the other on the bridge.`);
+  for (const [way, gaps] of [['home', apartBy[0].slice(0, 6)], ['back', apartBy[1].slice(3)]]) assert(max(...gaps) <= 2.4 && max(...gaps) - min(...gaps) >= 0.8, `On ${of} they go ${way} over the bridge like beads on a string (${gaps.map(f3).join(', ')} s between them).`);
+  D.over.forEach((ways, k) => {
+    for (const [way, [t0, t1]] of Object.entries(ways)) {
+      const [halt, ...more] = D.acts[k].filter((a) => a.kind === 'look' && a.t0 > t0 && a.t1 < t1);
+      assert(!more.length && (k === { home: 3, back: 2 }[way]) === !!halt, `On ${of} cuy ${k} ${halt ? 'stops' : 'does not stop'} on its way ${way}.`);
+      if (!halt) continue;
+      const m = D.day(k, from + (halt.t0 + halt.t1) / 2),
+        out = [1, 0.5].map((l) => along({ x: m.x + l * sin(m.heading + m.look), z: m.z + l * cos(m.heading + m.look) }).off);
+      assert(abs(m.look) > 0.5 && out[0] > 0.45 && out[1] > 0.2 && halt.t1 - halt.t0 >= 0.6, `On ${of} cuy ${k}, stopped on its way ${way}, does not look at the water (its head turned ${f3(m.look)}).`);
+    }
+  });
   // How they move.
   for (let k = 0; k < 8; k++) {
     let was = D.day(k, from - frame),
@@ -286,19 +377,20 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
         now = D.day(k, from + t),
         at = when(k, t),
         { act } = D.act(k, from + t);
-      note(most, 'speed', hypot(now.x - was.x, now.z - was.z) / frame, at);
-      note(most, 'turn', abs(angleDiff(now.heading, was.heading)) / frame, at);
-      note(most, act?.kind === 'hop' ? 'hop' : 'jump', abs(now.y - was.y) + abs(now.pitch - was.pitch) + abs(now.roll - was.roll) + abs(now.squash - was.squash), at);
+      note(most, k === 7 ? 'run' : 'speed', hypot(now.x - was.x, now.z - was.z) / frame, at);
+      note(most, k === 7 ? 'spin' : 'turn', abs(angleDiff(now.heading, was.heading)) / frame, at);
+      note(most, 'nod', abs(now.nod - was.nod) + abs(now.look - was.look), at);
+      note(most, act.kind === 'hop' ? 'hop' : k === 7 ? 'bound' : 'jump', abs(now.y - was.y) + abs(now.pitch - was.pitch) + abs(now.roll - was.roll) + abs(now.squash - was.squash), at);
       for (let f = 0; f < 4; f++) {
         const [x, z] = H.PAWS[f].map((p) => p * sizes[k]),
           s = [sin(now.heading), cos(now.heading)];
         note(most, 'reach', hypot(now.feet[f * 3] - now.x - x * s[1] - z * s[0], now.feet[f * 3 + 2] - now.z + x * s[0] - z * s[1]) / sizes[k], at);
       }
-      // (Where it stays, a paw stays where it was put down.)
-      if (act?.kind !== 'stay') stood = null;
+      // (Where it stays, a paw stays where it was put down: whatever else it does there, but that it sits back on its hind paws.)
+      if (act.kind === 'go' || act.kind === 'hop') stood = null;
       else {
         if (stood?.act !== act) stood = { act, feet: now.feet };
-        for (const i of [0, 3, 6, 9]) note(most, 'glide', hypot(...[0, 1, 2].map((c) => now.feet[i + c] - stood.feet[i + c])), at);
+        for (const i of act.kind === 'sit' ? [3, 9] : [0, 3, 6, 9]) note(most, 'glide', hypot(...[0, 1, 2].map((c) => now.feet[i + c] - stood.feet[i + c])), at);
       }
       // (Down: not moving just before, or just after: one two take over from the other two in no time.)
       if (act?.kind === 'go' && n % 3 === 0) {
@@ -308,19 +400,18 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
       was = now;
     }
   }
-  assert(most.speed[0] <= 0.7, `On ${of} ${most.speed[1]} goes ${f3(most.speed[0])} a second.`);
-  assert(most.turn[0] <= 4.5, `On ${of} ${most.turn[1]} turns ${f3(most.turn[0])} radians a second.`);
-  assert(most.jump[0] <= 0.1 && most.hop[0] <= 0.15, `On ${of} a body jumps: ${told(most, 'jump')}, in a hop ${told(most, 'hop')}.`);
+  // (The pup, late, runs.)
+  assert(most.speed[0] <= 0.72 && most.run[0] <= 1 && most.run[0] >= 0.85, `On ${of} ${most.speed[1]} goes ${f3(most.speed[0])} a second, and the pup ${told(most, 'run')}.`);
+  assert(most.turn[0] <= 4.5 && most.spin[0] <= 6, `On ${of} ${most.turn[1]} turns ${f3(most.turn[0])} radians a second, and the pup ${told(most, 'spin')}.`);
+  assert(most.jump[0] <= 0.1 && most.bound[0] <= 0.13 && most.hop[0] <= 0.15, `On ${of} a body jumps: ${told(most, 'jump')}, the pup's ${told(most, 'bound')}, in a hop ${told(most, 'hop')}.`);
+  assert(most.nod[0] <= 0.1, `On ${of} a head jumps: ${told(most, 'nod')}.`);
   assert(most.reach[0] <= 0.115, `On ${of} a paw is ${f3(most.reach[0])} from its place under its body: ${most.reach[1]}.`);
   assert(most.glide[0] <= 0.002, `On ${of} a cuy glides about where it stays: a paw goes ${told(most, 'glide')}.`);
   assert(-least.down[0] >= 2, `On ${of} ${least.down[1]} has ${-least.down[0]} paws down on its way.`);
   // None in another's place.
   const close = { herd: [Infinity], stay: [Infinity] };
   for (let t = 0; t < P; t += 0.05) {
-    const about = H.HERD.map((_, k) => {
-      const m = D.day(k, from + t);
-      return rounds(m.x, m.y, m.z, m.heading, sizes[k]);
-    });
+    const about = H.HERD.map((_, k) => roundsOf(D.day(k, from + t), k));
     about.forEach((a, i) => {
       for (let j = 0; j < i; j++) {
         const d = between(a, about[j]);
@@ -451,7 +542,7 @@ function nearest(p, far, top, alsoThem = false) {
           off.push(abs(d));
           note(most, d > 0 ? 'over' : 'under', abs(d), `cuy ${k}'s paw at ${f3(t ?? 0)} s, (${x.toFixed(2)}, ${z.toFixed(2)})`);
         }
-        for (const [x, z, r, y] of rounds(m.x, m.y, m.z, m.heading, sizes[k])) {
+        for (const [x, z, r, y] of roundsOf(m, k)) {
           const near = nearest(v.set(x, y, z), r, -Infinity, true);
           if (near) note(most, 'touch', r - near.d, `cuy ${k} at ${f3(t ?? 0)} s, ${near.of.name} at (${near.x.toFixed(2)}, ${near.y.toFixed(2)}, ${near.z.toFixed(2)})`);
         }
@@ -521,7 +612,7 @@ function nearest(p, far, top, alsoThem = false) {
           face = q[1].clone().sub(q[0]).cross(q[2].clone().sub(q[0])).normalize();
         for (const i of [0, 1, 2]) {
           const [a, b] = [t * 3 + i, t * 3 + ((i + 1) % 3)],
-            e = [keys[a], keys[b]].sort().join('|');
+            e = keys[a] < keys[b] ? keys[a] + '|' + keys[b] : keys[b] + '|' + keys[a];
           (edges.get(e) ?? edges.set(e, []).get(e)).push({ face, on: at[a], over: q[(i + 2) % 3] });
           turns.push(normals[a].angleTo(normals[b]));
         }
@@ -626,8 +717,11 @@ function nearest(p, far, top, alsoThem = false) {
 /* ---- as the town batches them, frame by frame ---- */
 const entries = movers.map((o) => model.animated.find((e) => e.object === o)),
   zoo = A.createCuyAnimals({ library, material: library.material }),
-  legs = H.HERD.map((c) => zoo.walker({ coat: c.coat, poncho: c.poncho, seed: c.seed, scale: c.scale }).legs),
-  /** Where a cuy's four paws are in its mesh as it is drawn now (their middles), and four places on its body (its rump's top, its nose, its flanks). */
+  walkers = H.HERD.map((c) => zoo.walker({ coat: c.coat, poncho: c.poncho, seed: c.seed, scale: c.scale })),
+  legs = walkers.map((w) => w.legs),
+  /** The tip of each one's nose: which of its head's corners it is. */
+  tips = walkers.map(({ head: { rest } }) => Array.from({ length: rest.length / 3 }, (_, i) => rest[i * 3 + 2]).reduce((best, z, i, all) => (z > all[best] ? i : best), 0)),
+  /** Where a cuy's four paws are in its mesh as it is drawn now (their middles), the tip of its nose, and three places on its body (its rump's top, its flanks). */
   drawnCuy = (k) => {
     const o = movers[k],
       p = o.children[0].geometry.attributes.position,
@@ -639,7 +733,8 @@ const entries = movers.map((o) => model.animated.find((e) => e.object === o)),
       for (let i = first; i < goes.length; i++) sum.add(v.fromBufferAttribute(p, from + i));
       at.push(sum.divideScalar(goes.length - first).applyMatrix4(o.matrixWorld).sub(isle));
     }
-    for (const place of [[0, 0.24, -0.1], [0, 0.12, 0.24], [0.13, 0.12, 0], [-0.13, 0.12, 0]]) at.push(new T.Vector3(...place).applyMatrix4(o.matrixWorld).sub(isle));
+    at.push(new T.Vector3().fromBufferAttribute(p, walkers[k].head.from + tips[k]).applyMatrix4(o.matrixWorld).sub(isle));
+    for (const place of [[0, 0.24, -0.1], [0.13, 0.12, 0], [-0.13, 0.12, 0]]) at.push(new T.Vector3(...place).applyMatrix4(o.matrixWorld).sub(isle));
     return at;
   };
 assert(entries.every(Boolean), 'A cuy that goes about is not in the animated list.');
@@ -658,7 +753,12 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
       entries[k].update(from + t, 0, 0);
       const now = drawnCuy(k),
         day = D.day(k, from + t),
-        delta = was && now.map((p, i) => p.clone().sub(was[i]));
+        delta = was && now.map((p, i) => p.clone().sub(was[i])),
+        // Its head as the day holds it: nodded and turned on its neck.
+        { rest, lit, ...head } = walkers[k].head,
+        nose = rest.slice();
+      A.bend(nose, lit.slice(), head, [day.nod, day.look, 0, 0]);
+      note(most, 'nose', movers[k].localToWorld(new T.Vector3().fromArray(nose, tips[k] * 3)).sub(isle).distanceTo(now[4]), at);
       for (let f = 0; f < 4; f++) {
         const place = day.feet.slice(f * 3, f * 3 + 3);
         note(most, 'off', hypot(now[f].x - place[0], now[f].z - place[2]), at);
@@ -671,7 +771,7 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
         // (A hop of joy goes off with a kick, and comes down with a bump.)
         const hop = [-2, 2].some((f) => D.act(k, from + t + f * frame).act.kind === 'hop') ? 'hop' : '';
         for (let i = 4; i < 8; i++) {
-          note(most, hop + 'body', delta[i].length(), at);
+          note(most, hop || i > 4 ? hop + 'body' : 'tip', delta[i].length(), at);
           if (before) note(most, hop + 'pop', delta[i].distanceTo(before[i]), at);
         }
       }
@@ -680,11 +780,12 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
     entries[k].update(from, 0, 0);
   });
   assert(most.off[0] <= 0.025, `The town's cuys go on stiff legs: a paw ${told(most, 'off')} from where the day puts it.`);
+  assert(most.nose[0] <= 2e-3, `The town's cuys hold their heads stiff: a nose ${told(most, 'nose')} from where the day puts it.`);
   // (It turns on the spot with its body, so its middle goes a little round.)
   assert(most.slide[0] <= 0.014, `A cuy skates: a paw that is down moves ${told(most, 'slide')}.`);
-  assert(most.body[0] <= 0.03 && most.pop[0] <= 0.02, `A cuy jumps: it moves ${told(most, 'body')} in a sixtieth of a second, its motion changing by ${told(most, 'pop')}.`);
+  assert(most.body[0] <= 0.03 && most.tip[0] <= 0.034 && most.pop[0] <= 0.02, `A cuy jumps: it moves ${told(most, 'body')} in a sixtieth of a second, its nose ${told(most, 'tip')}, its motion changing by ${told(most, 'pop')}.`);
   assert(most.hopbody[0] <= 0.055 && most.hoppop[0] <= 0.045, `A cuy's hop is too quick: it moves ${told(most, 'hopbody')} in a sixtieth of a second, its motion changing by ${told(most, 'hoppop')}.`);
-  said.push(`a paw that is down moving ${f3(most.slide[0])} at the most until it is lifted, a body ${f3(most.body[0])} a frame and its motion never changing by more than ${f3(most.pop[0])} (in a hop ${f3(most.hopbody[0])} and ${f3(most.hoppop[0])})`);
+  said.push(`a paw that is down moving ${f3(most.slide[0])} at the most until it is lifted, a body ${f3(most.body[0])} a frame, a nose ${f3(most.tip[0])}, and its motion never changing by more than ${f3(most.pop[0])} (in a hop ${f3(most.hopbody[0])} and ${f3(most.hoppop[0])})`);
 }
 
 /* ---- held, and under reduced motion ---- */
@@ -795,10 +896,10 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
       return list.map(({ from }, i) => from - (i ? list[i - 1].to : list.at(-1).to - P));
     },
     companies = [
-      ['the cuys’ town', (m) => m.name === 'cuy' && m.at.z < -2, 6],
-      ['the meadow', (m) => m.name === 'cuy' && m.at.z > -2, 12],
-      ...['alpaca', 'penguin', 'macaw'].map((name) => [`the ${name}s`, (m) => m.name === name, 12]),
-    ].map(([name, are, limit]) => {
+      { name: 'the cuys’ town', are: (m) => m.name === 'cuy' && m.at.z < -2, limit: 6 },
+      { name: 'the meadow', are: (m) => m.name === 'cuy' && m.at.z > -2, limit: 12 },
+      ...['alpaca', 'penguin', 'macaw'].map((kind) => ({ name: `the ${kind}s`, are: (m) => m.name === kind, limit: 12 })),
+    ].map(({ name, are, limit }) => {
       const list = pauses(are);
       assert(min(...list) > 0.3, `In ${name} two move at once, or one straight after another (${f3(min(...list))} s).`);
       assert(max(...list) <= limit, `In ${name} nothing moves for ${f3(max(...list))} s: ${limit} at the most.`);

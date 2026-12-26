@@ -33,6 +33,29 @@ type Soup = { p: number[]; n: number[]; c: number[] };
 const soup = (): Soup => ({ p: [], n: [], c: [] });
 /** Something of an animal that turns by itself: about `at` (in the animal's own frame), each corner as far as `goes` says, from not at all (0) to wholly (1). */
 export type Joint = { at: V3; goes: Float32Array };
+const spin = new T.Matrix4(),
+  own = new T.Matrix4(),
+  euler = new T.Euler();
+/**
+ * Moves corners (`p` where they are, `n` what they face) with a joint held so: nodded down, turned to its left,
+ * tilted (radians) and lifted, each corner as far as it goes; the animal itself turned `facing` where they are.
+ */
+export function bend(p: Float32Array, n: Float32Array, { at, goes }: Joint, [nod, way, tilt, lift]: readonly number[], facing = 0) {
+  if (!nod && !way && !tilt && !lift) return;
+  const e = spin.makeRotationFromEuler(euler.set(nod, facing + way, tilt, 'YXZ')).multiply(own.makeRotationY(-facing)).elements;
+  for (let v = 0, k = 0; v < goes.length; v++, k += 3) {
+    const w = goes[v];
+    if (!w) continue;
+    const [x, y, z] = [p[k] - at[0], p[k + 1] - at[1], p[k + 2] - at[2]],
+      [a, b, c] = [n[k], n[k + 1], n[k + 2]];
+    p[k] += w * (e[0] * x + e[4] * y + e[8] * z - x);
+    p[k + 1] += w * (e[1] * x + e[5] * y + e[9] * z - y + lift);
+    p[k + 2] += w * (e[2] * x + e[6] * y + e[10] * z - z);
+    n[k] += w * (e[0] * a + e[4] * b + e[8] * c - a);
+    n[k + 1] += w * (e[1] * a + e[5] * b + e[9] * c - b);
+    n[k + 2] += w * (e[2] * a + e[6] * b + e[10] * c - c);
+  }
+}
 /** An animal built to be moved: its soup, and its joints from the outermost in (a head turns on its neck before the neck does). */
 type Jointed = { soup: Soup; joints: Record<string, Joint> };
 /** How many corners a soup has: where its next part begins. */
@@ -614,17 +637,23 @@ export type Stayer = { name: 'cuy' | 'alpaca' | 'penguin' | 'macaw'; geometry: T
  * (`goes`, 1) or stays at the hip (0).
  */
 export type CuyLeg = { at: V3; from: number; rest: Float32Array; goes: Uint8Array };
-/** A walking cuy's geometry and its legs in it: every corner a vertex once, but none shared by two legs, by a leg and the body, or by what goes with a paw and what stays at its hip. */
-function onLegs({ soup: s, legs }: Pick<ReturnType<typeof buildCuy>, 'soup' | 'legs'>, geometryOf: (s: Soup) => T.BufferGeometry) {
-  const part = new Uint8Array(s.p.length / 3);
+/** Its head, on its neck: its vertices from the `from`th on, where each is at rest and what it faces there (`lit`). */
+export type CuyHead = Joint & { from: number; rest: Float32Array; lit: Float32Array };
+/** A walking cuy's geometry, its legs and its head in it: every corner a vertex once, but none shared by two legs, by a leg and the body, by what goes with a paw and what stays at its hip, or by two that go differently far with its head. */
+function onLegs({ soup: s, legs, joints: { head } }: ReturnType<typeof buildCuy>, geometryOf: (s: Soup) => T.BufferGeometry) {
+  const part = Uint8Array.from(head.goes, (w) => (w ? 32 + Math.round(200 * w) : 0));
   legs.forEach(({ at, hip, from, foot, to }, k) => {
     const d = [at[0] - hip[0], 0.014 - hip[1], at[2] - hip[2]], l = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
     for (let i = from; i < to; i++) part[i] = 2 + 2 * k + (i >= foot || ((s.p[i * 3] - hip[0]) * d[0] + (s.p[i * 3 + 1] - hip[1]) * d[1] + (s.p[i * 3 + 2] - hip[2]) * d[2]) / l > 0.5 ? 1 : 0);
   });
   const { geometry, first } = weldedApart(geometryOf(s), part),
-    rest = geometry.getAttribute('position').array as Float32Array;
+    [rest, lit] = ['position', 'normal'].map((key) => geometry.getAttribute(key).array as Float32Array),
+    turns = Array.from(first, (c, v) => (head.goes[c] ? v : -1)).filter((v) => v >= 0),
+    [a, b] = [turns[0], turns[turns.length - 1] + 1];
   return {
     geometry,
+    // (All that turns lies together too, just before the legs.)
+    head: { at: head.at, from: a, rest: rest.slice(a * 3, b * 3), lit: lit.slice(a * 3, b * 3), goes: Float32Array.from(first.subarray(a, b), (c) => head.goes[c]) } as CuyHead,
     // (The legs are the last of its corners, one after the other, and so are their vertices.)
     legs: legs.map(({ at }, k): CuyLeg => {
       const mine = first.map((c) => part[c] >> 1).reduce((all: number[], of, v) => (of === k + 1 ? [...all, v] : all), []),
@@ -1044,13 +1073,13 @@ export function createCuyAnimals(ctx: Pick<TownContext, 'material'>) {
     cuy({ coat: fur = 'caramel', pose = 'stand', poncho: cloth = false, seed = 1, scale = 1 }: CuyOptions = {}) {
       return stayer('cuy', pose === 'upright' ? buildUpright(fur, seed) : buildCuy(fur, pose, cloth || null, seed, 12), scale);
     },
-    /** A guinea pig that walks (app/cuy-herd.ts): standing, its coat two locks fuller, in a mesh of its own whose `legs` can step (indexed, so that the batched mesh that takes its place has its vertices in the same order). */
+    /** A guinea pig that walks (app/cuy-herd.ts): standing, its coat two locks fuller, in a mesh of its own whose `legs` can step and whose `head` can turn (indexed, so that the batched mesh that takes its place has its vertices in the same order). */
     walker({ coat: fur = 'caramel', poncho: cloth = false, seed = 1, scale = 1 }: Omit<CuyOptions, 'pose'> = {}) {
-      const { geometry, legs } = onLegs(buildCuy(fur, 'stand', cloth || null, seed, 14), geometryOf),
+      const { geometry, legs, head } = onLegs(buildCuy(fur, 'stand', cloth || null, seed, 14), geometryOf),
         root = new T.Group();
       root.scale.setScalar(scale);
       root.add(this.mesh(geometry));
-      return { root, legs };
+      return { root, legs, head };
     },
     /** An alpaca, its back 0.74 high at scale 1, on ground that climbs by `slope`. */
     alpaca({ tone = 'cream', grazing = false, seed = 1, scale = 1, slope = [0, 0] }: { tone?: AlpacaTone; grazing?: boolean; seed?: number; scale?: number; slope?: Slope } = {}) {
