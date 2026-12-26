@@ -285,11 +285,12 @@ const LINE = {
 export const HOP = { long: 0.74, high: 0.12, twist: 0.26 };
 /**
  * What they do on their own: a cuy ambles to a place (past others), looks round (turning by so much, and
- * back), or hops for joy and comes down turned by so much. On the meadow, from his getting up to his
- * sitting down to play: at first (`soon`) seconds after he gets up, later (`share`) so far through what is
- * left of the time. At home, so far through what there is of it.
+ * back), hops for joy and comes down turned by so much, or calls on a neighbour: goes to a place in the town
+ * (the pup at a trot), stands there a while, and comes back to its own door. On the meadow, from his getting up
+ * to his sitting down to play: at first (`soon`) seconds after he gets up, later (`share`) so far through what
+ * is left of the time. At home, so far through what there is of it, or (`soon`) seconds after he has played.
  */
-type Doing = { k: number; soon?: number; share?: number } & ({ go: Near; by?: readonly Via[] } | { look: number } | { hop: number });
+type Doing = { k: number; soon?: number; share?: number } & ({ go: Near; by?: readonly Via[] } | { look: number } | { hop: number } | { call: Town; stands: number; by?: readonly Via[] });
 const MEADOW_DAY: readonly Doing[] = [
   { k: 4, soon: 1.1, go: [1.5, 0.8, 0.5] },
   { k: 7, soon: 2.0, go: [0.17, 0.14, 2.2], by: [[0.36, -0.2]] },
@@ -313,14 +314,23 @@ const MEADOW_DAY: readonly Doing[] = [
 ];
 /** Who comes up the ramp on its way home, to where it can hear him best, and goes down to its own door when he has done. */
 const LISTENS = { k: 5, at: [0.212, 6.55, 1.9] as Town, to: [...RAMP.slice(0, 3), [0.27, 6.6, 0.13]] as Via[], down: [[0.27, 6.6, 0.13], [0.27, 5.5, 0.13], [0.3, 5.15]] as Via[] };
-/** At home nothing that would leave one turned another way. */
+/**
+ * At home nothing that would leave one elsewhere or turned another way; but one or another of them is about, or
+ * their town is a model of one: the one in the crimson poncho goes to the door next to its own and comes back,
+ * then the brown one at the end of the lower street; and when the one that came up to listen has gone down, the
+ * silver one goes to the place before the town hall, and the pup trots to the cream one and back.
+ */
 const TOWN_DAY: readonly Doing[] = [
   { k: 7, share: 0.04, hop: 0 },
+  { k: 1, share: 0.09, call: [-0.075, 6.63, -1.3], stands: 1.6, by: [[0.005, 6.56]] },
   { k: 0, share: 0.26, hop: 0 },
+  { k: 2, share: 0.31, call: [0.55, 5.13, -1.9], stands: 1.4, by: [[0.61, 5.08]] },
   { k: 6, share: 0.36, look: -0.8 },
-  { k: 3, share: 0.5, hop: 0 },
-  { k: 2, share: 0.6, look: -0.7 },
-  { k: 7, share: 0.8, hop: 0 },
+  { k: 4, share: 0.43, hop: 0 },
+  { k: 3, share: 0.52, hop: 0 },
+  { k: 1, soon: 5.2, hop: 0 },
+  { k: 4, soon: 6.4, call: [0.22, 6.67, -0.6], stands: 1.9 },
+  { k: 7, soon: 9.2, call: [-0.03, 5.14, -1.4], stands: 1.1, by: [[0.085, 5.2]] },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -493,6 +503,14 @@ function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
           go(d.k, by === d.look ? t : until[d.k] + 1.9, track, amble, onTrack(track, track.q));
         }
         at[d.k] = was;
+      } else if ('call' in d) {
+        const door = at[d.k],
+          to = inTown(d.call, c.scale),
+          by = (d.by ?? []).map(fromSquare),
+          gait = d.k === pup ? trot : amble;
+        go(d.k, t, way(d.k, to, by), gait, to);
+        go(d.k, until[d.k] + d.stands, way(d.k, door, [...by].reverse()), gait, door);
+        at[d.k] = door;
       } else {
         const to = onMeadow(d.go, c.scale);
         go(d.k, t, way(d.k, to, (d.by ?? []).map(byHim)), amble, to);
@@ -554,7 +572,10 @@ function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
   const [home, away] = [max(...until), min(...back.map((w) => w.leaves))];
   go(LISTENS.k, played + 0.9, way(LISTENS.k, homeAt[LISTENS.k], LISTENS.down.map(fromSquare)), trot, homeAt[LISTENS.k]);
   mood[LISTENS.k] = 'home';
-  for (const d of TOWN_DAY) if (mix(home, away, d.share ?? 0) + 5 < back[d.k].leaves) does(d, mix(home, away, d.share ?? 0));
+  for (const d of TOWN_DAY) {
+    const t = d.soon !== undefined ? played + d.soon : mix(home, away, d.share ?? 0);
+    if (t + ('call' in d ? 10 : 5) < back[d.k].leaves) does(d, t);
+  }
   back.forEach((w, k) => cross(k, w.leaves, w.track, fedAt[k], 'back'));
   const ways = homes.map((h, k): HerdDay['over'][number] => ({ home: h, back: [back[k].leaves, until[k]] }));
   const moodOf = (a?: Act) => (a && 'mood' in a ? a.mood : null);
