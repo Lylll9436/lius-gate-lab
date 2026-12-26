@@ -370,7 +370,12 @@ export function createCuyHouse(ctx: TownContext) {
         line: P2[] = [[x1, -0.06], [x0, -0.06]];
       for (let k = 0; k <= great; k++) line.push([edge(k), top(k)], [edge(k + 1), top(k)]);
       plate(f, line, 0, S.flank, adobe, { bevel: 0.02, open: [0], back: true });
-      for (let k = 0; k <= great; k++) block(f, edge(k + 1) - 0.02, edge(k) + 0.045, top(k), top(k) + 0.075, -0.035, S.flank + 0.045, tone(W.stoneLight, 0.97 + 0.06 * hash(k * 3.3)), { hide: 'dl', bevel: 0.022 });
+      for (let k = 0; k <= great; k++) {
+        const [from, to] = [edge(k + 1) - 0.02, edge(k) + 0.045];
+        block(f, from, to, top(k), top(k) + 0.075, -0.035, S.flank + 0.045, tone(W.stoneLight, 0.97 + 0.06 * hash(k * 3.3)), { hide: 'dl', bevel: 0.022 });
+        // (A shadow is cast by what faces away from the sun: without its underside the light came through under each cope.)
+        underside(f, from, to, top(k), -0.035, S.flank + 0.045, tone(W.stoneLight, 0.6));
+      }
       // The landing's far end.
       block(n, -S.x2 - S.flank, -S.x2, -0.06, P - 0.02, 0, S.tread, adobe, { hide: 'dbfu', bevel: 0 });
       block(n, -S.x2 - S.flank - 0.045, -S.x2 + 0.035, P - 0.02, P + 0.055, 0, S.tread + S.flank + 0.045, tone(W.stoneLight), { hide: 'db', bevel: 0.022 });
