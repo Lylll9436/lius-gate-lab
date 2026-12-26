@@ -3505,7 +3505,8 @@ export async function createCity(
   function admitIslands() {
     if (!landed.size || veil) return;
     const unseen = !skyKnown || document.hidden || !inViewport || !!inspect,
-      inHand = !tween && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8),
+      // (A glide's own way is in both of these already; a drag may have one under it, as when it takes over a zoom button's.)
+      inHand = (!tween || hover.dragging) && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8),
       setOff = kept.length > 0 && landed.size === awaited.size;
     camera.updateMatrixWorld();
     if (!unseen && !inHand) {

@@ -4008,6 +4008,7 @@ const laneD3 = {};
           seaShadow: pool,
           exitInspection() {},
           clearHover() {},
+          hover: { dragging: false },
           // The key light at the opening bearing's offset, turned with the camera (placeSun).
           placeSun() {
             keyOffset.set(-16, 32, 20).applyAxisAngle(UP, sky.yaw - Math.PI / 4);
@@ -4580,9 +4581,33 @@ const laneD3 = {};
         // Landed there as the visitor moves the view, they come in that very frame, under the hand.
         for (const id of all) run.landed.add(id);
         run.cancel();
-        dragToward(tropicMiddle.x, tropicMiddle.z);
+        dragToward(...seas[0].at);
         step();
         assert(run.awaited.size === 0 && !inScene().includes(false) && !pictures.length, 'Dragged on City mode\'s overview, the islands that have landed do not come under the hand.');
+        // Under a hand on the opening view as well, though the camera glides under it (the hand took it from
+        // the - button's zoom, so the panel's place is measured again); not while the hand holds still.
+        for (near of [0, 1]) {
+          begin();
+          run.zoomBy(1 / 1.25);
+          step();
+          run.cancel();
+          sky.hover.dragging = true;
+          for (let f = 0; f < 6; f++) {
+            step();
+            dragToward(...seas[near].at, 0.5);
+            none('Dragged in the opening view before they stand');
+          }
+          step();
+          assert(sky.tween && tropicIsland().reach > 1, `Dragged in the opening view, the camera does not glide under the hand, or the ${seas[near].name}'s place is out of the frame: the check looks at nothing.`);
+          run.landed.add(seas[near].id);
+          step();
+          none('In the opening view under a hand that holds still, the camera gliding');
+          dragToward(...seas[near].at, 0.5);
+          step();
+          assert(sky.tropicShown && !run.awaited.has(seas[near].id) && !pictures.length, `Dragged in the opening view while the camera glides under the hand, the ${seas[near].name}, which has landed, does not come under the hand.`);
+          sky.hover.dragging = false;
+        }
+        near = 0;
         // Landed there with the view at rest, they fade in, one alone as well; and not while a glide is under way.
         begin();
         sky.cityMode = true;
