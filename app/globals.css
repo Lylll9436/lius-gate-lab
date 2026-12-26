@@ -546,25 +546,46 @@ body:has(.mode-explore),
   border-radius: 50%;
   background: var(--accent);
   flex: none;
-  animation: loading-dot 1.4s steps(4) infinite;
+  animation: loading-dot 1.4s step-end infinite;
 }
-/* (It fades and comes back in small steps, 23 a second. A smooth pulse has the page drawn anew at every
-   refresh of the screen, blurred glass and all, and a weak graphics card gets to nothing else: least of
-   all to the town. And not by the name of pulse: that is Tailwind's, which comes later and wins.) */
+/* (It fades and comes back a sixteenth at a time, each as a smooth pulse gets there. A smooth one has the page
+   drawn anew at every refresh of the screen, blurred glass and all, and a weak graphics card then gets to
+   nothing else: least of all to the town. And not by the name of pulse: that is Tailwind's, which comes later
+   and wins.) */
 @keyframes loading-dot {
-  12.5%,
-  87.5% {
-    opacity: 0.935;
+  0%,
+  91% {
+    opacity: 1;
   }
-  25%,
-  75% {
+  9%,
+  85% {
+    opacity: 0.9375;
+  }
+  15%,
+  81% {
+    opacity: 0.875;
+  }
+  19%,
+  77% {
+    opacity: 0.8125;
+  }
+  23%,
+  73% {
     opacity: 0.75;
   }
-  37.5%,
-  62.5% {
-    opacity: 0.565;
+  27%,
+  69% {
+    opacity: 0.6875;
   }
-  50% {
+  31%,
+  65% {
+    opacity: 0.625;
+  }
+  35%,
+  59% {
+    opacity: 0.5625;
+  }
+  41% {
     opacity: 0.5;
   }
 }
