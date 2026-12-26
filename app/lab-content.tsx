@@ -412,12 +412,14 @@ export function NewsPreview({
                 onClick={() => onOpen(item.id)}
               >
                 {image && (
+                  // (Low: in the opening view, the browser would hold it to be as urgent as the town's code.)
                   // eslint-disable-next-line @next/next/no-img-element -- Pages has no image server.
                   <img
                     src={publicAsset(image)}
                     alt=""
                     loading="lazy"
                     decoding="async"
+                    fetchPriority="low"
                   />
                 )}
                 <span className="hero-news-text">

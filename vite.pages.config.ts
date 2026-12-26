@@ -11,9 +11,10 @@ if (basePath && !/^\/[a-zA-Z0-9._-]+$/.test(basePath))
  * What the opening asks for as soon as the page's first lines are read, not once its script has run:
  * - the opening view's fonts, so that its text is laid out once, in them, not first in a fallback and
  *   again as they come (pages-entry has them ready before it);
- * - the town's code, after everything the page itself needs (`low`): it is wanted as soon as the page
- *   is up, and on a slow line it was only asked for then. (Not the zoo's own file, which sets out once
- *   the town is on screen: town-build's fetchZoo.)
+ * - the town's code, after everything the page itself needs (they are asked for in this order): it is
+ *   wanted as soon as the page is up, and on a slow line it was only asked for then. (Not marked `low`:
+ *   it would wait as well for what the page finds to load later, such as the news photos. And not the
+ *   zoo's own file, which sets out once the town is on screen: town-build's fetchZoo.)
  */
 const openingFonts = /(?:fraunces-latin-opsz|inter-latin-wght|ibm-plex-mono-latin-[45]00)-normal-[\w-]+\.woff2$/;
 const preloadOpening: Plugin = {
@@ -30,7 +31,7 @@ const preloadOpening: Plugin = {
         ...files.filter(({ fileName }) => openingFonts.test(fileName)).map(({ fileName }) => link({ rel: 'preload', as: 'font', type: 'font/woff2', href: `${basePath}/${fileName}` })),
         ...[...new Set(town.flatMap(({ fileName, imports }) => [...imports, fileName]))]
           .filter((fileName) => !page.includes(fileName))
-          .map((fileName) => link({ rel: 'modulepreload', fetchpriority: 'low', href: `${basePath}/${fileName}` })),
+          .map((fileName) => link({ rel: 'modulepreload', href: `${basePath}/${fileName}` })),
       ];
     },
   },

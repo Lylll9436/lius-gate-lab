@@ -3918,8 +3918,8 @@ const laneD3 = {};
     //   own hand on the map, or an island that could not be built lets them go. The reading page's own
     //   framing calls never wait.
     {
-      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize', 'seaNeighbour', 'admitIslands', 'dissolve', 'release', 'patient'],
-        vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'SEA_NEIGHBOURS', 'settling', 'SIDE_HUD', 'CONTROLS_CLEAR', 'awaited', 'onTheSea', 'neighbours', 'wouldShow', 'ready', 'visitorWaits', 'FRAMING', 'DISSOLVE_MS'],
+      const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize', 'seaNeighbour', 'admitIslands', 'dissolve', 'release', 'patient', 'without', 'mayWait'],
+        vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'SEA_NEIGHBOURS', 'settling', 'SIDE_HUD', 'CONTROLS_CLEAR', 'awaited', 'onTheSea', 'neighbours', 'wouldShow', 'ready', 'visitorWaits', 'FRAMING', 'DISSOLVE_MS', 'ISLANDS_WAIT_MS'],
         methods = ['setYaw', 'setFrameShift', 'zoom', 'focusPark', 'rotate'],
         code = [];
       let pitchSource, firstShown, tropicFirst, seaSource;
@@ -3956,6 +3956,9 @@ const laneD3 = {};
         // The pictures laid over the canvas for the islands to fade in under (dissolve): each with what
         // the frame it was taken of showed, whether it is still there, and what ends it.
         pictures = [],
+        // What the scene reports of an island that could not be built (without).
+        reported = [],
+        patience = [],
         picture = () => {
           const it = { style: {}, on: false, of: null, getContext: () => ({ drawImage: (from) => (it.of = from === sky.renderer.domElement && [sky.skyShown, ...run.sea.map((n) => n.shown)]) }), remove: () => (it.on = false) };
           it.animate = ({ opacity }, ms) => {
@@ -4084,13 +4087,18 @@ const laneD3 = {};
           // Whether anyone looks (d5).
           skyKnown: true,
           document: { hidden: false, createElement: picture },
+          // (The one timer here: how long a view waits for the islands.)
+          window: { setTimeout: (over, ms) => patience.push({ over, ms }) },
+          console: { error: (error) => reported.push(error) },
+          // (City mode's gestures, which don't wait: check-opening.)
+          setHands() {},
           inViewport: true,
           // The view as the last frame left it.
           shownZoom: 1,
           panLast: new T.Vector3(),
         },
         run = runInNewContext(
-          `${ts.transpileModule([...code, seaSource, turning, glideSource, pitchSource].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ sea, followPanel, turnStep, glideStep, pitchStep, align, followIslands, followSky, reset, select, focusBuildings, cancel, resize, overview, setYaw, setFrameShift, zoomBy, focusPark, aim, rotate, fitFocused, admitIslands, dissolve, release, patient, visitorWaits, awaited, landed, kept, giveUp(on) { gaveUp = on; } })`,
+          `${ts.transpileModule([...code, seaSource, turning, glideSource, pitchSource].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ sea, followPanel, turnStep, glideStep, pitchStep, align, followIslands, followSky, reset, select, focusBuildings, cancel, resize, overview, setYaw, setFrameShift, zoomBy, focusPark, aim, rotate, fitFocused, admitIslands, dissolve, release, patient, visitorWaits, awaited, landed, missing, kept, without, afresh() { [overdue, waitTimer] = [false, 0]; } })`,
           sky,
         ),
         tropicTurns = { count: 0 },
@@ -4588,7 +4596,9 @@ const laneD3 = {};
             run.awaited.clear();
             run.landed.clear();
             run.kept.length = 0;
-            run.giveUp(false);
+            run.missing.clear();
+            run.afresh();
+            patience.length = 0;
             pictures.length = 0;
             sky.veil = null;
             for (const id of all) run.awaited.add(id);
@@ -4830,19 +4840,43 @@ const laneD3 = {};
         hero(true);
         settle();
         none('Back on the reading page');
-        // The reading page's own framing never waits: nor does anything once an island has failed to go up.
+        // No view waits for ever: after 2.5 s the camera sets off without them, nothing waits any more, and they fade in once they stand.
+        begin();
+        city();
+        for (let f = 0; f < 60; f++) step();
+        assert(patience.length === 1 && patience[0].ms === 2500 && run.kept.length, `City mode's view waits for the islands with ${patience.length} timers.`);
+        patience[0].over();
+        assert(!run.kept.length && sky.cityMode && sky.overviewFit, 'After 2.5 s the calls that wait for the islands are not made.');
+        settle();
+        none('Without the islands that are long in coming');
+        calls.select('town-hall');
+        assert(!run.kept.length && patience.length === 1 && sky.focusedIds.join() === 'town-hall', 'A place picked after that waits for the islands again.');
+        calls.overview(true);
+        settle();
+        for (const id of all) run.landed.add(id);
+        fadeIn('Once the islands stand after all');
+        // The reading page's own framing never waits.
         begin();
         calls.focusBuildings([...plan.chapterSubjects.people]);
         calls.setFrameShift(0.21, 0, 0.6);
         assert(!run.kept.length && sky.autoFocus && Math.abs(sky.frameShift - 0.21) < 1e-9, 'The reading page\'s own framing waits for the islands.');
+        // An island that could not be built is waited for no longer, and never shown; the others still are.
+        for (const id of all) {
+          begin();
+          city();
+          run.without(id, 'no memory');
+          assert(run.kept.length && !sky.cityMode && reported.splice(0).join() === 'no memory', `Without ${id}, City mode doesn't wait for the other islands, or nothing is said of it.`);
+          for (const it of all) if (it !== id) run.landed.add(it);
+          settle();
+          assert(!run.kept.length && sky.cityMode && !run.awaited.size && inScene().join() === all.map((it) => it !== id).join(), `${id} could not be built: City mode still waits for it, or shows it, or not the others.`);
+        }
         begin();
-        run.giveUp(true);
         city();
-        assert(!run.kept.length && sky.cityMode, 'City mode waits for an island that could not be built.');
+        for (const id of all) run.without(id, 'no memory');
+        assert(!run.kept.length && sky.cityMode && reported.length === all.length, 'City mode waits for islands that could not be built.');
         settle();
-        none('Without the island that could not be built');
-        run.giveUp(false);
-        run.awaited.clear();
+        none('Without the islands that could not be built');
+        run.missing.clear();
       }
       // (d7) How they are raised (raiseIslands), on places that only tell what is done with them: one after
       // the other, in the town's order, each built, then its shaders and then its vertices made ready, and
@@ -4853,13 +4887,13 @@ const laneD3 = {};
       {
         const code = [];
         (function collect(node) {
-          if (ts.isFunctionDeclaration(node) && node.name?.text === 'raiseIslands') code.push(node.getText(syntax));
+          if (ts.isFunctionDeclaration(node) && ['raiseIslands', 'raiseIsland', 'without'].includes(node.name?.text)) code.push(node.getText(syntax));
           if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => d.name.getText(syntax) === 'shows')) code.push(node.getText(syntax));
           ts.forEachChild(node, collect);
         })(syntax);
         const opens = ts.createSourceFile('city-opening.ts', await fs.readFile(path.join(root, 'app/city-opening.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
         for (const s of opens.statements) if (ts.isFunctionDeclaration(s) && s.name?.text === 'arrival') code.push(s.getText(opens).replace(/^export /, ''));
-        assert.equal(code.length, 3, 'The check of how the islands are raised must find raiseIslands, shows and arrival.');
+        assert.equal(code.length, 5, 'The check of how the islands are raised must find raiseIslands, raiseIsland, without, shows and arrival.');
         const ids = ['sky-island', ...seas.map((n) => n.id)];
         // (And each is looked for in its own place: `neighbours`, what of it can show and which frames hide it.)
         let table;
@@ -4903,8 +4937,9 @@ const laneD3 = {};
                 neighbours: Object.fromEntries(ids.map((id) => [id, {}])),
                 options: {},
                 WAITING: 'waiting',
-                console: { error() {} },
-                gaveUp: false,
+                console: { error: ({ message }) => told.push(message) },
+                awaited: new Set(ids),
+                missing: new Set(),
                 release: () => told.push('no more waiting'),
                 city: { add() {} },
                 warmUp: { materials: tell('compiled'), buffers: tell('handed over') },
@@ -4914,7 +4949,9 @@ const laneD3 = {};
                 },
                 renderer: null,
                 landed: { add: (id) => told.push(`${id} landed`) },
-                admitIslands() {},
+                // (Each comes into the town as it lands.)
+                admitIslands: () => world.awaited.delete(told.at(-1).split(' ')[0]),
+                studyDue: null,
                 ready: true,
                 skyKnown: false,
                 frameIndex: 0,
@@ -4946,12 +4983,12 @@ const laneD3 = {};
         opening.file.came();
         opening.on();
         assert.deepEqual(opening.told, order, 'Once the town is on screen and its code is here, the zoo is not built, compiled, handed over and landed after the others, the lamps\' shaders last.');
-        const without = raise({ skyKnown: true, frameIndex: 1 });
+        const without = raise({ skyKnown: true, frameIndex: 1, inViewport: false });
         without.on();
         without.file.failed(new Error('offline'));
         without.on();
-        assert.deepEqual(without.told, [...two, 'zoo sent for', 'no more waiting', 'lamps for 2'], 'Where the zoo\'s code never comes, the town does not go on without it.');
-        assert(without.world.gaveUp, 'Where the zoo\'s code never comes, the page goes on waiting for it.');
+        assert.deepEqual(without.told, [...two, 'zoo sent for', 'offline', 'no more waiting', 'lamps for 2'], 'Where the zoo\'s code never comes, the town does not go on without it, or says so more than once.');
+        assert(!without.world.awaited.size && [...without.world.missing].join() === 'cuy-island', 'Where the zoo\'s code never comes, the page goes on waiting for it.');
         for (const [why, now] of [['the page opens with them all', { options: { neighbours: () => true } }], ['the tab is hidden', { skyKnown: true, document: { hidden: true } }], ['the stage is scrolled away', { skyKnown: true, inViewport: false }]]) {
           const { told, on, file } = raise(now);
           on();
@@ -5110,6 +5147,17 @@ const laneD3 = {};
       (fitFocusedSource.match(/panelEdge/g) ?? []).length === 1 &&
       /focusedIds = \[id\];[\s\S]*fitFocused\(\);/.test(selectSource),
     'Selecting the airport no longer fits its island and causeway (beside the panel where it really starts, and nothing else by it).',
+  );
+  // The chapters are laid out one after the other as the page opens. A key pressed before the last of
+  // them is there (End, above all) finds them all, and what is under the reading line is looked at anew
+  // as they come.
+  assert(
+    holds(
+      await fs.readFile(path.join(root, 'app/page.tsx'), 'utf8'),
+      "const whole = () => setLaid(chapterMeta.length);\n    window.addEventListener('keydown', whole);",
+      '}, [mode, wide, laid]);',
+    ),
+    'A key pressed while the page is still laying out its chapters no longer finds them all, or the chapter under the reading line is not looked at again as they come.',
   );
   // The reading page tells the scene where its panel really starts, measured, as it frames a
   // chapter beside it and again when the window is resized there; City mode's file passes none (an
@@ -5618,13 +5666,14 @@ assert.deepEqual(reports, [false, true, false], 'Its return is reported too.');
 // takes every touch gesture for the map: the scene gives the page its share back, or no finger on the
 // map could scroll the page.
 {
-  let given, share;
+  let given,
+    share = '';
   (function find(node) {
     if (ts.isExpressionStatement(node) && node.getText(syntax) === 'controls.connect(renderer.domElement);') {
       const { statements } = node.parent;
       given = statements.slice(statements.indexOf(node), statements.indexOf(node) + 2).map((s) => s.getText(syntax)).join('\n');
     }
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'setCityMode') share = node.getText(syntax);
+    if (ts.isFunctionDeclaration(node) && ['setCityMode', 'setHands'].includes(node.name?.text)) share += `${node.getText(syntax)}\n`;
     ts.forEachChild(node, find);
   })(syntax);
   assert(given && share, 'The touch check must find where OrbitControls takes the canvas.');

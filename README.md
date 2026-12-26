@@ -51,7 +51,7 @@ Node.js ≥ 22.13，依赖版本以 `pnpm-lock.yaml` 为准。只预览 Pages �
 
 ```powershell
 pnpm typecheck
-pnpm check          # check-town、check-navigation、check-hover、check-content、check-matias、check-herd
+pnpm check          # check-town、check-opening、check-navigation、check-hover、check-content、check-matias、check-herd
 pnpm build:pages    # 同时执行 check-pages
 ```
 

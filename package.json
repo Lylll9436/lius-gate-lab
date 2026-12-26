@@ -7,11 +7,12 @@
   },
   "scripts": {
     "dev": "vinext dev",
-    "build": "node --experimental-strip-types scripts/content.mjs validate && node scripts/check-town.mjs && node scripts/check-hover.mjs && vinext build",
+    "build": "node --experimental-strip-types scripts/content.mjs validate && node scripts/check-town.mjs && node scripts/check-opening.mjs && node scripts/check-hover.mjs && vinext build",
     "start": "wrangler dev --config dist/server/wrangler.json",
     "lint": "oxlint",
     "typecheck": "tsc --noEmit",
     "check:town": "node scripts/check-town.mjs",
+    "check:opening": "node scripts/check-opening.mjs",
     "check:navigation": "node scripts/check-navigation.mjs",
     "check:content": "node --experimental-strip-types scripts/check-content.mjs",
     "content": "node --experimental-strip-types scripts/content.mjs",
@@ -20,7 +21,7 @@
     "check:matias": "node scripts/check-matias.mjs",
     "check:herd": "node scripts/check-herd.mjs",
     "build:pages": "node scripts/build-pages.mjs",
-    "check": "node scripts/check-town.mjs && node scripts/check-navigation.mjs && node scripts/check-hover.mjs && node scripts/check-content.mjs && node scripts/check-matias.mjs && node scripts/check-herd.mjs"
+    "check": "node scripts/check-town.mjs && node scripts/check-opening.mjs && node scripts/check-navigation.mjs && node scripts/check-hover.mjs && node scripts/check-content.mjs && node scripts/check-matias.mjs && node scripts/check-herd.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",

@@ -2344,6 +2344,12 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
       i = end;
     }
   })(css, []);
+  // A news photo's place is kept before the photo is there: Safari loads the ones further down only as
+  // the page glides by, and the page would grow above the place it is on its way to.
+  assert(
+    rules.some((r) => !r.at && r.selectors.includes('.record-image') && /(^|;)\s*aspect-ratio: auto 3 \/ 2;/.test(r.body)),
+    'The news photos keep no place until they load: in Safari the news below one, "This site" and the Gate then open short of their place.',
+  );
   const NARROW = '@media (max-width: 960px)',
     rule = (selector, at = '') => rules.find((r) => r.at === at && r.selectors.includes(selector)),
     has = (r, decl) => !!r && new RegExp(`(^|;)\\s*${decl.replace(/[()]/g, '\\$&')};`).test(r.body);

@@ -101,8 +101,8 @@ export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
  * it uses) and returns its builders. All factories run before the terrain and make no material
  * or object themselves except the props' one shared lantern glass, so everything keeps its
  * creation order (three breaks ties between equal-depth draws by id). New parts go in the
- * module of their kind, with one call in the Assembly below. Page code imports only
- * town-plan from these; the rest loads with the lazy city-scene chunk.
+ * module of their kind, with one call in the Assembly below. Page code imports none of
+ * these: they load behind the dynamic imports in page.tsx (check-pages sees to it).
  */
 
 export type Model = {
@@ -835,9 +835,11 @@ export function* buildTownInSteps(options: TownOptions = {}) {
     // The neighbours on the sea by their places (each one's land: setShown), as the scene shows and hides them.
     sea: new Map<BuildingId, TropicIsland>([['tropic-island', tropic], ['cuy-island', cuy]]),
     later,
-    // SDE4's plan and height as built (town-sde4's Sde4Build; none yet if it is built later), and the
-    // garden's and Filip's groups.
-    tropicSde4: sde4!,
+    // SDE4's plan and height as built (town-sde4's Sde4Build; none until it is, if it is built later), and
+    // the garden's and Filip's groups.
+    get tropicSde4() {
+      return sde4;
+    },
     tropicGarden: tropicGardenGroup,
     filip: filipGroup,
     cuyGarden,

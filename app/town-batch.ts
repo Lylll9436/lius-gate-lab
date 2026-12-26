@@ -849,8 +849,8 @@ function blockBoxes(p: Float32Array, index: Uint16Array | Uint32Array) {
  * whose box the ray goes through are handed to three's own raycast, in their order: the same hits.
  */
 class MergedMesh extends T.Mesh<T.BufferGeometry, T.Material> {
-  /** Its blocks' boxes, measured when a ray first comes by (and again if its vertices have moved since). */
-  private blocks: { boxes: Float32Array; version: number } | null = null;
+  /** Its blocks' boxes, measured when a ray first comes by, and again when its vertices or its index change. */
+  private blocks: { boxes: Float32Array; position: T.BufferAttribute; index: T.BufferAttribute; version: number } | null = null;
   raycast(raycaster: T.Raycaster, hits: T.Intersection[]) {
     const { index, drawRange } = this.geometry,
       position = this.geometry.getAttribute('position') as T.BufferAttribute,
@@ -858,8 +858,11 @@ class MergedMesh extends T.Mesh<T.BufferGeometry, T.Material> {
     if (!index || index.count <= BLOCK * 6 || start !== 0 || count !== Infinity) return super.raycast(raycaster, hits);
     localRay.copy(raycaster.ray).applyMatrix4(toLocal.copy(this.matrixWorld).invert());
     if (this.geometry.boundingBox && !localRay.intersectsBox(this.geometry.boundingBox)) return;
-    if (this.blocks?.version !== position.version) this.blocks = { boxes: blockBoxes(position.array as Float32Array, index.array as Uint16Array | Uint32Array), version: position.version };
-    const { boxes } = this.blocks!,
+    // (An attribute's version only rises, so the two added up stand still only while both do.)
+    const version = position.version + index.version;
+    if (this.blocks?.position !== position || this.blocks.index !== index || this.blocks.version !== version)
+      this.blocks = { boxes: blockBoxes(position.array as Float32Array, index.array as Uint16Array | Uint32Array), position, index, version };
+    const { boxes } = this.blocks,
       { origin, direction } = localRay;
     slope.set(1 / direction.x, 1 / direction.y, 1 / direction.z);
     let run = -1;

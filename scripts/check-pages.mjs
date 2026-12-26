@@ -41,19 +41,19 @@ for (const file of firstDownload)
 // The town's files are asked for in the page's head, all of them, so none waits for another to name it; the zoo's
 // own (cuy-zoo) is not among them: it sets out once the town is on screen (town-build's fetchZoo).
 const townDownload = downloads('app/town-plan.ts', 'app/city-scene.ts'),
-  ahead = [...(await readFile(path.join(dir, 'index.html'), 'utf8')).matchAll(/<link rel="modulepreload"[^>]*href="[^"]*\/(assets\/[^"]+)"/g)].map((m) => m[1]);
+  ahead = [...html.matchAll(/<link rel="modulepreload"[^>]*href="[^"]*\/(assets\/[^"]+)"/g)].map((m) => m[1]);
 assert.deepEqual(new Set([...ahead, ...firstDownload]), new Set([...townDownload, ...firstDownload]), 'The page does not ask ahead for the files the town needs, or asks for others.');
 assert(
   manifest['app/city-scene.ts'].dynamicImports?.includes('app/cuy-zoo.ts') && !townDownload.has(manifest['app/cuy-zoo.ts'].file),
   "The zoo's code must stay in a file of its own, behind town-build's dynamic import (fetchZoo).",
 );
-// Of the town modules, page code may import only town-plan; the rest is three-backed scene code
-// for the lazy city-scene chunk, and so is all of the cuy island's (its plan too, whose coast is worked
-// out as it loads). The bundle cannot show a slip (Vite folds a module the entry
-// imports into the entry chunk, under no town- name, and tree-shaking can drop WebGLRenderer),
-// so walk the static imports from index.html's module script in the source. Specifiers resolve
-// through tsconfig.json (so `@/app/town-…` counts too) and next/image as vite.pages.config.ts
-// maps it; type-only imports are skipped, because TypeScript and Vite drop them.
+// Page code imports none of the town modules, nor of the cuy island's: they are three-backed scene code
+// for the lazy city-scene chunk, or, town-plan and cuy-plan, tables worked out as they load. The
+// bundle cannot show a slip (Vite folds a module the entry imports into the entry chunk, under no
+// town- name, and tree-shaking can drop WebGLRenderer), so walk the static imports from index.html's
+// module script in the source. Specifiers resolve through tsconfig.json (so `@/app/town-…` counts
+// too) and next/image as vite.pages.config.ts maps it; type-only imports are skipped, because
+// TypeScript and Vite drop them.
 const entryModule = path.resolve('app/pages-entry.tsx');
 assert(
   (await readFile('index.html', 'utf8')).includes('src="/app/pages-entry.tsx"'),
@@ -100,8 +100,8 @@ for (const needed of ['app/page.tsx', 'app/chapter-bearings.ts'])
   assert(importedBy.has(path.resolve(needed)), `The import walk never reached ${needed}; module resolution is broken.`);
 for (const file of importedBy.keys())
   assert(
-    !/^app\/(?:town-(?!plan\.ts$)|cuy-)[\w-]+\.ts$/.test(path.relative('.', file)),
-    `Page code imports ${chain(file).join(' -> ')}. Of the town modules only town-plan may be imported from page code; the rest loads with app/city-scene.ts behind its dynamic import.`,
+    !/^app\/(?:town|cuy)-[\w-]+\.ts$/.test(path.relative('.', file)),
+    `Page code imports ${chain(file).join(' -> ')}. The town modules load behind the dynamic imports in app/page.tsx; what the page itself needs of them stands apart, as app/chapter-bearings.ts does.`,
   );
 // And of the zoo, what loads with the scene has only its plans and its ground: anything else it imported would be
 // folded into the scene's files (the manifest would not show it) and fetched before the town.
@@ -113,6 +113,15 @@ for (const file of withScene.keys())
     !/^app\/cuy-(?!(?:plan|planting|land)\.ts$)[\w-]+\.ts$/.test(path.relative('.', file)),
     `The scene imports ${chain(file, withScene).join(' -> ')}. Of the zoo's modules only cuy-plan, cuy-planting and cuy-land may load with it; the rest is cuy-zoo's, fetched once the town is on screen.`,
   );
+// What the opening asks for ahead (vite.pages.config.ts's preloadOpening): the fonts of its view and
+// the town's code, each once and none marked `low`. It picks them by name, so a font package that
+// names its files anew would lose its line without a word. (The town's code is three files: what the
+// zoo's needs of it too, three itself above all, stands apart from the scene.)
+const wanted = ['city-scene', 'fraunces-latin-opsz-normal', 'ibm-plex-mono-latin-400-normal', 'ibm-plex-mono-latin-500-normal', 'inter-latin-wght-normal', 'three', 'town-plan'],
+  preloaded = [...html.matchAll(/<link rel="(?:module)?preload"[^>]*>/g)]
+    .map(([link]) => (link.match(/\/([\w-]+)-[\w-]{8}\.\w+"/)?.[1] ?? link) + (link.includes('fetchpriority="low"') ? ' (low)' : ''))
+    .sort();
+assert.deepEqual(preloaded, wanted, `index.html must preload ${wanted.join(', ')}, each once and none marked low; it preloads ${preloaded.join(', ') || 'nothing'}.`);
 for (const entry of Object.values(manifest)) {
   for (const file of [entry.file, ...(entry.css || []), ...(entry.assets || [])])
     await access(path.join(dir, file));
@@ -152,4 +161,4 @@ for (const entry of built) {
 }
 assert(fontFiles > 0, 'The built CSS must load the self-hosted woff2 fonts.');
 await access(path.join(dir, '.nojekyll'));
-console.log('Pages artifact verified: entry, stylesheet, public assets, self-hosted fonts, lazy scene, three-free first download, town modules out of page code, the zoo in a file of its own and repository base path.');
+console.log('Pages artifact verified: entry, stylesheet, public assets, self-hosted fonts, lazy scene, three-free first download, town modules out of page code, the zoo in a file of its own, the opening’s preloads and repository base path.');
