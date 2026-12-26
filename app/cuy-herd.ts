@@ -398,6 +398,8 @@ function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
       return stand(x, z, atan2(hand[0] - x, hand[1] - z), size);
     },
     inTown = ([phi, r, turn]: Town, size: number) => stand(...C.polar(phi, r), C.inward(phi) + turn, size),
+    /** The way from where one stands to a place, off the way it faces: as far round as its head goes. */
+    toward = (s: Stand, size: number, [x, z]: XZ, most: number) => max(-most, min(most, angleDiff(atan2(x - s.x - 0.07 * size * sin(s.h), z - s.z - 0.07 * size * cos(s.h)), s.h))),
     bridge = C.CUY_BRIDGE.line,
     on = (a: XZ, b: XZ, l: number): XZ => {
       const d = hypot(b[0] - a[0], b[1] - a[1]);
@@ -513,6 +515,7 @@ function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
       rest(k, t);
       if ('pull' in s) add(k, PULL, { kind: 'pull', at: at[k], mood: mood[k] });
       else if ('sit' in s) add(k, s.sit, { kind: 'sit', at: at[k], mood: mood[k] });
+      else if ('nose' in s) add(k, 1.5, { kind: 'look', at: at[k], by: toward(at[k], size, [at[s.nose].x, at[s.nose].z], 0.8) });
       else add(k, HOP.long, { kind: 'hop', at: at[k], to: at[k].h });
     }
   }
@@ -567,8 +570,6 @@ function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
       t = from + ((((time - feed[0] - from) % period) + period) % period);
     return { act: acts[k].find((a) => t < a.t1) ?? acts[k][acts[k].length - 1], t };
   };
-  /** The way from where one stands to a place, off the way it faces: as far round as its head goes. */
-  const toward = (s: Stand, size: number, [x, z]: XZ, most: number) => max(-most, min(most, angleDiff(atan2(x - s.x - 0.07 * size * sin(s.h), z - s.z - 0.07 * size * cos(s.h)), s.h)));
   /** How it holds itself where it stays, `t` seconds into his feeding: at the leaves or after them; behind the others, watching them; grazing; or turned to the music. */
   const staying = (s: Stand, mood: Mood, k: number, t: number): Hold => {
     const { scale: size, seed } = HERD[k],

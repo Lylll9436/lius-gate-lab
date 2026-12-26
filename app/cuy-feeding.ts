@@ -32,16 +32,20 @@ export const FIRST: readonly Round[] = [
   [24, 0.79],
   [-34, 0.74],
 ];
-/** Something one of them does: it goes `to` another place (edging in, giving way; past `by` and at a `run`), pulls a leaf off, sits back on its haunches for so long and looks up at him, or hops on the spot. */
-export type Stir = { readonly k: number; readonly t: number } & ({ readonly to: Round; readonly by?: readonly Round[]; readonly run?: true } | { readonly pull: true } | { readonly sit: number } | { readonly hop: true });
+/** Something one of them does: it goes `to` another place (edging in, giving way; past `by` and at a `run`), pulls a leaf off, sits back on its haunches for so long and looks up at him, turns its head to a neighbour (`nose`: to which), or hops on the spot. */
+export type Stir = { readonly k: number; readonly t: number } & ({ readonly to: Round; readonly by?: readonly Round[]; readonly run?: true } | { readonly pull: true } | { readonly sit: number } | { readonly nose: number } | { readonly hop: true });
 export const STIRS: readonly Stir[] = [
   { t: 1.3, k: 6, pull: true },
   { t: 3.0, k: 7, hop: true },
   { t: 4.8, k: 5, sit: 2.0 },
+  { t: 5.6, k: 7, nose: 5 },
   { t: 8.3, k: 4, pull: true },
   // The pup runs round behind the last to come, who takes its place.
   { t: 10.4, k: 7, to: [-11, 1.27], by: [[-54, 0.98], [-30, 1.47], [-16, 1.5]], run: true },
   { t: 11.0, k: 0, to: [-34, 0.76] },
+  // (And two behind them, the last just come, have a look at each other.)
+  { t: 11.7, k: 3, nose: 2 },
+  { t: 12.3, k: 2, nose: 3 },
   { t: 12.8, k: 0, pull: true },
   // (Three seconds of noses.) It comes in between two, who give way, and slips to the front.
   { t: 17.9, k: 7, to: [-20, 1.06] },

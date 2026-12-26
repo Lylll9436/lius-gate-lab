@@ -294,8 +294,8 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
     assert(min(...turn) >= 3 * haste, `On ${of} cuy ${turn.indexOf(min(...turn))} is at the leaves for ${f3(min(...turn))} s: each has its turn.`);
     if (day === times) starts.slice(1).forEach((a, i) => assert(a.t0 - starts[i].t0 >= 0.5, `On ${of} cuys ${starts[i].k} and ${a.k} start in the same half second, ${f3(a.t0)} s after he has knelt down.`));
     assert(max(...quiet) <= 4 && (day !== times || max(...quiet) >= 3), `On ${of} only noses move for ${f3(max(...quiet))} s at the longest while he feeds them: three or so, once.`);
-    const kinds = ['go', 'pull', 'sit', 'hop'].map((kind) => doing.filter((a) => a.kind === kind).length);
-    assert(starts.length >= 18 && kinds.every(Boolean) && kinds[1] >= 6, `On ${of} the eight do ${starts.length} things while he feeds them (${kinds.join(', ')} ways, pulls, one sitting back and hops).`);
+    const kinds = ['go', 'pull', 'sit', 'look', 'hop'].map((kind) => doing.filter((a) => a.kind === kind).length);
+    assert(starts.length >= 18 && kinds.every(Boolean) && kinds[1] >= 6, `On ${of} the eight do ${starts.length} things while he feeds them (${kinds.join(', ')} ways, pulls, sittings back, looks at a neighbour and hops).`);
     // At the leaves they nibble, each to a beat of its own; those behind them do not chew on nothing.
     const beats = H.HERD.map((_, k) => {
       const [ups, tops, long] = [[], { true: -9, false: -9 }, { true: 0, false: 0 }];
