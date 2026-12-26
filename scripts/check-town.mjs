@@ -13028,6 +13028,26 @@ let cuyReport = '';
     const pair = [{ x: 0, z: 0, r: [1, 1, 1] }, { x: 1.4, z: 0, r: [0.5, 0.5, 0.5] }];
     assert(couples(list) <= 2 && couples(pair) === 1, `The couple of one big rock and one half its size stands ${couples(list)} times on the cuy island's shore.`);
     for (const q of list) assert([C.costaWalk, C.sierraWalk, C.selvaWalk, C.paving].every((walk) => walk(q.x, q.z) > 0.7 * Math.min(q.r[0], q.r[2])), `A rock stands on a walk of the cuy island's at ${q.x.toFixed(2)}, ${q.z.toFixed(2)}.`);
+    // Between the outcrops the bar's sand lies open, and there the beach and the pool's own strips lie in one plane: it is
+    // one sand, whichever of them is on top. (The beach was dry right to the pool, and where the one cut through the other
+    // a splinter of it stood in the damp; the string of boulders had lain over it.)
+    {
+      const look = new T.Raycaster(),
+        tone = ({ object, face, barycoord }) => T.Triangle.getInterpolatedAttribute(object.geometry.attributes.color, face.a, face.b, face.c, barycoord, new T.Vector3()).toArray().map((v) => v ** (1 / 2.2));
+      let [looked, worst] = [0, 0];
+      for (let x = -12.5; x < -4.5; x += 0.09)
+        for (let z = 2.5; z < 10.8; z += 0.09) {
+          const d = C.pool(x, z);
+          if (d < 0.06 || d > 1.2 || C.shoreWidth(x, z) > 2.85) continue;
+          look.set(new T.Vector3(x + P.x, 6, z + P.z), new T.Vector3(0, -1, 0));
+          const [a, b] = look.intersectObject(land, true).filter((h) => h.object.material.userData.surfaceKind === 'sand');
+          if (!b || a.point.y - b.point.y > 0.012) continue;
+          looked++;
+          const [p, q] = [tone(a), tone(b)];
+          worst = Math.max(worst, ...p.map((v, k) => Math.abs(v - q[k])));
+        }
+      assert(looked > 100 && worst < 0.09, `The sand by the penguins' pool is of two colours where its two skins meet: ${worst.toFixed(3)} apart (${looked} places).`);
+    }
     cuyReport += `, its ${list.length} rocks (the north shore's in groups of ${g.counts.join(', ')}; the pool's outcrops ${o.long.map((l) => l.toFixed(1)).join(', ')} long, none over ${highest.toFixed(2)})`;
   }
 
@@ -13298,6 +13318,18 @@ let cuyReport = '';
         ways.set(key, [...(ways.get(key) ?? []), way]);
       }
       assert.equal(both, 0, `${both} faces of ${o.name} on the zoo are drawn both ways in one place: their own shadow hatches them.`);
+    }
+    // The terrace's awning is a body under its cloth, deep enough inside its edge for the shadow map of a phone
+    // or of a slow machine too (on 0.05 they still hatched it, faintly); what shows of it is its edge, a cloth's.
+    {
+      alone.house.updateMatrixWorld(true);
+      const thick = (x, z) => {
+          const [from, under] = [[6, -1], [2.9, 1]].map(([y, way]) => new T.Raycaster(new T.Vector3(C.HOUSE.x + x, y, C.HOUSE.z + z), new T.Vector3(0, way, 0)).intersectObject(alone.house, true)[0]?.point.y ?? NaN);
+          return from - under;
+        },
+        inside = Math.min(...[[0.4, -0.75], [0.99, -0.42], [1.6, -0.05]].map(([x, z]) => thick(x, z))),
+        edge = Math.max(thick(0.17, -0.42), thick(1.81, -0.42));
+      assert(inside > 0.12 && edge > 0.045 && edge < 0.07, `The awning over the zoo house's terrace is ${inside.toFixed(3)} deep under its cloth and ${edge.toFixed(3)} thick at its edge.`);
     }
     cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
     // The stiff blades, ichu and agave, are not drawn as foliage: its pattern's bump turns the light round on a

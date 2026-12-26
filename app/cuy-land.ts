@@ -707,6 +707,8 @@ export function createCuyLand(ctx: TownContext) {
   }
   /** The pool's bed a distance d under its edge: pale on the shelf, deep on the floor. */
   const poolTone = (d: number): RGB => mix(rgb('#a8d8cf'), mix(rgb(L.bed), rgb(L.poolBed), 0.66), step(-d, 0.1, 0.45));
+  /** The sand a distance d from the pool's edge: wet by the water, then damp, then as the sand there is. */
+  const poolSand = (d: number, dry: RGB): RGB => mix(mix(rgb(palette.sandWet), rgb('#d6ba86'), step(d, 0.05, 0.3)), dry, step(d, 0.3, 0.75));
   /** The penguins' pool: the desert going down to the water and on under it, in strips along the water's edge, and its bed. */
   function* pool(sand: Sheet, stone: Sheet): Steps {
     const gone = (x: number, z: number) => C.coast(x, z).inland < -1.3,
@@ -717,7 +719,6 @@ export function createCuyLand(ctx: TownContext) {
       },
       line = followBoth(C.pool, C.poolPoint(-0.45, -1.25), { stride: 0.7, bend: 0.18, stop: gone }),
       desertTone = CUY_GROUND.desert,
-      [damp, wet] = [rgb('#d6ba86'), rgb(palette.sandWet)],
       depths = [1.1, 0.8, 0.52, 0.27, 0.07, -0.1, -0.45];
     yield;
     const rows = line.map((p) => {
@@ -734,8 +735,8 @@ export function createCuyLand(ctx: TownContext) {
           e = 0.05,
           rise = d > 0 ? (C.poolShore(d + e, top) - C.poolShore(d - e, top)) / (2 * e) : d > -0.2 ? 0.4 : 0,
           [gx, gz] = d > 0.7 && C.paving(x, z) < 0.3 ? [(earth(x + e, z) - top) / e, (earth(x, z + e) - top) / e] : [0, 0],
-          tone = d > 0.5 ? desertTone(x, z) : d > 0 ? mix(mix(wet, damp, step(d, 0.05, 0.3)), desertTone(x, z), step(d, 0.3, 0.75)) : poolTone(d);
-        return sand.at(x, h, z, -p.nx * rise - gx, 1, -p.nz * rise - gz, tone, 1, d > 0 ? max(0, 2.89 - 1.6 * d) : 3);
+          tone = d > 0 ? poolSand(d, desertTone(x, z)) : poolTone(d);
+        return sand.at(x, h, z, -p.nx * rise - gx, 1, -p.nz * rise - gz, tone, 1, d > 0 ? max(0, 2.89 - 1.6 * d, C.shoreWidth(x, z)) : 3);
       });
     });
     sand.skin(rows);
@@ -975,6 +976,8 @@ export function createCuyLand(ctx: TownContext) {
             [x, z] = wall ? [wall.x + wall.nx * (moat < 0.04 ? 0.1 : 0.16), wall.z + wall.nz * (moat < 0.04 ? 0.1 : 0.16)] : [ix, iz],
             width = C.shoreWidth(x, z),
             d = C.water(x, z),
+            // (By the pool, on dry land.)
+            atPool = d > 0 && w < 2.2 && C.pool(x, z) < C.channels(x, z),
             // (How far it is in a trough: from the water's edge at the shore, over a wider and wider band off it.)
             trough = sunk ? 1 : w > 2 ? step(-d, -0.6 * step(w, 2.9, 4), 0.3 + 0.5 * step(w, 2.9, 4)) : step(-d, 0, 0.3),
             // (The bar between the pool and the sea stands just clear of the water.)
@@ -990,6 +993,8 @@ export function createCuyLand(ctx: TownContext) {
             // (The desert runs on into the beach: no lip, no line between them.)
             if (region === 'costa') c = mix(turfs.costa.ground(x, z), c, step(w, 0.1, 1.7));
           }
+          // (There it is as damp and as plain as the pool's own strips: on the bar between the pool and the sea the two lie in one plane.)
+          if (atPool) c = poolSand(d, c);
           if (trough > 0) c = mix(c, C.pool(x, z) < C.channels(x, z) ? poolTone(d) : bed, trough * (1 - step(w, 3.4, 5.6)));
           let n: [number, number, number] = [0, 1, 0];
           if (!sunk && abs(width - max(0, w)) > 0.05 && w < 6) {
@@ -999,7 +1004,7 @@ export function createCuyLand(ctx: TownContext) {
               h = (u: number, v: number) => shoreHeight(max(0, C.shoreWidth(u, v)));
             n = [((y - h(x + e, z)) / e) * tilt, 1, ((y - h(x, z + e)) / e) * tilt];
           }
-          return sand.at(x, y, z, ...n, c, 0.97 + 0.03 * sin(band + w * 2.1), min(7.2, max(0, width)));
+          return sand.at(x, y, z, ...n, c, 1 - 0.03 * (1 - sin(band + w * 2.1)) * (atPool ? step(d, 0.5, 1.6) : 1), min(7.2, max(0, width)));
         }),
       );
       if (j % 24 === 23) yield;
