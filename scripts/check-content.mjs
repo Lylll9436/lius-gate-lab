@@ -399,7 +399,8 @@ const fixture = async (name) => JSON.parse(await fs.readFile(path.join(root, 'sc
  * Each neighbour's fixture, in their order, with the place whose file shows them and the facts of it:
  * their group's website and their own pages (the sources' own addresses), their group's names, their
  * place in it (`lead`, as its site states it), the one tie the sources state (`tied`, of the connection
- * line; `tie` says it in words) and, where they are settled, their role (one of `roles`) and affiliation.
+ * line; `tie` says it in words) and, where they are settled, their role (one of `roles`), affiliation and
+ * how their Background ends (`background`).
  */
 const neighbourFixtures = [
   {
@@ -458,14 +459,17 @@ const neighbourFixtures = [
         zh: '新加坡管理大学 · College of Integrative Studies',
       },
       lead: { en: 'CUY Lab was established by Matias Quintana, who directs it.', zh: 'CUY Lab 由 Matias Quintana 创立并领导。' },
-      tie: 'UAL’s people page lists both him and Pengyuan Liu (among its alumni) as Research Fellows, and that he gave a presentation at Glasgow in February 2026, and no work of the two together',
+      tie: 'UAL’s people page lists him as a Research Fellow, and Pengyuan Liu among its alumni, in one sentence, and no work of the two together',
+      // (One sentence, as the others’: with the talk in it, and Research Fellow said twice, it was two to
+      // four times as long, and his card the tallest of the three.)
       tied: ({ en, zh }) =>
-        ['UAL’s people page', 'Matias', 'Pengyuan Liu', 'alumni', 'February 2026', 'University of Glasgow'].every((w) => en.includes(w)) &&
-        en.match(/Research Fellow\b/g)?.length === 2 &&
-        ['UAL 官网的人员页', 'Matias', '刘鹏远', 'Alumni', '2026 年 2 月', '格拉斯哥大学'].every((w) => zh.includes(w)) &&
-        zh.match(/Research Fellow\b/g)?.length === 2 &&
+        ['UAL’s people page', 'him as a Research Fellow', 'Pengyuan Liu', 'alumni'].every((w) => en.includes(w)) &&
+        ['UAL 官网的人员页', '他是 Research Fellow', '刘鹏远', 'Alumni'].every((w) => zh.includes(w)) &&
+        [en, zh].every((t) => t.match(/[.。]/g).length === 1 && t.match(/Research Fellow/g).length === 1) &&
         !/collaborat|co-?author|\bjoint|\btogether\b/i.test(en) &&
         !/合作|合著|共同|一起/.test(zh),
+      // What else has brought him to Glasgow: said once, in his own story.
+      background: { en: 'In February 2026 he gave a presentation at the University of Glasgow.', zh: '2026 年 2 月，他在格拉斯哥大学做过报告。' },
     },
   },
 ];
@@ -497,10 +501,10 @@ for (const { n, file, place } of neighbourFixtures) {
 // Chinese name, so theirs stays in Latin script in the Chinese copy, and each group keeps its own
 // name. The one tie the sources state, and nothing stronger: Pengyuan Liu is listed as an Associate
 // of UIA, and among UAL's alumni as a Research Fellow; Matias Quintana is on that same page as a
-// Research Fellow, and gave a presentation at Glasgow; the connection lines say so. That nothing
-// stronger is said, that their names and their groups' are never written in Chinese characters, and
-// that Liu’s Gate is never called a lab or a group are checked in every sentence of their copy,
-// whatever its field (the copy scan, below).
+// Research Fellow; the connection lines say so. (That he gave a presentation at Glasgow is the last
+// sentence of his Background.) That nothing stronger is said, that their names and their groups' are
+// never written in Chinese characters, and that Liu’s Gate is never called a lab or a group are
+// checked in every sentence of their copy, whatever its field (the copy scan, below).
 /** What of a neighbour's facts a record gets wrong, each in words of its own; `which` names the record's file. */
 const factFaults = (it, facts, which) => {
   const [name] = facts.names,
@@ -515,6 +519,10 @@ const factFaults = (it, facts, which) => {
     [!facts.roles || facts.roles.some((role) => same(it.role, role)), it.id + '’s role (' + which + ') is not ' + facts.roles?.map((role) => role.en).join(' or ') + '.'],
     [!facts.affiliation || same(it.affiliation, facts.affiliation), it.id + '’s affiliation (' + which + ') is not ' + facts.affiliation?.en + '.'],
     [facts.tied(it.group.connection), 'The tie to ' + name + ' (' + which + ') is that ' + facts.tie + '.'],
+    [
+      !facts.background || ['en', 'zh'].every((locale) => it.sections[0].body[locale].endsWith(facts.background[locale])),
+      it.id + '’s Background (' + which + ') does not end: ' + facts.background?.en,
+    ],
     [same(it.group.lead, facts.lead), it.id + '’s place in ' + name + ' (' + which + ') is not as its site states it: ' + facts.lead.en],
   ]
     .filter(([ok]) => !ok)
@@ -536,7 +544,10 @@ for (const [why, i, edit, fault] of [
   ['a role he does not hold', 2, (n) => (n.role = { en: 'PROFESSOR', zh: '教授' }), /role .* is not INCOMING ASSISTANT PROFESSOR or ASSISTANT PROFESSOR\.$/],
   ['his role changed in one language only', 2, (n) => (n.role.en = 'ASSISTANT PROFESSOR'), /role .* is not INCOMING ASSISTANT PROFESSOR or/],
   ['another college', 2, (n) => (n.affiliation.en = 'Singapore Management University'), /affiliation .* is not College of Integrative Studies/],
-  ['the talk left out', 2, (n) => (n.group.connection.en = n.group.connection.en.split('. ')[0] + '.'), /The tie to CUY Lab/],
+  ['the talk left out', 2, (n) => (n.sections[0].body.en = n.sections[0].body.en.split(' In February')[0]), /Background .* does not end: In February 2026/],
+  ['the talk left out in Chinese', 2, (n) => (n.sections[0].body.zh = n.sections[0].body.zh.split('2026 年 2 月')[0]), /Background .* does not end: In February 2026/],
+  ['the talk back in the tie', 2, (n) => (n.group.connection.en += ' In February 2026 he gave a presentation at the University of Glasgow.'), /The tie to CUY Lab/],
+  ['his place on UAL’s page left out', 2, (n) => (n.group.connection.zh = 'UAL 官网的人员页上，刘家门的导师刘鹏远名列 Alumni 名单。'), /The tie to CUY Lab/],
   ['work the two did not do together', 2, (n) => (n.group.connection.en += ' The two collaborate.'), /The tie to CUY Lab/],
   ['work the two did not do together, in Chinese', 2, (n) => (n.group.connection.zh += '两人合作研究城市。'), /The tie to CUY Lab/],
   ['another lead', 2, (n) => (n.group.lead.en = 'Matias Quintana works at CUY Lab.'), /place in CUY Lab/],
