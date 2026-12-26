@@ -4891,6 +4891,20 @@ const laneD3 = {};
           on();
           assert.deepEqual(told, order, `The islands are not all raised at once where ${why}.`);
         }
+        // (And the zoo's file, dropped by the line, is asked for once more at the zoo's turn; once it is here, never again.)
+        const town = ts.createSourceFile('town-build.ts', await fs.readFile(path.join(root, 'app/town-build.ts'), 'utf8'), ts.ScriptTarget.Latest, true),
+          fetches = town.statements.find((n) => ts.isVariableStatement(n) && n.declarationList.declarations.some((d) => d.name.getText(town) === 'fetchZoo')).getText(town);
+        assert(fetches.includes("import('./cuy-zoo')"), "fetchZoo does not import the zoo's code.");
+        let tries = 0;
+        const fetchZoo = runInNewContext(`${ts.transpileModule(fetches.replace(/^export /, '').replace("import('./cuy-zoo')", 'line()'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};fetchZoo`, {
+          zoo: undefined,
+          fetching: undefined,
+          line: () => (tries++ ? Promise.resolve({}) : Promise.reject(new Error('dropped'))),
+        });
+        await assert.rejects(fetchZoo(), /dropped/, 'A failure of the zoo\'s file goes unsaid.');
+        await fetchZoo().catch(() => assert.fail('The zoo\'s file, dropped by the line once, is not asked for again.'));
+        await Promise.all([fetchZoo(), fetchZoo()]);
+        assert.equal(tries, 2, 'The zoo\'s file is asked for again when it is here.');
         const unlit = raise({ ready: false, options: { neighbours: () => true } });
         assert(unlit.on() && unlit.told.join() === [`${ids[0]} begun`, `${ids[0]} built`].join(), 'An island is compiled in lights that are not the town\'s.');
       }
