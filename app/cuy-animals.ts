@@ -666,60 +666,73 @@ function petal(out: Soup, m: T.Matrix4, rim: V3[], front: V3, back: V3, inside: 
  * back, or before, for a leg) and under its middle.
  */
 type Ring = [number, number, number, number, number, number];
-/** Fleece over a body: `rows` rings of soft lumps along it, `round` of them to a ring, standing out by `amp`. */
+/** Fleece over a body: soft swellings, `rows` of them along it and `round` to a ring, standing out by `amp`. */
 type Wool = { round: number; rows: number; amp: number; seed: number };
 /**
  * A body through rings, closed at an end whose ring has no width and open at one that has; `x` is its
- * middle's place across. With `wool` its corners swell into broad soft lumps, each lit as the round
- * thing it is: no corner more than the body has, and none of its faces flat.
+ * middle's place across. With `wool` it swells here and there as fleece does: few, broad, low swellings
+ * that run into one another, never a crease between two. They are several corners wide, and its corners
+ * are lit as the smooth form they lie on is, not as the triangles between them.
  */
 function through(out: Soup, m: T.Matrix4 | null, rings: Ring[], cols: number, tone: (r: number, c: number, into: T.Color) => unknown, o: { wool?: Wool; x?: number } = {}) {
   const R = rings.length - 1, w = o.wool,
     shut = (r: number) => rings[r][3] === 0,
-    /** Column `u` of a ring: how far round it from its top (a woolly one's columns are closer there). */
+    /** Column `u` of a ring: how far round it from its top (a woolly one's columns are closer there, and every other row's half a column on). */
     angle = (u: number) => (TAU * u) / cols - (w ? 0.32 * Math.sin((TAU * u) / cols) : 0),
-    /** A place on the body (`r` rings along it, `u` columns round), `l` off its skin. */
+    on = (r: number, c: number) => c + (w ? 0.5 * (r % 2) : 0),
+    /** A place on the body (`r` rings along it, on a smooth line through them, `u` columns round), `l` off its skin. */
     spot = (r: number, u: number, l: number, v: T.Vector3) => {
-      const i = Math.min(R - 1, Math.floor(r)), [cy, cz, run, hw, over, under] = rings[i].map((n, k) => mix(n, rings[i + 1][k], r - i)), a = angle(u), n = Math.cos(a) * ((Math.cos(a) > 0 ? over : under) + l);
-      return v.set((o.x ?? 0) + Math.sin(a) * (hw + l), cy + n * Math.cos(run), cz - n * Math.sin(run));
+      const i = Math.min(R - 1, Math.max(0, Math.floor(r))), f = r - i,
+        [cy, cz, run, hw, over, under] = rings[i].map((p1, k) => {
+          const p2 = rings[i + 1][k];
+          if (!w || f === 0) return mix(p1, p2, f);
+          const p0 = i ? rings[i - 1][k] : 2 * p1 - p2, p3 = i + 2 > R ? 2 * p2 - p1 : rings[i + 2][k];
+          return 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f + (3 * p1 - p0 - 3 * p2 + p3) * f * f * f);
+        }),
+        a = angle(u), n = Math.cos(a) * (Math.max(0, Math.cos(a) > 0 ? over : under) + l);
+      return v.set((o.x ?? 0) + Math.sin(a) * (Math.max(0, hw) + l), cy + n * Math.cos(run), cz - n * Math.sin(run));
     },
-    // The lumps' middles, each ring of them between those before it, all a little strayed.
+    // The swellings' middles, each ring of them between those before it, all strayed; and how wide each is: as far as to the next.
     middles = Array.from({ length: w ? w.round * w.rows : 0 }, (_, i) => {
-      const j = Math.floor(i / w!.round), h = (n: number) => 0.4 * (hash(w!.seed * 3.7 + i * 5.3 + n) - 0.5);
-      return spot(((j + 0.5 + h(1)) * R) / w!.rows, ((i % w!.round + 0.5 * (j % 2) + h(2)) * cols) / w!.round, 0, new T.Vector3());
+      const j = Math.floor(i / w!.round), h = (n: number) => 0.5 * (hash(w!.seed * 3.7 + i * 5.3 + n) - 0.5),
+        r = ((j + 0.5 + h(1)) * R) / w!.rows, u = ((i % w!.round + 0.5 * (j % 2) + h(2)) * cols) / w!.round,
+        at = spot(r, u, 0, new T.Vector3()),
+        along = spot(Math.min(R, r + 0.5), u, 0, v0).distanceTo(spot(Math.max(0, r - 0.5), u, 0, v1)) * (R / w!.rows),
+        across = spot(r, u + 0.5, 0, v0).distanceTo(spot(r, u - 0.5, 0, v1)) * (cols / w!.round);
+      return { at, wide: SWELL.wide * along * across, tall: 0.75 + 0.5 * hash(w!.seed * 5.1 + i * 3.3) };
     }),
-    /** Where a corner is on its lump: how high (1 in its middle, 0 in the crease to the next), and the way there from its middle, as far as its light leans. */
-    lumps: { high: number; away: T.Vector3 }[] = [];
+    /** How far the fleece stands out at a place of the body: 1 on a swelling, about 0 between them. */
+    swell = (v: T.Vector3) => middles.reduce((s, q) => s + q.tall * Math.exp(-q.at.distanceToSquared(v) / q.wide), 0) - SWELL.low,
+    /** The woolly body's own surface. */
+    fleece = (r: number, u: number, v: T.Vector3) => {
+      const s = swell(spot(r, u, 0, v));
+      spot(r, u, w!.amp * s, v);
+      return s;
+    },
+    high: number[] = [];
   // Wound outward from its own middle line, ring by ring: a bent body's outside is not away from any one point.
   const part = soup();
   skin(part, null, R, cols, (r, c, v) => {
-    const u = c + (w ? 0.5 * (r % 2) : 0);
-    spot(r, u, 0, v);
-    if (!w || shut(r)) return;
-    // Its lump's middle, the nearest, and how far it is on the way from there (0) to the crease (1), halfway to the next.
-    let near = middles[0], d0 = Infinity, d1 = Infinity;
-    for (const q of middles) {
-      const d = q.distanceTo(v);
-      if (d < d0) [d1, d0, near] = [d0, d, q];
-      else if (d < d1) d1 = d;
-    }
-    const off = (2 * d0) / (d0 + d1);
-    lumps[r * cols + c] = { high: 1 - off * off, away: v.clone().sub(near).setLength(off * (1 - 0.6 * off ** 4)) };
-    spot(r, u, w.amp * (0.5 - off * off), v);
+    if (!w || shut(r)) return spot(r, on(r, c), 0, v);
+    high[r * cols + c] = fleece(r, on(r, c), v);
   }, (r, c, into) => {
     tone(r, c, into);
-    if (w) into.multiplyScalar(mix(0.88, 1.03, lumps[r * cols + c]?.high ?? 0.5));
+    if (w) into.multiplyScalar(mix(0.955, 1.02, sstep(high[r * cols + c] ?? 0.4, -0.1, 0.9)));
   }, {
     wrap: true,
     brick: !!w,
     weld: (r, c) => (shut(r) ? 0 : c),
     lean: (r, c, n) => {
-      const lump = lumps[r * cols + c];
-      if (!lump) return;
-      const run = rings[r][2], a = angle(c + 0.5 * (r % 2)),
-        // (It may still be wound the other way round, its normals inward.)
-        k = LUMP * Math.sign(n.x * Math.sin(a) + Math.cos(a) * (n.y * Math.cos(run) - n.z * Math.sin(run)));
-      n.addScaledVector(lump.away.addScaledVector(n, -lump.away.dot(n)), k);
+      if (!w || shut(r)) return;
+      // The surface's own normal, read a little less than a cell each way (finer than that the mesh cannot show).
+      const u = on(r, c), [across, along, by] = probe;
+      fleece(r, u + 0.4, across);
+      fleece(r, u - 0.4, by);
+      across.sub(by);
+      fleece(Math.min(R, r + 0.4), u, along);
+      fleece(Math.max(0, r - 0.4), u, by);
+      by.crossVectors(across, along.sub(by)).normalize();
+      n.copy(by.dot(n) < 0 ? by.negate() : by);
     },
   });
   let facing = 0;
@@ -748,8 +761,8 @@ function through(out: Soup, m: T.Matrix4 | null, rings: Ring[], cols: number, to
       out.c.push(part.c[q], part.c[q + 1], part.c[q + 2]);
     }
 }
-/** How round a lump of fleece is lit: how far the normals lean out from its middle by its edge. */
-const LUMP = 0.75;
+/** How broad a swelling of fleece is (squared, of the way to the next), and how much of them all is the fleece's own thickness. */
+const SWELL = { wide: 0.2, low: 0.45 };
 /** Fleece from `from` on in the soup, lit as fleece is: paler where it faces up, in soft shade beneath. */
 function fleeceLight(s: Soup, from: number, top: string) {
   for (let i = from; i < s.c.length; i += 3) {
@@ -767,7 +780,7 @@ const ALPACA: Record<AlpacaTone, { wool: string; top: string; face: string; ear:
 /** Where an alpaca's head sits on its neck, standing and grazing: the pivot its head turns about (at scale 1, on level ground). */
 export const ALPACA_HEAD: Record<'standing' | 'grazing', { at: V3; pitch: number }> = { standing: { at: [0, 1.0, 0.345], pitch: 0.1 }, grazing: { at: [0, 0.166, 0.575], pitch: 1.02 } };
 /** The trunk, from the rump to the shoulders; and the neck, on from them up to the head, thick with wool: one coat. */
-const TRUNK: Ring[] = [[0.575, -0.425, 0, 0, 0, 0], [0.575, -0.385, 0, 0.115, 0.115, 0.12], [0.565, -0.32, 0, 0.168, 0.162, 0.165], [0.556, -0.235, 0, 0.196, 0.185, 0.186], [0.552, -0.14, 0, 0.204, 0.188, 0.196], [0.552, -0.045, 0, 0.202, 0.182, 0.2], [0.556, 0.035, 0.04, 0.202, 0.178, 0.206]],
+const TRUNK: Ring[] = [[0.565, -0.432, 0, 0, 0, 0], [0.565, -0.404, 0, 0.092, 0.09, 0.1], [0.562, -0.343, 0, 0.152, 0.146, 0.155], [0.556, -0.25, 0, 0.192, 0.18, 0.186], [0.552, -0.14, 0, 0.204, 0.188, 0.196], [0.552, -0.045, 0, 0.202, 0.182, 0.2], [0.556, 0.035, 0.04, 0.202, 0.178, 0.206]],
   NECK: Record<'standing' | 'grazing', Ring[]> = {
     standing: [[0.568, 0.112, 0.18, 0.2, 0.174, 0.208], [0.616, 0.194, 0.6, 0.178, 0.152, 0.186], [0.69, 0.246, 1.02, 0.154, 0.134, 0.156], [0.77, 0.279, 1.2, 0.137, 0.123, 0.134], [0.85, 0.304, 1.28, 0.127, 0.116, 0.122], [0.915, 0.321, 1.34, 0.111, 0.103, 0.104], [0.985, 0.336, 1.36, 0.08, 0.074, 0.074]],
     grazing: [[0.565, 0.112, 0.04, 0.198, 0.17, 0.205], [0.562, 0.192, -0.1, 0.178, 0.156, 0.184], [0.546, 0.288, -0.38, 0.153, 0.138, 0.152], [0.484, 0.38, -0.75, 0.136, 0.126, 0.132], [0.4, 0.457, -0.98, 0.126, 0.118, 0.12], [0.315, 0.51, -1.1, 0.108, 0.102, 0.102], [0.231, 0.549, -1.16, 0.08, 0.075, 0.075]],
@@ -776,12 +789,12 @@ const LEGS = [[-0.096, 0.14], [0.096, 0.14], [-0.102, -0.25], [0.102, -0.25]] as
 function alpacaBody(out: Soup, tone: AlpacaTone, grazing: boolean, seed: number) {
   const A = ALPACA[tone], wool = lin(A.wool), down = -Math.PI / 2,
     plain = (_r: number, _c: number, into: T.Color) => into.copy(wool);
-  through(out, null, [...TRUNK, ...NECK[grazing ? 'grazing' : 'standing']], 16, plain, { wool: { round: 5, rows: 7, amp: 0.036, seed } });
-  through(out, null, [[0.62, -0.4, -1.1, 0.04, 0.034, 0.034], [0.555, -0.437, -1.35, 0.06, 0.05, 0.05], [0.47, -0.455, -1.5, 0.044, 0.04, 0.04], [0.43, -0.457, -1.5, 0, 0, 0]], 6, plain, { wool: { round: 2, rows: 2, amp: 0.02, seed: seed + 1 } });
+  through(out, null, [...TRUNK, ...NECK[grazing ? 'grazing' : 'standing']], 16, plain, { wool: { round: 3, rows: 5, amp: 0.05, seed } });
+  through(out, null, [[0.62, -0.4, -1.1, 0.04, 0.034, 0.034], [0.555, -0.437, -1.35, 0.06, 0.05, 0.05], [0.47, -0.455, -1.5, 0.044, 0.04, 0.04], [0.43, -0.457, -1.5, 0, 0, 0]], 6, plain, { wool: { round: 1, rows: 1, amp: 0.016, seed: seed + 1 } });
   // Legs in wool to just above the hoof: full at the thigh, a cuff over the foot.
   for (const [x, z] of LEGS) {
     const h = z < 0 ? 1 : 0;
-    through(out, null, [[0.5, z, down, 0.068, 0.084, 0.078], [0.385, z - 0.004 * h, down, 0.09, 0.093, 0.095 + 0.016 * h], [0.275, z - 0.008 * h, down, 0.077, 0.077, 0.079 + 0.008 * h], [0.17, z - 0.01 * h, down, 0.061, 0.062, 0.063], [0.085, z - 0.004 * h, down, 0.062, 0.066, 0.064], [0.052, z, down, 0.034, 0.038, 0.034]], 8, plain, { wool: { round: 3, rows: 3, amp: 0.018, seed: seed + 9 * x + 5 * z }, x });
+    through(out, null, [[0.5, z, down, 0.068, 0.084, 0.078], [0.385, z - 0.004 * h, down, 0.09, 0.093, 0.095 + 0.016 * h], [0.275, z - 0.008 * h, down, 0.077, 0.077, 0.079 + 0.008 * h], [0.17, z - 0.01 * h, down, 0.061, 0.062, 0.063], [0.085, z - 0.004 * h, down, 0.062, 0.066, 0.064], [0.052, z, down, 0.034, 0.038, 0.034]], 8, plain, { wool: { round: 2, rows: 2, amp: 0.02, seed: seed + 9 * x + 5 * z }, x });
   }
   fleeceLight(out, 0, A.top);
   // Its feet, each with two dark toes: a dent between them before.
@@ -796,7 +809,7 @@ function alpacaBody(out: Soup, tone: AlpacaTone, grazing: boolean, seed: number)
 function alpacaHead(out: Soup, m: T.Matrix4 | null, tone: AlpacaTone, seed: number) {
   const A = ALPACA[tone], from = out.c.length, face = lin(A.face), up = Math.PI / 2;
   // The woolly cap in one: the cheeks, a soft waist and the round topknot over the brow.
-  through(out, m, [[-0.094, -0.014, up, 0, 0, 0], [-0.062, -0.014, up, 0.086, 0.084, 0.07], [-0.004, -0.012, up, 0.104, 0.097, 0.081], [0.052, -0.006, up, 0.088, 0.085, 0.072], [0.1, 0.004, up, 0.094, 0.086, 0.09], [0.15, 0.01, up, 0.074, 0.07, 0.074], [0.182, 0.012, up, 0, 0, 0]], 10, (r, _c, into) => into.copy(lin(A.wool)).lerp(lin(A.top), r > 3 ? 0.7 : 0), { wool: { round: 5, rows: 2, amp: 0.02, seed: seed + 4 } });
+  through(out, m, [[-0.094, -0.014, up, 0, 0, 0], [-0.062, -0.014, up, 0.086, 0.084, 0.07], [-0.004, -0.012, up, 0.104, 0.097, 0.081], [0.052, -0.006, up, 0.088, 0.085, 0.072], [0.1, 0.004, up, 0.094, 0.086, 0.09], [0.15, 0.01, up, 0.074, 0.07, 0.074], [0.182, 0.012, up, 0, 0, 0]], 10, (r, _c, into) => into.copy(lin(A.wool)).lerp(lin(A.top), r > 3 ? 0.7 : 0), { wool: { round: 3, rows: 2, amp: 0.024, seed: seed + 4 } });
   fleeceLight(out, from, A.top);
   // The clean face: a short blunt wedge with a soft muzzle, dark nostrils and a gentle mouth.
   through(out, m, [[0.02, 0.03, 0, 0.068, 0.054, 0.064], [0.012, 0.086, 0, 0.059, 0.049, 0.055], [0.0, 0.126, 0, 0.051, 0.043, 0.046], [-0.005, 0.152, 0, 0.044, 0.036, 0.038], [-0.005, 0.166, 0, 0, 0, 0]], 8, (r, c, into) => into.copy(face).multiplyScalar(r > 2 ? (c > 2 && c < 6 ? 0.78 : 1.03) : 1));

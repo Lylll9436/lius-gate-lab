@@ -482,10 +482,34 @@ function nearest(p, far, top, alsoThem = false) {
   assert((most.near?.[0] ?? 0) <= 0.025, `An animal that stays stands in something: ${most.near?.[1]}.`);
   said.push(`${standing.length} that stay on the ground (${f3(max(0, most.over[0]))} over it, ${f3(max(0, most.under[0]))} in it at the most) and clear of what is by them`);
 }
-/* ---- the alpacas: alpacas and no llamas, three coats, every hoof on the ground drawn under it ---- */
+/* ---- the alpacas: alpacas and no llamas, three coats of wool, every hoof on the ground drawn under it ---- */
 {
   const off = [],
     coats = [],
+    /** How crumpled a coat is: of the edges in the skin of its trunk and its neck (its first triangles, and all that hang together with them) how many are folded inward by 0.2 or more, and how far the light turns along the edge a tenth of them are over. */
+    crumpled = (at, normals) => {
+      const key = (p) => p.toArray().map((v) => Math.round(v * 2e4)).join(),
+        keys = at.map(key),
+        corners = new Map();
+      keys.forEach((k, i) => (corners.get(k) ?? corners.set(k, []).get(k)).push(Math.floor(i / 3)));
+      const skin = new Set([0]);
+      for (const t of skin) for (const i of [0, 1, 2]) for (const u of corners.get(keys[t * 3 + i])) skin.add(u);
+      const edges = new Map(),
+        turns = [];
+      for (const t of skin) {
+        const q = [0, 1, 2].map((i) => at[t * 3 + i]),
+          face = q[1].clone().sub(q[0]).cross(q[2].clone().sub(q[0])).normalize();
+        for (const i of [0, 1, 2]) {
+          const [a, b] = [t * 3 + i, t * 3 + ((i + 1) % 3)],
+            e = [keys[a], keys[b]].sort().join('|');
+          (edges.get(e) ?? edges.set(e, []).get(e)).push({ face, on: at[a], over: q[(i + 2) % 3] });
+          turns.push(normals[a].angleTo(normals[b]));
+        }
+      }
+      turns.sort((a, b) => b - a);
+      return { edges: edges.size, folds: [...edges.values()].filter((e) => e.length === 2 && e[1].over.clone().sub(e[0].on).dot(e[0].face) > 0 && e[0].face.angleTo(e[1].face) > 0.2).length, light: turns[Math.floor(turns.length / 10)] };
+    },
+    wool = [],
     withers = own.group.children
       .filter((o) => o.name === 'alpaca')
       .map((o, i) => {
@@ -505,6 +529,7 @@ function nearest(p, far, top, alsoThem = false) {
         // The one that grazes has its mouth in the grass.
         const head = over((p) => p.z > 0.5);
         if (head.length && min(...head) < 0.2) assert(abs(min(...head)) <= 0.015, `The grazing alpaca's mouth is ${f3(min(...head))} over the grass.`);
+        wool.push(crumpled(at, at.map((_, c) => new T.Vector3().fromBufferAttribute(mesh.geometry.attributes.normal, c))));
         coats.push(Array.from({ length: color.count }, (_, c) => 0.21 * color.getX(c) + 0.72 * color.getY(c) + 0.07 * color.getZ(c)).reduce((a, b) => a + b, 0) / color.count);
         return max(...on.filter((_, c) => abs(at[c].x) < 0.06 && at[c].z > -0.15 && at[c].z < 0.05).map((p) => p.y)) - o.position.y;
       }),
@@ -514,7 +539,9 @@ function nearest(p, far, top, alsoThem = false) {
   assert(worst[0] <= 0.01, `${worst[1]} is ${f3(worst[0])} off the ground drawn under it: 0.01 at the most.`);
   coats.sort((a, b) => a - b);
   assert(coats.every((c, i) => !i || c > 1.5 * coats[i - 1]), `Two of the alpacas have the same coat (${coats.map(f3).join(', ')} bright).`);
-  said.push(`three alpacas of three coats, ${withers.map(f3).join(', ')} at the withers, their hooves within ${f3(worst[0])} of the ground`);
+  // (Fleece, and no crumpled foil: with a crease round each of many small lumps 78 to 117 of these edges were folded in, and the light turned by a radian.)
+  assert(wool.every((c) => c.edges > 500 && c.folds <= 45 && c.light <= 0.75), `An alpaca's fleece is crumpled: ${wool.map((c) => `${c.folds} of its ${c.edges} edges folded in, the light turning ${f3(c.light)} from corner to corner`).join('; ')}.`);
+  said.push(`three alpacas of three coats (${wool.map((c) => c.folds).join(', ')} folds in their fleece), ${withers.map(f3).join(', ')} at the withers, their hooves within ${f3(worst[0])} of the ground`);
 }
 
 /* ---- no jar on a cuy's head: the queue's camera, the file's own way, saw one stand there like a hat ---- */
