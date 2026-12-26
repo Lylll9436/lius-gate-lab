@@ -684,12 +684,12 @@ export const STAYING: readonly ({ coat: CuyCoat; pose: CuyPose; poncho?: CuyPonc
   // On the meadow: asleep by its wall with her pup against her, and one at the grass.
   { coat: 'caramel', pose: 'sleep', seed: 61, near: [1.27, 1.6, -0.9] },
   { coat: 'cream', pose: 'sleep', seed: 63, scale: 0.62, near: [1.09, 1.42, -1.2] },
-  { coat: 'silver', pose: 'nibble', seed: 66, near: [2.0, 0.85, 1.9] },
+  { coat: 'silver', pose: 'nibble', seed: 66, near: [1.84, 1.14, 1.9] },
 ];
 /** Three alpacas on the crest's meadow (bearing, how far out, the way it faces); the first looks about. */
 const ALPACAS: readonly { at: readonly [phi: number, r: number, turn: number]; tone: AlpacaTone; grazing?: boolean }[] = [
   { at: [0.03, 9.9, 0.9], tone: 'cream' },
-  { at: [0.3, 9.75, -0.5], tone: 'fawn', grazing: true },
+  { at: [0.375, 9.78, -0.5], tone: 'fawn', grazing: true },
   { at: [-0.155, 9.6, 1.5], tone: 'fawn' },
 ];
 /** Six penguins by their pool (along it and out, the plan's poolPoint; the way it faces), two and two, side by side as the island's file shows them: on its beach, clear of the water and the stones, and on the flat rock in it (`y`: its top there, cuy-land's); some shuffle round. */

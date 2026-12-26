@@ -529,7 +529,8 @@ type Rock = { x: number; z: number; r: [number, number, number]; seed: number; t
 /**
  * One boulder: a block of a dozen soft planes (the p-norm of its faces' distances, so its edges are worn
  * round and nothing on it is a facet), only what stands above the ground, its lowest row let into it. As many
- * corners round as its size asks.
+ * corners round as its size asks; the light goes round it on a softer norm than its shape is cut by (`soft`), so
+ * that so few corners do not crease it.
  */
 function boulder(s: Sheet, o: Rock) {
   const roll = (n: number) => hash(o.seed * 7.7 + n * 3.3),
@@ -541,7 +542,8 @@ function boulder(s: Sheet, o: Rock) {
     [ct, st] = [cos(turn), sin(turn)],
     planes: number[][] = [],
     n = 13,
-    sharp = 9;
+    sharp = 9,
+    soft = 4;
   for (let i = 0; i < n; i++) {
     const y = 1 - (2 * (i + 0.35)) / n,
       a = i * 2.39996 + roll(1) * 6.28,
@@ -563,8 +565,8 @@ function boulder(s: Sheet, o: Rock) {
     for (const p of planes) {
       const t = dx * p[0] + dy * p[1] + dz * p[2];
       if (t <= 0) continue;
-      const q = t ** (sharp - 1);
-      sum += q * t;
+      const q = t ** (soft - 1);
+      sum += t ** sharp;
       gx += q * p[0];
       gy += q * p[1];
       gz += q * p[2];
