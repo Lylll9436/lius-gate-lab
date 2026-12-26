@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { ALPACA_HEAD, createCuyAnimals, type AlpacaTone, type CuyCoat, type CuyLeg, type CuyPoncho, type CuyPose, type MacawKind, type PenguinPose, type Slope } from './cuy-animals';
+import { createCuyAnimals, type CuyCoat, type CuyLeg, type CuyPoncho } from './cuy-animals';
+import { companySteps } from './cuy-company';
 import { groundAt } from './cuy-land';
 import * as C from './cuy-plan';
 import type { XZ } from './cuy-plan';
@@ -11,7 +12,7 @@ import { finish, hash, type Steps, type TownContext } from './town-shared';
  * The cuys' day on the zoo island. Eight of them live by their keeper's: noses in the greens while he
  * feeds them on their day meadow; about it on their own when he has gone; home over their bridge in a
  * line when he sits down to play, and each to its own house, where they listen; and back over the bridge
- * to be fed again. The rest of the town (STAYING) stays where it is.
+ * to be fed again. The rest of the zoo's animals stay where they are (cuy-company.ts).
  *
  * It is a day as the figures' are (figure-rig.ts): acts laid down one after another, a pure function of
  * town time, held by the rig's own clock (Pause; reduced motion). At its start, time 0, he has just knelt
@@ -555,13 +556,6 @@ function blendCuy(a: CuyMoment, b: CuyMoment, e: number): CuyMoment {
 /* ------------------------------------------------------------------ */
 /* On the island                                                        */
 /* ------------------------------------------------------------------ */
-/** Turns by a step of a look-about: new every `every` seconds, taken over the last `over` of them, from -1 to 1; and how far through the turn it is. */
-function looks(t: number, every: number, over: number, seed: number) {
-  const i = floor(t / every),
-    at = (n: number) => 2 * hash(seed + n * 7.7) - 1,
-    u = smooth(t - i * every, every - over, every);
-  return { to: mix(at(i), at(i + 1), u), going: sin(PI * u), by: at(i + 1) - at(i) };
-}
 type Zoo = ReturnType<typeof createCuyAnimals>;
 /** The update that puts a cuy where its day has it: its group, and its legs' corners in its mesh. */
 function cuyClock(day: HerdDay, k: number, root: T.Group, legs: CuyLeg[], size: number) {
@@ -633,141 +627,12 @@ function* placeHerdSteps(ctx: { animated: TownContext['animated'] }, zoo: Zoo, p
   }
   return day;
 }
-/** Something small an animal that stays does by itself: `pose` at a time of its own, which stops while the town is held. */
-function idles(ctx: { animated: TownContext['animated'] }, object: T.Object3D, pose: (t: number) => void) {
-  object.userData.keepSeparate = true;
-  const update = figureClock<number>({ day: (t) => t, still: (t) => t, blend: (a) => a, settle: () => C.ZOO_HOLD.reduced, pose });
-  update(0);
-  ctx.animated.push({ object, update });
-}
-/** An alpaca looking about: its head turned on its neck. */
-const lookingAbout = (head: T.Object3D, pitch: number, seed: number) => (t: number) => {
-  const a = looks(t, 5.2, 1.5, seed),
-    b = looks(t + 1.7, 7.3, 1.8, seed + 3);
-  head.rotation.set(pitch + 0.09 * b.to, 0.5 * a.to, 0.05 * a.to, 'YXZ');
-};
-/** A penguin shuffling round on the spot, rocking from foot to foot as it goes. */
-const shuffling = (bird: T.Object3D, heading: number, seed: number) => {
-  const y = bird.position.y;
-  return (t: number) => {
-    const { to, going, by } = looks(t, 6.1, 1.6, seed),
-      rock = going * min(1, abs(by)) * sin(TAU * 2.1 * t);
-    bird.rotation.set(0.03 * going, heading + 0.55 * to, 0.075 * rock, 'YXZ');
-    bird.position.y = y + 0.006 * abs(rock);
-  };
-};
-/** A macaw on its perch, bobbing with its whole body and leaning to look down now and then. */
-const bobbing = (bird: T.Object3D, heading: number, seed: number) => (t: number) => {
-  const { to, going } = looks(t, 5.6, 1.3, seed),
-    u = (t / 9.4) % 1,
-    bob = smooth(u, 0.1, 0.16) * (1 - smooth(u, 0.4, 0.46));
-  bird.rotation.set(0.14 * bob * (0.5 - 0.5 * cos(TAU * 1.5 * t)) + 0.1 * max(0, to), heading + 0.3 * to, 0.05 * going, 'YXZ');
-};
 
 /* ------------------------------------------------------------------ */
 /* All the zoo's animals                                                */
 /* ------------------------------------------------------------------ */
-/** The cuys that stay where they are: in the town (`town`), clear of the ways the eight take, and on the day meadow (`near` the keeper's place). */
-export const STAYING: readonly ({ coat: CuyCoat; pose: CuyPose; poncho?: CuyPoncho; seed: number; scale?: number } & ({ town: Town } | { near: Near }))[] = [
-  // Up on its haunches between the fountain and the ramp, watching the bridge; and before the stall of greens.
-  { coat: 'cream', pose: 'upright', seed: 44, town: [0.19, 6.03, 0.1] },
-  { coat: 'chocolate', pose: 'stand', poncho: 'mustard', seed: 41, town: [0.02, 5.59, 1.25] },
-  // By the doors at either end of the lower street.
-  { coat: 'cream', pose: 'nibble', seed: 47, town: [-0.45, 5.3, 0.9] },
-  { coat: 'caramel', pose: 'nibble', seed: 52, town: [0.81, 5.28, -0.7] },
-  // On the upper street, one of them asleep over the head of the ramp.
-  { coat: 'silver', pose: 'sleep', seed: 49, town: [0.292, 7.36, 1.1] },
-  { coat: 'tricolour', pose: 'stand', seed: 58, town: [-0.245, 6.6, 0.9] },
-  { coat: 'chocolate', pose: 'upright', seed: 55, town: [0.675, 6.66, -0.1] },
-  // On the meadow: asleep by its wall with her pup against her, and one at the grass.
-  { coat: 'caramel', pose: 'sleep', seed: 61, near: [1.27, 1.6, -0.9] },
-  { coat: 'cream', pose: 'sleep', seed: 63, scale: 0.62, near: [1.09, 1.42, -1.2] },
-  { coat: 'silver', pose: 'nibble', seed: 66, near: [1.84, 1.14, 1.9] },
-];
-/** Three alpacas on the crest's meadow, of three coats (bearing, how far out, the way it faces); the first looks about. */
-const ALPACAS: readonly { at: readonly [phi: number, r: number, turn: number]; tone: AlpacaTone; grazing?: boolean }[] = [
-  { at: [0.03, 9.9, 0.9], tone: 'cream' },
-  { at: [0.335, 9.77, -0.6], tone: 'fawn', grazing: true },
-  { at: [-0.132, 9.6, 1.5], tone: 'brown' },
-];
-/** Their size: an alpaca is 0.8 to 0.95 m at the withers under its fleece, and the keeper is 1.0 here for 1.75 m. */
-const ALPACA_SIZE = 0.76;
-/** Six penguins by their pool (along it and out, the plan's poolPoint; the way it faces), two and two, side by side as the island's file shows them: on its beach, clear of the water and the stones, and on the flat rock in it (`y`: its top there, cuy-land's); some shuffle round. */
-const PENGUINS: readonly { at: readonly [along: number, out: number, turn: number]; pose: PenguinPose; y?: number; moves?: boolean }[] = [
-  { at: [-2.84, -1.42, -0.25], pose: 'stand' },
-  { at: [-2.86, -1.03, 0.35], pose: 'flap' },
-  { at: [-0.81, 0.77, 0.5], pose: 'stand', y: 0.345, moves: true },
-  { at: [-0.47, 0.47, 1.1], pose: 'turn', y: 0.41 },
-  { at: [2.1, -1.43, -0.35], pose: 'stand', moves: true },
-  { at: [2.2, -1.04, 0.7], pose: 'turn' },
-];
-/** Four macaws on their pergola's beam (which perch, the way it faces); one bobs. */
-const MACAWS: readonly { perch: number; turn: number; kind: MacawKind; moves?: boolean }[] = [
-  { perch: 1, turn: 0.1, kind: 'scarlet', moves: true },
-  { perch: 2, turn: 0.9, kind: 'blue' },
-  { perch: 3, turn: 1.3, kind: 'blue' },
-  { perch: 4, turn: 3.05, kind: 'scarlet' },
-];
-/**
- * The zoo's animals into its group, one at a time: the ten cuys, three alpacas, six penguins and four
- * macaws that stay (batched with the island, but for a head and three birds that move a little by
- * themselves), then the eight. `perch` gives the pergola's perches; `times` is the keeper's day.
- */
+/** The zoo's animals into its group, one at a time: those that stay (cuy-company.ts), then the eight. `perch` gives the pergola's perches; `times` is the keeper's day. */
 export function* animalsSteps(ctx: TownContext, g: T.Object3D, perch: readonly ((t: number) => { x: number; y: number; z: number })[], times: HerdTimes): Steps<HerdDay> {
-  const zoo = createCuyAnimals(ctx),
-    floorAt = herdFloor(),
-    K = C.KEEPER.feed,
-    put = (o: T.Object3D, x: number, y: number, z: number, turn: number) => {
-      o.position.set(x, y, z);
-      o.rotation.y = turn;
-      g.add(o);
-      return o;
-    };
-  // The small ones first: the first of anything takes longest.
-  for (const [i, m] of MACAWS.entries()) {
-    const at = perch[m.perch](0),
-      bird = put(zoo.macaw({ kind: m.kind, seed: 91 + i, scale: 1.25 }), at.x, at.y, at.z, m.turn);
-    if (m.moves) idles(ctx, bird, bobbing(bird, m.turn, 7 * i));
-    yield;
-  }
-  for (const [i, p] of PENGUINS.entries()) {
-    const [x, z] = C.poolPoint(p.at[0], p.at[1]),
-      // (On a slope: as high as the ground under the middle of its feet, which are ahead of it.)
-      y = p.y ?? groundAt(x + 0.045 * sin(p.at[2]), z + 0.045 * cos(p.at[2])) + 0.008,
-      bird = put(zoo.penguin({ pose: p.pose, seed: 81 + i, scale: 1.12 }), x, y, z, p.at[2]);
-    if (p.moves) idles(ctx, bird, shuffling(bird, p.at[2], 5 * i));
-    yield;
-  }
-  for (const [i, a] of ALPACAS.entries()) {
-    const [x, z] = C.polar(a.at[0], a.at[1]),
-      turn = a.at[2],
-      looks = i === 0,
-      seed = 71 + i,
-      /** The ground `ahead` of its middle and `across` it, in its own size. */
-      under = (ahead: number, across: number) => groundAt(x + (ahead * sin(turn) + across * cos(turn)) * ALPACA_SIZE, z + (ahead * cos(turn) - across * sin(turn)) * ALPACA_SIZE),
-      // On the ground under its four feet, its back along it.
-      [fl, fr, hl, hr] = [under(0.14, 0.096), under(0.14, -0.096), under(-0.25, 0.102), under(-0.25, -0.102)],
-      slope: Slope = [(fl + fr - hl - hr) / (0.78 * ALPACA_SIZE), (fl + hl - fr - hr) / (0.396 * ALPACA_SIZE)],
-      y = (fl + fr + hl + hr) / 4 + 0.055 * slope[0] * ALPACA_SIZE + 0.003,
-      body = put(zoo.alpaca({ tone: a.tone, grazing: a.grazing, headless: looks, seed, scale: ALPACA_SIZE, slope }), x, y, z, turn);
-    if (looks) {
-      const { at, pitch } = ALPACA_HEAD.standing,
-        neck = new T.Group();
-      yield;
-      neck.position.set(at[0], at[1] + slope[0] * at[2], at[2]).multiplyScalar(ALPACA_SIZE).applyEuler(body.rotation).add(body.position);
-      neck.rotation.y = turn;
-      const head = zoo.alpacaHead({ tone: a.tone, seed, scale: ALPACA_SIZE });
-      neck.add(head);
-      neck.userData.keepSeparate = true;
-      g.add(neck);
-      idles(ctx, head, lookingAbout(head, pitch, seed));
-    }
-    yield;
-  }
-  for (const c of STAYING) {
-    const [x, z] = 'town' in c ? C.polar(c.town[0], c.town[1]) : [K.at[0] + c.near[0] * sin(K.ry) + c.near[1] * cos(K.ry), K.at[1] + c.near[0] * cos(K.ry) - c.near[1] * sin(K.ry)];
-    put(zoo.cuy({ coat: c.coat, pose: c.pose, poncho: c.poncho, seed: c.seed, scale: c.scale }), x, floorAt(x, z), z, 'town' in c ? C.inward(c.town[0]) + c.town[2] : K.ry + (c.near[2] ?? 0));
-    yield;
-  }
-  return yield* placeHerdSteps(ctx, zoo, g, times);
+  yield* companySteps(ctx, g, perch, herdFloor(), times.period);
+  return yield* placeHerdSteps(ctx, createCuyAnimals(ctx), g, times);
 }

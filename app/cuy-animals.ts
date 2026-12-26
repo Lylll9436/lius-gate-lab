@@ -6,8 +6,9 @@ import { hash, sstep, mix, type TownContext } from './town-shared';
 /* The CUY zoo's animals: cuys, alpacas, Humboldt penguins, macaws     */
 /* ------------------------------------------------------------------ */
 /*
- * Every animal is one 'fabric' mesh with its colours on the vertices, in a group whose origin is on
- * the ground (the macaw's on its perch) and whose nose points along +z. A coat is ONE smooth skin whose
+ * Every animal is one run of triangles for a 'fabric' mesh, its colours on the vertices, its origin on the
+ * ground (the macaw's on its perch) and its nose along +z. Those that go about are a mesh each, those that
+ * stay one for all (cuy-company.ts); what of either turns by itself is a Joint. A coat is ONE smooth skin whose
  * rows step out and in again under each tier of locks, not drapes laid over a core: nothing is drawn
  * twice, no plate has an edge of its own, and the shading runs on from lock to lock.
  *
@@ -30,6 +31,19 @@ type CuyOptions = { coat?: CuyCoat; pose?: CuyPose; poncho?: CuyPoncho | false; 
 /** The triangles of one mesh, un-indexed: positions, normals, colours. */
 type Soup = { p: number[]; n: number[]; c: number[] };
 const soup = (): Soup => ({ p: [], n: [], c: [] });
+/** Something of an animal that turns by itself: about `at` (in the animal's own frame), each corner as far as `goes` says, from not at all (0) to wholly (1). */
+export type Joint = { at: V3; goes: Float32Array };
+/** An animal built to be moved: its soup, and its joints from the outermost in (a head turns on its neck before the neck does). */
+type Jointed = { soup: Soup; joints: Record<string, Joint> };
+/** How many corners a soup has: where its next part begins. */
+const corners = (s: Soup) => s.p.length / 3;
+/** Some of a soup's corners, from one to another, and how far each goes with a joint by its place (none said: wholly). */
+type Run = readonly [from: number, to: number, how?: (x: number, y: number, z: number) => number];
+function joint({ p }: Soup, at: V3, ...runs: Run[]): Joint {
+  const goes = new Float32Array(p.length / 3);
+  for (const [from, to, how] of runs) for (let i = from; i < to; i++) goes[i] = how ? how(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]) : 1;
+  return { at: [...at], goes };
+}
 const place = (at: V3 = [0, 0, 0], turn: V3 = [0, 0, 0], size: number | V3 = 1) =>
   new T.Matrix4().compose(new T.Vector3(...at), new T.Quaternion().setFromEuler(new T.Euler(turn[0], turn[1], turn[2], 'YXZ')), typeof size === 'number' ? new T.Vector3(size, size, size) : new T.Vector3(...size));
 const linear = new Map<string, T.Color>();
@@ -155,6 +169,8 @@ function blob(out: Soup, m: T.Matrix4 | null, at: V3, r: V3, paint: Paint, turn:
     paint(v1.x, v1.y, v1.z, into);
   }, { wrap: true, from: [0, 0, 0], weld: poles(rows) });
 }
+/** The ground an animal stands on, in its own frame: how it climbs ahead, and to its left (+x). */
+export type Slope = readonly [ahead: number, across: number];
 /** A soup's own foot shade: darker toward the ground, from `low` at y 0 to full at `reach`. */
 function footShade(s: Soup, low: number, reach: number) {
   for (let i = 0; i < s.p.length; i += 3) {
@@ -560,9 +576,12 @@ function buildCuy(name: CuyCoat, pose: Exclude<CuyPose, 'upright'>, cloth: CuyPo
     const a = (TAU * c) / 7;
     v.set(Math.sin(a) * 0.134 * r, 0.112, LOAF.z + Math.cos(a) * 0.194 * r);
   }, (_r, _c, into) => into.copy(furTone(look.belly, 0)).multiplyScalar(0.5), { wrap: true, from: [0, 0.2, LOAF.z], weld: poles(1, true) });
+  const skull = corners(out);
   headOf(out, head, look, seed * 53 + 7, pose === 'sleep');
+  const cape = corners(out);
   if (cloth) poncho(out, body, head, cloth, down, seed);
   else ruff(out, head, look, seed * 53 + 7);
+  const all = corners(out);
   if (pose === 'nibble') greens(out, new T.Vector3(0, -0.02, 0.17).applyMatrix4(head), seed);
   const legs = feet.map((f) => {
     const m = place(f.at, f.turn), from = out.p.length / 3;
@@ -571,8 +590,24 @@ function buildCuy(name: CuyCoat, pose: Exclude<CuyPose, 'upright'>, cloth: CuyPo
     paw(out, m, f.hind, look.paw);
     return { at: f.at, hip: f.hip ?? f.at, from, foot, to: out.p.length / 3 };
   });
-  return { soup: finish(out, seed), legs };
+  finish(out, seed);
+  // Its head turns on its neck, what lies over the neck going along less and less toward the shoulders; and its body rolls over its paws.
+  const own = head.clone().invert(),
+    along = (x: number, y: number, z: number) => v0.set(x, y, z).applyMatrix4(own).z;
+  return {
+    soup: out,
+    legs,
+    joints: {
+      head: joint(out, neck, [skull, cape], [cape, all, (x, y, z) => (cloth ? 0.75 * sstep(along(x, y, z), -0.05, 0) : sstep(along(x, y, z), -0.075, 0.03))]),
+      body: joint(out, [0, 0.03, LOAF.z], [0, all, (_x, y) => sstep(y, 0.02, 0.1)]),
+    },
+  };
 }
+/**
+ * One that stays, to be moved in the mesh it is drawn in (app/cuy-company.ts): its geometry, every corner a
+ * vertex once but none shared by two that go differently far with one of its joints; and its joints, by vertex.
+ */
+export type Stayer = { name: 'cuy' | 'alpaca' | 'penguin' | 'macaw'; geometry: T.BufferGeometry; joints: Record<string, Joint>; scale: number };
 /**
  * A leg of a cuy that walks: where its paw stands (in the cuy's own frame), and its vertices in the
  * mesh from the `from`th on: where each is at rest (`rest`, x y z) and whether it goes with the paw
@@ -580,7 +615,7 @@ function buildCuy(name: CuyCoat, pose: Exclude<CuyPose, 'upright'>, cloth: CuyPo
  */
 export type CuyLeg = { at: V3; from: number; rest: Float32Array; goes: Uint8Array };
 /** A walking cuy's geometry and its legs in it: every corner a vertex once, but none shared by two legs, by a leg and the body, or by what goes with a paw and what stays at its hip. */
-function onLegs({ soup: s, legs }: ReturnType<typeof buildCuy>, geometryOf: (s: Soup) => T.BufferGeometry) {
+function onLegs({ soup: s, legs }: Pick<ReturnType<typeof buildCuy>, 'soup' | 'legs'>, geometryOf: (s: Soup) => T.BufferGeometry) {
   const part = new Uint8Array(s.p.length / 3);
   legs.forEach(({ at, hip, from, foot, to }, k) => {
     const d = [at[0] - hip[0], 0.014 - hip[1], at[2] - hip[2]], l = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
@@ -602,7 +637,7 @@ function onLegs({ soup: s, legs }: ReturnType<typeof buildCuy>, geometryOf: (s: 
  * A cuy sat up on its haunches, 0.41 tall: a pear of a body, its belly pale and smooth before and its
  * coat combed down its back and sides in the same two tiers, soft thighs, and its paws at its chest.
  */
-function buildUpright(name: CuyCoat, seed: number): Soup {
+function buildUpright(name: CuyCoat, seed: number): Jointed {
   const out = soup(), look = lookOf(name, seed), s0 = seed * 101,
     j = (n: number) => hash(seed * 7 + n) - 0.5,
     N = 20,
@@ -619,8 +654,9 @@ function buildUpright(name: CuyCoat, seed: number): Soup {
     look.body(into, along, Math.sin(a), r === 2 && c % 2 ? 1 : 0);
     into.lerp(furTone(look.belly, 1), 0.94 * sstep(Math.cos(a), 0.25, 0.7)).multiplyScalar(mix(1, B[r][5], sstep(-Math.cos(a), -0.4, 0.2)) * (r === 5 ? 0.9 : 1));
   }, { wrap: true, from: [0, 0.15, 0] });
-  const head = place([0, 0.292, 0.034], [-0.04 + 0.1 * j(1), 0.35 * j(2), 0]);
-  headOf(out, head, look, seed * 53 + 7, false);
+  const neck: V3 = [0, 0.292, 0.034], skull = corners(out);
+  headOf(out, place(neck, [-0.04 + 0.1 * j(1), 0.35 * j(2), 0]), look, seed * 53 + 7, false);
+  const hips = corners(out), arms: Run[] = [];
   for (const s of [-1, 1]) {
     // The thigh, the long foot under it, and the arm with its paw drawn up.
     blob(out, null, [s * 0.078, 0.06, 0.03], [0.051, 0.06, 0.066], (_x, y, z, into) => {
@@ -628,11 +664,14 @@ function buildUpright(name: CuyCoat, seed: number): Soup {
       into.multiplyScalar(mix(0.86, 1.02, sstep(y, -0.6, 0.4)) * (z > 0.6 ? 1.03 : 1));
     }, [-0.3, s * 0.3, 0], 7, 3);
     paw(out, place([s * 0.08, 0, 0.064], [0, s * 0.3, 0]), true, look.paw);
-    const m = place([s * 0.031, 0.18, 0.115], [0.75, -s * 0.35, 0]);
+    const m = place([s * 0.031, 0.18, 0.115], [0.75, -s * 0.35, 0]), arm = corners(out);
     leg(out, [s * 0.068, 0.222, 0.06], new T.Vector3(0, 0.012, 0).applyMatrix4(m), false, (into) => look.body(into, 0.8, s, 0));
     paw(out, m, false, look.paw);
+    arms.push([arm, corners(out)]);
   }
-  return finish(out, seed);
+  finish(out, seed);
+  // Its paws, up to its face and down again; its head; and it all from its haunches up.
+  return { soup: out, joints: { paws: joint(out, [0, 0.222, 0.06], ...arms), head: joint(out, neck, [skull, hips]), body: joint(out, [0, 0.05, 0], [0, corners(out), (_x, y) => sstep(y, 0.05, 0.22)]) } };
 }
 
 /* ------------------------------------------------------------------ */
@@ -777,8 +816,8 @@ const ALPACA: Record<AlpacaTone, { wool: string; top: string; face: string; ear:
   fawn: { wool: '#ab855f', top: '#cbab84', face: '#bd9670', ear: '#987353' },
   brown: { wool: '#6a4f3f', top: '#8b6b55', face: '#5b4539', ear: '#4f3c33' },
 };
-/** Where an alpaca's head sits on its neck, standing and grazing: the pivot its head turns about (at scale 1, on level ground). */
-export const ALPACA_HEAD: Record<'standing' | 'grazing', { at: V3; pitch: number }> = { standing: { at: [0, 1.0, 0.345], pitch: 0.1 }, grazing: { at: [0, 0.166, 0.575], pitch: 1.02 } };
+/** Where an alpaca's head sits on its neck, standing and grazing (at scale 1, on level ground), and how far its nose is down. */
+const ALPACA_HEAD: Record<'standing' | 'grazing', { at: V3; pitch: number }> = { standing: { at: [0, 1.0, 0.345], pitch: 0.1 }, grazing: { at: [0, 0.166, 0.575], pitch: 1.02 } };
 /** The trunk, from the rump to the shoulders; and the neck, on from them up to the head, thick with wool: one coat. */
 const TRUNK: Ring[] = [[0.565, -0.432, 0, 0, 0, 0], [0.565, -0.404, 0, 0.092, 0.09, 0.1], [0.562, -0.343, 0, 0.152, 0.146, 0.155], [0.556, -0.25, 0, 0.192, 0.18, 0.186], [0.552, -0.14, 0, 0.204, 0.188, 0.196], [0.552, -0.045, 0, 0.202, 0.182, 0.2], [0.556, 0.035, 0.04, 0.202, 0.178, 0.206]],
   NECK: Record<'standing' | 'grazing', Ring[]> = {
@@ -786,11 +825,14 @@ const TRUNK: Ring[] = [[0.565, -0.432, 0, 0, 0, 0], [0.565, -0.404, 0, 0.092, 0.
     grazing: [[0.565, 0.112, 0.04, 0.198, 0.17, 0.205], [0.562, 0.192, -0.1, 0.178, 0.156, 0.184], [0.546, 0.288, -0.38, 0.153, 0.138, 0.152], [0.484, 0.38, -0.75, 0.136, 0.126, 0.132], [0.4, 0.457, -0.98, 0.126, 0.118, 0.12], [0.315, 0.51, -1.1, 0.108, 0.102, 0.102], [0.231, 0.549, -1.16, 0.08, 0.075, 0.075]],
   };
 const LEGS = [[-0.096, 0.14], [0.096, 0.14], [-0.102, -0.25], [0.102, -0.25]] as const;
+/** Its body; returns where in the soup its coat ends (the trunk and the neck in one) and its tail does. */
 function alpacaBody(out: Soup, tone: AlpacaTone, grazing: boolean, seed: number) {
   const A = ALPACA[tone], wool = lin(A.wool), down = -Math.PI / 2,
     plain = (_r: number, _c: number, into: T.Color) => into.copy(wool);
   through(out, null, [...TRUNK, ...NECK[grazing ? 'grazing' : 'standing']], 16, plain, { wool: { round: 3, rows: 5, amp: 0.05, seed } });
+  const coat = corners(out);
   through(out, null, [[0.62, -0.4, -1.1, 0.04, 0.034, 0.034], [0.555, -0.437, -1.35, 0.06, 0.05, 0.05], [0.47, -0.455, -1.5, 0.044, 0.04, 0.04], [0.43, -0.457, -1.5, 0, 0, 0]], 6, plain, { wool: { round: 1, rows: 1, amp: 0.016, seed: seed + 1 } });
+  const tail = corners(out);
   // Legs in wool to just above the hoof: full at the thigh, a cuff over the foot.
   for (const [x, z] of LEGS) {
     const h = z < 0 ? 1 : 0;
@@ -804,10 +846,11 @@ function alpacaBody(out: Soup, tone: AlpacaTone, grazing: boolean, seed: number)
       const [a, k] = TOES[c], f = [0.7, 0.92, 1][r];
       v.set(x + Math.sin(a * Math.PI) * k * 0.046 * f, [0.08, 0.036, 0.001][r], z + 0.012 * r * 0.5 + Math.cos(a * Math.PI) * k * 0.054 * f);
     }, (r, _c, into) => into.copy(lin(r ? '#3a302b' : A.ear)), { wrap: true, from: [x, 0.03, z] });
+  return { coat, tail };
 }
-/** An alpaca's head, in its own frame (the pivot on its neck at the origin, its nose along +z). */
-function alpacaHead(out: Soup, m: T.Matrix4 | null, tone: AlpacaTone, seed: number) {
-  const A = ALPACA[tone], from = out.c.length, face = lin(A.face), up = Math.PI / 2;
+/** An alpaca's head, in its own frame (the pivot on its neck at the origin, its nose along +z); returns its ears: each one's corners, and its root. */
+function alpacaHead(out: Soup, m: T.Matrix4, tone: AlpacaTone, seed: number) {
+  const A = ALPACA[tone], from = out.c.length, face = lin(A.face), up = Math.PI / 2, ears: { run: Run; at: V3 }[] = [];
   // The woolly cap in one: the cheeks, a soft waist and the round topknot over the brow.
   through(out, m, [[-0.094, -0.014, up, 0, 0, 0], [-0.062, -0.014, up, 0.086, 0.084, 0.07], [-0.004, -0.012, up, 0.104, 0.097, 0.081], [0.052, -0.006, up, 0.088, 0.085, 0.072], [0.1, 0.004, up, 0.094, 0.086, 0.09], [0.15, 0.01, up, 0.074, 0.07, 0.074], [0.182, 0.012, up, 0, 0, 0]], 10, (r, _c, into) => into.copy(lin(A.wool)).lerp(lin(A.top), r > 3 ? 0.7 : 0), { wool: { round: 3, rows: 2, amp: 0.024, seed: seed + 4 } });
   fleeceLight(out, from, A.top);
@@ -821,26 +864,37 @@ function alpacaHead(out: Soup, m: T.Matrix4 | null, tone: AlpacaTone, seed: numb
   for (const s of [-1, 1]) {
     bead(out, m, [s * 0.0484, 0.0295, 0.0877], [s, 0.6, 0.3], 0.0185, SKIN.eye);
     // Spear-shaped ears, upright and a little apart, the topknot between them.
-    const ear = place([s * 0.074, 0.078, -0.03], [-0.12, s * 0.35, s * -0.4]);
-    petal(out, m ? ear.premultiply(m) : ear, [[0, -0.01, 0], [0.024, 0.035, 0.004], [0.021, 0.088, 0.004], [0, 0.14, 0.0], [-0.021, 0.088, 0.004], [-0.024, 0.035, 0.004]], [0, 0.056, -0.002], [0, 0.056, -0.016], '#caa596', A.ear);
+    const ear = place([s * 0.074, 0.078, -0.03], [-0.12, s * 0.35, s * -0.4]).premultiply(m), root = corners(out);
+    petal(out, ear, [[0, -0.01, 0], [0.024, 0.035, 0.004], [0.021, 0.088, 0.004], [0, 0.14, 0.0], [-0.021, 0.088, 0.004], [-0.024, 0.035, 0.004]], [0, 0.056, -0.002], [0, 0.056, -0.016], '#caa596', A.ear);
+    ears.push({ run: [root, corners(out)], at: new T.Vector3().setFromMatrixPosition(ear).toArray() });
   }
+  return ears;
 }
-/** The ground an alpaca stands on, in its own frame: how it climbs ahead, and to its left (+x). */
-export type Slope = readonly [ahead: number, across: number];
 /**
- * An alpaca, 1.2 to its ears: whole, or its body alone, whose head (alpacaHead) turns by itself on
- * ALPACA_HEAD. On a slope it stands along it, and its legs alone take up what is across it.
+ * An alpaca, 1.2 to its ears. On a slope it stands along it, and its legs alone take up what is across
+ * it. Its neck bends in two places, all along it: from the shoulders, and again halfway up.
  */
-function buildAlpaca(tone: AlpacaTone, grazing: boolean, seed: number, headless: boolean, [ahead, across]: Slope): Soup {
-  const out = soup();
-  alpacaBody(out, tone, grazing, seed);
-  if (!headless) {
-    const H = ALPACA_HEAD[grazing ? 'grazing' : 'standing'];
-    alpacaHead(out, place(H.at, [H.pitch, grazing ? 0 : 0.3 * (hash(seed) - 0.5), 0]), tone, seed);
-  }
+function buildAlpaca(tone: AlpacaTone, grazing: boolean, seed: number, [ahead, across]: Slope): Jointed {
+  const out = soup(), { coat, tail } = alpacaBody(out, tone, grazing, seed), skull = corners(out),
+    H = ALPACA_HEAD[grazing ? 'grazing' : 'standing'],
+    [right, left] = alpacaHead(out, place(H.at, [H.pitch, grazing ? 0 : 0.3 * (hash(seed) - 0.5), 0]), tone, seed),
+    rings = NECK[grazing ? 'grazing' : 'standing'],
+    // Along the neck, from its root (0) to the head (1).
+    [root, up] = [new T.Vector3(0, rings[1][0], rings[1][1]), new T.Vector3(0, H.at[1] - rings[1][0], H.at[2] - rings[1][1])],
+    along = (x: number, y: number, z: number) => v0.set(x, y, z).sub(root).dot(up) / up.lengthSq(),
+    bend = (at: number, from: number, to: number) => joint(out, [0, root.y + at * up.y, root.z + at * up.z], [0, coat, (x, y, z) => sstep(along(x, y, z), from, to)], [skull, corners(out)]),
+    joints = {
+      left: joint(out, left.at, left.run),
+      right: joint(out, right.at, right.run),
+      head: joint(out, H.at, [skull, corners(out)]),
+      nape: bend(0.5, 0.1, 0.95),
+      neck: bend(0, -0.1, 0.6),
+      tail: joint(out, [0, 0.62, -0.38], [coat, tail, (_x, y) => sstep(y, 0.63, 0.55)]),
+    };
   footShade(out, 0.8, 0.22);
   for (let i = 0; i < out.p.length; i += 3) out.p[i + 1] += ahead * out.p[i + 2] + across * out.p[i] * (1 - sstep(out.p[i + 1], 0.08, 0.4));
-  return out;
+  for (const { at } of Object.values(joints)) at[1] += ahead * at[2];
+  return { soup: out, joints };
 }
 
 export type PenguinPose = 'stand' | 'turn' | 'flap';
@@ -848,9 +902,9 @@ export type PenguinPose = 'stand' | 'turn' | 'flap';
  * A Humboldt penguin, 0.41 tall: a dark grey-brown back, a white front with the one black band that
  * loops over the breast and down each flank, a black head with a white line from the bill over the
  * eye and round to the throat, and bare pink skin at the foot of its heavy bill. Body and head are one
- * skin, its markings cut along its columns.
+ * skin, its markings cut along its columns. On a slope it stands upright, and its feet lie along it.
  */
-function buildPenguin(pose: PenguinPose, seed: number): Soup {
+function buildPenguin(pose: PenguinPose, seed: number, [ahead, across]: Slope): Jointed {
   const out = soup(), DARK = lin('#3f3f44'), WHITE = lin('#efe9dc'),
     // From the feet up: [y, half width, half depth, middle z]; the neck is the seventh, the head the last four.
     B = [[0.02, 0.05, 0.048, -0.006], [0.06, 0.083, 0.078, -0.002], [0.135, 0.098, 0.095, 0.006], [0.205, 0.092, 0.089, 0.005], [0.243, 0.08, 0.077, 0.003], [0.272, 0.065, 0.063, 0.002], [0.304, 0.052, 0.052, 0.002], [0.338, 0.0555, 0.057, 0.008], [0.368, 0.055, 0.059, 0.01], [0.394, 0.041, 0.045, 0.007], [0.409, 0, 0, 0.004]],
@@ -870,15 +924,20 @@ function buildPenguin(pose: PenguinPose, seed: number): Soup {
       into.copy(white ? WHITE : DARK).multiplyScalar(row < 1 ? 0.9 : 1);
     },
   });
-  const head = place([0, 0.304, 0.002], [0, turn, 0]);
+  const nape: V3 = [0, 0.304, 0.002], head = place(nape, [0, turn, 0]), beak = corners(out), face: Run[] = [], wings: Run[] = [];
   // The bill: heavy, hooked at its tip, on bare pink skin.
   through(out, head, [[0.039, 0.0515, -0.04, 0.026, 0.022, 0.022], [0.037, 0.0725, -0.09, 0.0165, 0.016, 0.016], [0.033, 0.0955, -0.29, 0.013, 0.013, 0.012], [0.0215, 0.114, -0.84, 0, 0, 0]], 6, (r, _c, into) => into.copy(lin(r < 1 ? '#d8a093' : r === 2 ? '#6f675f' : '#35322f')));
+  face.push([beak, corners(out)]);
   for (const s of [-1, 1]) {
+    const eye = corners(out);
     bead(out, head, [s * 0.0463, 0.0579, 0.0352], [s, 0.081, 0.506], 0.0112, '#241f1d', 0.36);
+    const arm = corners(out);
+    face.push([eye, arm]);
     // The flipper: a flat paddle, dark outside and pale within, held in or out; the foot under it.
     const open = pose === 'flap' ? 1.15 : 0.16 + 0.1 * hash(seed + s);
     const wing = place([s * 0.086, 0.236, -0.004], [0.12, 0, s * open]).multiply(new T.Matrix4().makeBasis(new T.Vector3(0, 0, s), new T.Vector3(0, 1, 0), new T.Vector3(-s, 0, 0)));
     petal(out, wing, ([[0, 0.014, 0], [0.028, -0.025, 0], [0.035, -0.085, 0], [0.024, -0.142, 0], [-0.002, -0.162, 0], [-0.023, -0.115, 0], [-0.03, -0.04, 0]] as V3[]).map(([x, y, z]): V3 => [s * x, y, z]), [0, -0.07, 0.006], [0, -0.07, -0.014], '#d8d1c4', '#3f3f44');
+    wings.push([arm, corners(out)]);
     skin(out, place([s * 0.042, 0, 0.034], [0, s * 0.22, 0]), 1, 6, (r, c, v) => {
       const a = (TAU * c) / 6;
       if (r) v.set(0, 0.03, -0.012);
@@ -891,7 +950,10 @@ function buildPenguin(pose: PenguinPose, seed: number): Soup {
     else v.set(Math.sin(a) * 0.036, 0.06 + Math.cos(a) * 0.026, -0.06);
   }, '#3f3f44', { wrap: true, from: [0, 0.05, -0.07], weld: (r, c) => (r ? 0 : c) });
   footShade(out, 0.8, 0.12);
-  return out;
+  for (let i = 0; i < out.p.length; i += 3) out.p[i + 1] += (ahead * (out.p[i + 2] - 0.034) + across * out.p[i]) * (1 - sstep(out.p[i + 1], 0.02, 0.12));
+  // Either flipper from its shoulder, the head on the neck, and all of the bird as it shuffles round.
+  const [right, left] = wings.map((run, i) => joint(out, [i ? 0.086 : -0.086, 0.236, -0.004], run));
+  return { soup: out, joints: { left, right, head: joint(out, nape, [0, beak, (_x, y) => sstep(y, 0.266, 0.338)], ...face), whole: joint(out, [0, 0, 0], [0, corners(out)]) } };
 }
 
 export type MacawKind = 'blue' | 'scarlet';
@@ -904,7 +966,7 @@ const MACAW = {
  * below: head and body one sleek form leaning forward, a bare white cheek, a great hooked bill, the
  * wings folded flat along its sides in broad bands of feathers, and a long tapering tail.
  */
-function buildMacaw(kind: MacawKind, seed: number): Soup {
+function buildMacaw(kind: MacawKind, seed: number): Jointed {
   const out = soup(), M = MACAW[kind],
     // From the tail's root to the crown: [y, middle z, half width, front, back].
     B = [[-0.014, -0.036, 0, 0, 0], [0.012, -0.03, 0.038, 0.036, 0.028], [0.066, -0.008, 0.057, 0.053, 0.038], [0.122, 0.012, 0.057, 0.05, 0.043], [0.16, 0.026, 0.048, 0.041, 0.043], [0.192, 0.035, 0.0495, 0.044, 0.047], [0.222, 0.037, 0.041, 0.039, 0.041], [0.241, 0.033, 0, 0, 0]],
@@ -920,12 +982,15 @@ function buildMacaw(kind: MacawKind, seed: number): Soup {
       into.copy(lin((row === 4 || row === 5) && k === 1 ? '#efe7d8' : row >= 5 && k < 2 ? M.crown : row === 4 && k < 2 ? M.throat : row < 4 && k < 2 ? M.chest : M.back)).multiplyScalar(row < 1 ? 0.86 : 1);
     },
   });
-  const head = place([0, 0.196, 0.036], [0, turn, 0]);
+  const nape: V3 = [0, 0.196, 0.036], head = place(nape, [0, turn, 0]), beak = corners(out), face: Run[] = [];
   // The bill: a deep hook over a short dark lower half.
   through(out, head, [[0.006, 0.03, 0.1, 0.0255, 0.026, 0.026], [0.007, 0.057, -0.25, 0.021, 0.0225, 0.022], [-0.01, 0.077, -1.0, 0.0145, 0.0155, 0.015], [-0.042, 0.077, -1.6, 0, 0, 0]], 6, (_r, _c, into) => into.copy(lin(M.bill)));
   blob(out, head, [0, -0.024, 0.047], [0.016, 0.0135, 0.019], '#3b3632', [0.35, 0, 0], 5, 2);
+  face.push([beak, corners(out)]);
   for (const s of [-1, 1]) {
+    const eye = corners(out);
     bead(out, head, [s * 0.0358, 0.0075, 0.0223], [s, 0.242, 0.939], 0.0097, '#241f1d', 0.4);
+    face.push([eye, corners(out)]);
     // The wing, shoulder to tip, lying on the flank: small feathers, a middle band, the long flights.
     const S = new T.Vector3(s * 0.043, 0.168, 0.008), E = new T.Vector3(s * 0.018, -0.066, -0.078), L = E.clone().sub(S), dir = L.clone().normalize(),
       O = new T.Vector3(s, 0.12, -0.3);
@@ -942,17 +1007,18 @@ function buildMacaw(kind: MacawKind, seed: number): Soup {
     }, '#6a625c', { wrap: true, from: [0, 0, 0], weld: (r, c) => (r ? 0 : c) });
   }
   // The long tail: tapering feathers hanging below the perch.
+  const tail = corners(out);
   for (const [x, len, w, tone] of [[-0.015, 0.12, 0.0165, M.flight], [0.015, 0.12, 0.0165, M.flight], [0, 0.165, 0.018, M.tail]] as const)
     through(out, place([x, 0.004, -0.04], [0.36, 0, x * 4]), [[0, 0, -Math.PI / 2, w * 0.8, 0.0085, 0.0085], [-len * 0.6, 0, -Math.PI / 2, w, 0.0085, 0.0085], [-len, 0, -Math.PI / 2, 0, 0, 0]], 4, (r, _c, into) => into.copy(lin(tone)).multiplyScalar(r === 2 ? 0.9 : 1));
-  return out;
+  // Its head, its tail, and all of it on its perch.
+  return { soup: out, joints: { head: joint(out, nape, [0, beak, (_x, y) => sstep(y, 0.146, 0.192)], ...face), tail: joint(out, [0, 0.004, -0.04], [tail, corners(out)]), whole: joint(out, [0, 0, 0], [0, corners(out)]) } };
 }
 
 /* ------------------------------------------------------------------ */
 /* The builders                                                        */
 /* ------------------------------------------------------------------ */
-export function createCuyAnimals(ctx: TownContext) {
+export function createCuyAnimals(ctx: Pick<TownContext, 'material'>) {
   const { material } = ctx;
-  const built = new Map<string, T.BufferGeometry>();
   function geometryOf(s: Soup) {
     const geometry = new T.BufferGeometry();
     geometry.setAttribute('position', new T.Float32BufferAttribute(s.p, 3));
@@ -960,50 +1026,42 @@ export function createCuyAnimals(ctx: TownContext) {
     geometry.setAttribute('color', new T.Float32BufferAttribute(s.c, 3));
     return geometry;
   }
-  /** One mesh of a soup, its geometry shared by every animal built the same. */
-  function animal(name: string, key: string, make: () => Soup, scale: number) {
-    let geometry = built.get(key);
-    if (!geometry) built.set(key, (geometry = geometryOf(make())));
-    return grouped(name, geometry, scale);
-  }
-  function grouped(name: string, geometry: T.BufferGeometry, scale: number) {
-    // Drawn on its own (before batching) it needs its vertex colours; batch() gives it the town's.
-    const m = new T.Mesh(geometry, material('#ffffff', 'fabric'));
-    m.castShadow = m.receiveShadow = true;
-    m.userData.ground = true; // its own foot shade, not the buildings' (see the head of this file)
-    const g = new T.Group();
-    g.name = name;
-    g.scale.setScalar(scale);
-    g.add(m);
-    return g;
+  function stayer(name: Stayer['name'], { soup: s, joints }: Jointed, scale: number): Stayer {
+    const all = Object.entries(joints),
+      apart = Uint32Array.from({ length: corners(s) }, (_, i) => all.reduce((n, [, { goes }]) => n * 16 + Math.round(15 * goes[i]), 0)),
+      { geometry, first } = weldedApart(geometryOf(s), apart);
+    return { name, geometry, joints: Object.fromEntries(all.map(([key, { at, goes }]) => [key, { at, goes: Float32Array.from(first, (c) => goes[c]) }])), scale };
   }
   return {
+    /** What an animal is drawn with: its colours on its corners, and a foot shade of its own, not the buildings' (see the head of this file). */
+    mesh(geometry: T.BufferGeometry) {
+      const m = new T.Mesh(geometry, material('#ffffff', 'fabric'));
+      m.castShadow = m.receiveShadow = true;
+      m.userData.ground = true;
+      return m;
+    },
     /** A guinea pig: 0.47 nose to rump and 0.25 high at scale 1 (upright 0.4). `seed` varies its locks, its patches' edges and its head's turn. */
     cuy({ coat: fur = 'caramel', pose = 'stand', poncho: cloth = false, seed = 1, scale = 1 }: CuyOptions = {}) {
-      return animal('cuy', `cuy|${fur}|${pose}|${cloth}|${seed}`, () => (pose === 'upright' ? buildUpright(fur, seed) : buildCuy(fur, pose, cloth || null, seed, 12).soup), scale);
+      return stayer('cuy', pose === 'upright' ? buildUpright(fur, seed) : buildCuy(fur, pose, cloth || null, seed, 12), scale);
     },
-    /** A guinea pig that walks (app/cuy-herd.ts): standing, its coat two locks fuller, a mesh of its own whose `legs` can step (indexed, so that the batched mesh that takes its place has its vertices in the same order). */
+    /** A guinea pig that walks (app/cuy-herd.ts): standing, its coat two locks fuller, in a mesh of its own whose `legs` can step (indexed, so that the batched mesh that takes its place has its vertices in the same order). */
     walker({ coat: fur = 'caramel', poncho: cloth = false, seed = 1, scale = 1 }: Omit<CuyOptions, 'pose'> = {}) {
-      const { geometry, legs } = onLegs(buildCuy(fur, 'stand', cloth || null, seed, 14), geometryOf);
-      return { root: grouped('cuy', geometry, scale), legs };
+      const { geometry, legs } = onLegs(buildCuy(fur, 'stand', cloth || null, seed, 14), geometryOf),
+        root = new T.Group();
+      root.scale.setScalar(scale);
+      root.add(this.mesh(geometry));
+      return { root, legs };
     },
     /** An alpaca, its back 0.74 high at scale 1, on ground that climbs by `slope`. */
-    alpaca({ tone = 'cream', grazing = false, headless = false, seed = 1, scale = 1, slope = [0, 0] }: { tone?: AlpacaTone; grazing?: boolean; headless?: boolean; seed?: number; scale?: number; slope?: Slope } = {}) {
-      return animal('alpaca', `alpaca|${tone}|${grazing}|${headless}|${seed}|${slope}`, () => buildAlpaca(tone, grazing, seed, headless, slope), scale);
+    alpaca({ tone = 'cream', grazing = false, seed = 1, scale = 1, slope = [0, 0] }: { tone?: AlpacaTone; grazing?: boolean; seed?: number; scale?: number; slope?: Slope } = {}) {
+      return stayer('alpaca', buildAlpaca(tone, grazing, seed, slope), scale);
     },
-    /** An alpaca's head by itself, its pivot on the neck at its origin (ALPACA_HEAD: where it goes on a `headless` one). */
-    alpacaHead({ tone = 'cream', seed = 1, scale = 1 }: { tone?: AlpacaTone; seed?: number; scale?: number } = {}) {
-      return animal('alpaca-head', `alpaca-head|${tone}|${seed}`, () => {
-        const out = soup();
-        alpacaHead(out, null, tone, seed);
-        return out;
-      }, scale);
-    },
-    penguin({ seed = 1, pose = 'stand', scale = 1 }: { seed?: number; pose?: PenguinPose; scale?: number } = {}) {
-      return animal('penguin', `penguin|${pose}|${seed}`, () => buildPenguin(pose, seed), scale);
+    /** A penguin, on ground that climbs by `slope` (its height that of the ground between its feet). */
+    penguin({ seed = 1, pose = 'stand', scale = 1, slope = [0, 0] }: { seed?: number; pose?: PenguinPose; scale?: number; slope?: Slope } = {}) {
+      return stayer('penguin', buildPenguin(pose, seed, slope), scale);
     },
     macaw({ kind = 'blue', seed = 1, scale = 1 }: { kind?: MacawKind; seed?: number; scale?: number } = {}) {
-      return animal('macaw', `macaw|${kind}|${seed}`, () => buildMacaw(kind, seed), scale);
+      return stayer('macaw', buildMacaw(kind, seed), scale);
     },
   };
 }

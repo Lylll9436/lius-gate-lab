@@ -6,10 +6,10 @@ import ts from 'typescript';
 import * as T from 'three';
 import { timeSteps } from './pace.mjs';
 
-// The cuy island's animals (app/cuy-animals.ts: what they look like; app/cuy-herd.ts: where they are and what
-// they do), held to the island as it is built:
-// - their weight: 18,000 triangles and 16 meshes at most, each of the eight cuys that go about one mesh;
-//   built in steps, none longer than 8 ms;
+// The cuy island's animals (app/cuy-animals.ts: what they look like; app/cuy-herd.ts: the eight that go about,
+// and app/cuy-company.ts: all those that stay, where they are and what they do), held to the island as it is built:
+// - their weight: 18,000 triangles and 9 meshes at most, each of the eight cuys that go about one mesh and all
+//   those that stay one; built in steps, none longer than 8 ms;
 // - the eight's day: pure and periodic; over their bridge in a line when he sits down to play, and home until
 //   he stops; back over it the other way round; all eight round him by the twelfth second he feeds them, until
 //   he has done;
@@ -22,8 +22,10 @@ import { timeSteps } from './pace.mjs';
 //   and the ramp included, and nothing in their way; those that stay on the ground too, and clear of what
 //   stands by them; the alpacas of an alpaca's size, each hoof on the slope under it, no two coats alike;
 //   and no clay jar that seems to stand on a cuy's head, from the file's camera or a Rotate stop;
-// - as the town batches them: a paw that is down stays where it is; no part of a cuy jumps; the four that
-//   move a little by themselves do;
+// - as the town batches them: a paw that is down stays where it is; no part of a cuy jumps;
+// - those that stay do something small, one at a time in each company of them and never two neighbours at once, at
+//   uneven times: the cuys' town is never still for longer than 6 s, and each alpaca and each penguin does something
+//   within any half minute; none jumps, leans into what stands by it, or is not back as it was built when the day ends;
 // - held (Pause) they are at rest within 0.8 s and never move until let go, raising the frame's `moved` while
 //   they do; within 0.15 s under reduced motion.
 // (scripts/check-matias.mjs keeps them off him.)
@@ -40,6 +42,7 @@ for (const name of names) {
 /** A module of the app; with `copy`, one of its own, nothing in it worked out yet. */
 const load = (name, copy = '') => import(pathToFileURL(path.join(output, name + '.mjs')).href + copy);
 const H = await load('cuy-herd'),
+  { STAYING, holdAt } = await load('cuy-company'),
   A = await load('cuy-animals'),
   C = await load('cuy-plan'),
   { angleDiff, chapterBearings } = await load('town-plan'),
@@ -50,6 +53,7 @@ const H = await load('cuy-herd'),
   times = (await load('cuy-figure')).MATIAS_DAY,
   shorter = { feed: [0, 30], play: [92, 130], period: 160 };
 const { abs, cos, hypot, max, min, sin } = Math,
+  mix = T.MathUtils.lerp,
   frame = 1 / 60,
   f3 = (v) => v.toFixed(3),
   v = new T.Vector3(),
@@ -85,23 +89,42 @@ const library = createCityMaterials(),
     herd = own.animated.filter((e) => /^cuy-herd-\d$/.test(e.object.name)),
     heavy = max(...herd.map((e) => trianglesOf(e.object)));
   assert(triangles <= 18000, `The cuy island's animals have ${triangles} triangles: 18,000 at the most.`);
-  assert(own.animated.length + 1 <= 16, `The cuy island's animals are ${own.animated.length} moving meshes and those that stay: 16 at the most.`);
+  assert(own.animated.length === 9 && own.group.children.length === 9, `The cuy island's animals are ${own.group.children.length} meshes, ${own.animated.length} of them moving: 9, all of them.`);
   assert(herd.length === 8 && herd.every((e) => e.object.children.length === 1 && e.object.children[0].isMesh) && heavy <= 850, `The eight cuys that go about are not a mesh each of 850 triangles at the most (${heavy}).`);
   assert(longest <= 8, `The animals' build has a step of ${longest.toFixed(1)} ms at the limits' pace (its ${best.indexOf(longest) + 1}th): 8 at the most.`);
-  said.push(`${triangles} triangles, ${own.animated.length} meshes that move and those that stay; built in ${best.length} steps, ${Math.round(best.reduce((a, b) => a + b, 0))} ms in all at the limits' pace, the longest ${longest.toFixed(1)}`);
+  said.push(`${triangles} triangles in ${own.animated.length} meshes; built in ${best.length} steps, ${Math.round(best.reduce((a, b) => a + b, 0))} ms in all at the limits' pace, the longest ${longest.toFixed(1)}`);
 }
+
+/** Those that stay: what the island keeps of each of them; and each a group of its own again, standing where it stands, in the triangles of their one mesh (at rest). */
+const company = own.group.getObjectByName('cuy-company'),
+  members = company.userData.members,
+  groups = members.map(({ name, at, turn, scale, corners: [from, to] }) => {
+    const { index, attributes } = company.children[0].geometry,
+      group = new T.Group(),
+      geometry = new T.BufferGeometry();
+    group.name = name;
+    group.position.copy(at);
+    group.rotation.y = turn;
+    group.scale.setScalar(scale);
+    group.updateMatrixWorld(true);
+    for (const key of ['position', 'normal', 'color']) geometry.setAttribute(key, new T.Float32BufferAttribute(Array.from({ length: to - from }, (_, i) => v.fromBufferAttribute(attributes[key], index.getX(from + i)).toArray()).flat(), 3));
+    const back = group.matrixWorld.clone().invert();
+    geometry.getAttribute('position').applyMatrix4(back);
+    geometry.getAttribute('normal').applyNormalMatrix(new T.Matrix3().getNormalMatrix(back));
+    group.add(new T.Mesh(geometry));
+    group.updateMatrixWorld(true);
+    return group;
+  });
+assert(members.length === 23 && members.at(-1).corners[1] === company.children[0].geometry.index.count, `Those that stay are ${members.length} animals.`);
 
 /* ---- the eyes of the alpacas, the penguins and the macaws lie in their heads: no dome's hem stands off the skin ---- */
 {
-  const seen = new Set(),
-    ray = new T.Ray(),
+  const ray = new T.Ray(),
     hit = new T.Vector3();
   let eyes = 0,
     off = -Infinity,
     where = '';
-  own.group.traverse((mesh) => {
-    if (!mesh.isMesh || seen.has(mesh.geometry) || !/^(alpaca|penguin|macaw)/.test(mesh.parent.name)) return;
-    seen.add(mesh.geometry);
+  for (const mesh of groups.filter((o) => o.name !== 'cuy').map((o) => o.children[0])) {
     const { position, color } = mesh.geometry.attributes,
       corners = Array.from({ length: position.count }, (_, i) => new T.Vector3().fromBufferAttribute(position, i)),
       dark = (i) => color.getX(i) < 0.03;
@@ -122,7 +145,7 @@ const library = createCityMaterials(),
       eyes++;
       i += 24;
     }
-  });
+  }
   assert(eyes >= 2 * 13 && eyes % 2 === 0, `Found ${eyes} eyes on the alpacas, the penguins and the macaws, not two on each head.`);
   assert(off <= 0, `An eye stands ${off.toFixed(4)} off its head: ${where}.`);
   said.push(`${eyes} eyes set in their heads (their hems ${(-off).toFixed(4)} under the skin or more)`);
@@ -159,13 +182,25 @@ const ROUND = [
     });
     return { at, off };
   };
-/** Those that stay, as they are built, on the ground (`standing`; the macaws are on their pergola's perches), and which of them are batched with the island (`staying`: the ten cuys the last). */
-const standing = own.group.children.filter((o) => o.position.x < 30 && !o.name.startsWith('cuy-herd') && !own.animated.some((e) => o.children.includes(e.object))),
-  staying = standing.filter((o) => !own.animated.some((e) => e.object === o)),
-  cuys = staying.slice(-H.STAYING.length).map((o, i) => {
-    const { pose, scale = 1 } = H.STAYING[i],
-      { x, y, z } = o.position;
-    return { i, pose, x, z, rounds: pose === 'upright' ? [[x, z, 0.14 * scale, y + 0.15 * scale]] : rounds(x, y, z, o.rotation.y, scale) };
+/** The ten cuys that stay, as round pieces: `at` a time of the keeper's day, their heads turned as they hold them then. */
+const cuys = members
+  .filter((m) => m.name === 'cuy')
+  .map((m, i) => {
+    const { pose, scale = 1 } = STAYING[i],
+      { x, y, z } = m.at,
+      still = pose === 'upright' ? [[x, z, 0.14 * scale, y + 0.15 * scale]] : rounds(x, y, z, m.turn, scale),
+      neck = [x + 0.064 * scale * sin(m.turn), z + 0.064 * scale * cos(m.turn)];
+    return {
+      i,
+      x,
+      z,
+      at: (t) => {
+        if (pose === 'upright' || t === null) return still;
+        const [, way] = holdAt(m, t).hold[m.joints.findIndex((j) => j.key === 'head')],
+          [s, c] = [sin(way), cos(way)];
+        return still.map(([a, b, ...rest], k) => (k < 3 ? [a, b, ...rest] : [neck[0] + (a - neck[0]) * c + (b - neck[1]) * s, neck[1] - (a - neck[0]) * s + (b - neck[1]) * c, ...rest]));
+      },
+    };
   });
 
 /* ---- the eight's day, as numbers ---- */
@@ -292,7 +327,7 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
         if (d < close.herd[0]) close.herd = [d, `${j} and ${i} at ${f3(t)} s`];
       }
       for (const c of cuys) {
-        const d = hypot(a[1][0] - c.x, a[1][1] - c.z) < 0.9 ? between(a, c.rounds) : Infinity;
+        const d = hypot(a[1][0] - c.x, a[1][1] - c.z) < 0.9 ? between(a, c.at(day === times ? (from + t) % P : null)) : Infinity;
         if (d < close.stay[0]) close.stay = [d, `${i} and still ${c.i} at ${f3(t)} s`];
       }
     });
@@ -315,10 +350,12 @@ const isle = movers[0].parent.getWorldPosition(new T.Vector3()),
   R = 13.5,
   corners = [],
   meshOf = [],
-  meshes = [];
+  meshes = [],
+  /** The mesh of those that stay, as the town draws it. */
+  drawnCompany = town.getObjectByName('cuy-company');
 town.traverse((m) => {
   if (!m.isMesh || m.isInstancedMesh || !m.geometry.attributes.position) return;
-  for (let p = m; p; p = p.parent) if (!p.visible || (p.userData.keepSeparate && p !== town)) return;
+  for (let p = m; p; p = p.parent) if (!p.visible || (p.userData.keepSeparate && p !== town && p !== drawnCompany)) return;
   if (/water|sea|foam|pool|cloud|rain|glow|hit/i.test(m.name) || m.material.transparent) return;
   const { index, attributes } = m.geometry,
     q = attributes.position,
@@ -333,7 +370,7 @@ town.traverse((m) => {
     for (const p of at) corners.push(p.x, p.y, p.z);
     meshOf.push(meshes.length);
   }
-  if (meshOf.length > before) meshes.push({ name: `${m.name || m.parent.name || 'a mesh'} (${m.material.userData.surfaceKind ?? m.material.name})`, leaf: ['foliage', 'bark'].includes(m.material.userData.surfaceKind) });
+  if (meshOf.length > before) meshes.push({ name: `${m.name || m.parent.name || 'a mesh'} (${m.material.userData.surfaceKind ?? m.material.name})`, leaf: ['foliage', 'bark'].includes(m.material.userData.surfaceKind), theirs: m.parent === drawnCompany });
 });
 const tris = Float32Array.from(corners),
   count = meshOf.length,
@@ -347,43 +384,14 @@ for (let t = 0; t < count; t++) {
     [z0, z1] = [min(tris[o + 2], tris[o + 5], tris[o + 8]), max(tris[o + 2], tris[o + 5], tris[o + 8])];
   for (let i = cellOf(x0); i <= cellOf(x1); i++) for (let j = cellOf(z0); j <= cellOf(z1); j++) grid[i * N + j].push(t);
 }
-// Which of it are the animals that stay (batched with the island): the triangles they are built of. (Not the macaws, whose perches are their pergola's.)
-const theirs = new Uint8Array(count);
-{
-  const key = (x, y, z) => `${Math.round(x * 100)} ${Math.round(y * 100)} ${Math.round(z * 100)}`,
-    middles = new Map(),
-    middle = (a, o) => [0, 1, 2].map((i) => (a[o + i] + a[o + 3 + i] + a[o + 6 + i]) / 3);
-  for (let t = 0; t < count; t++) {
-    const m = middle(tris, t * 9),
-      k = key(...m);
-    if (!middles.has(k)) middles.set(k, []);
-    middles.get(k).push([t, m]);
-  }
-  let [all, found] = [0, 0];
-  own.group.updateMatrixWorld(true);
-  for (const o of staying)
-    o.traverse((m) => {
-      if (!m.isMesh) return;
-      const q = m.geometry.attributes.position,
-        nine = new Float32Array(9);
-      for (let i = 0; i < q.count; i += 3) {
-        for (let k = 0; k < 3; k++) v.fromBufferAttribute(q, i + k).applyMatrix4(m.matrixWorld).toArray(nine, k * 3);
-        const [x, y, z] = middle(nine, 0);
-        let hit = false;
-        for (const dx of [-0.004, 0.004])
-          for (const dy of [-0.004, 0.004])
-            for (const dz of [-0.004, 0.004])
-              for (const [t, c] of middles.get(key(x + dx, y + dy, z + dz)) ?? [])
-                if (hypot(c[0] - x, c[1] - y, c[2] - z) < 0.002) {
-                  theirs[t] = 1;
-                  hit = true;
-                }
-        all++;
-        if (hit) found++;
-      }
-    });
-  assert(found >= 0.98 * all, `Of the animals that stay ${found} of ${all} triangles are drawn where they are built.`);
-}
+/** Which of it are the animals that stay: as they were built, when the day begins. */
+const theirs = Uint8Array.from(meshOf, (m) => +meshes[m].theirs);
+assert.equal(theirs.reduce((n, t) => n + t, 0), company.children[0].geometry.index.count / 3, 'Not all the animals that stay are drawn.');
+/** Where one of those that stay has its corners now (on the island), in the town's mesh. */
+const cornersOf = ({ from, rest }) => Array.from({ length: rest.length / 3 }, (_, i) => new T.Vector3().fromBufferAttribute(drawnCompany.children[0].geometry.attributes.position, from + i)),
+  stays = town.getObjectByName('cuy-company').userData.members,
+  live = model.animated.find((e) => e.object === drawnCompany);
+assert(live && stays.every((m) => cornersOf(m).every((p, i) => hypot(p.x - m.rest[i * 3], p.y - m.rest[i * 3 + 1], p.z - m.rest[i * 3 + 2]) < 1e-4)), 'Those that stay are not in the town’s mesh of them as they were built, and in the animated list.');
 /** The highest surface drawn at (x, z), no higher than `top`, but the animals' own. */
 function drawn(x, z, top) {
   let best = -Infinity;
@@ -457,30 +465,42 @@ function nearest(p, far, top, alsoThem = false) {
   assert((most.touch?.[0] ?? 0) <= 0.05, `Something stands in a cuy's way: it goes ${told(most, 'touch')} into it.`);
   said.push(`their paws on the ground drawn (95 in 100 to ${f3(off[Math.floor(0.95 * off.length)])}, the most ${f3(max(most.over[0], most.under?.[0] ?? 0))}), their coats touching what stands by their ways by ${f3(most.touch?.[0] ?? 0)} at the most`);
 }
-/* ---- and those that stay ---- */
+/* ---- and those that stay, as they were built and in all they do ---- */
 {
   const most = {};
-  standing.forEach((o, i) => {
-    const q = [],
-      name = `${o.children[0]?.name || o.name || 'animal'} ${i}, (${o.position.x.toFixed(2)}, ${o.position.z.toFixed(2)})`;
-    o.traverse((m) => {
-      if (!m.isMesh) return;
-      for (let c = 0; c < m.geometry.attributes.position.count; c++) q.push(new T.Vector3().fromBufferAttribute(m.geometry.attributes.position, c).applyMatrix4(m.matrixWorld));
-    });
+  let postures = 0;
+  stays.forEach((m, i) => {
+    const name = `${m.name} ${i}, (${m.at.x.toFixed(2)}, ${m.at.z.toFixed(2)})`,
+      rest = cornersOf(m),
+      low = min(...rest.map((p) => p.y)),
+      /** Every corner of it clear of what stands there. (Grass and leaves may touch it; a macaw is on its perch.) */
+      clear = (q, when) => {
+        for (const p of q) {
+          const near = nearest(p, 0.03, low + 0.06);
+          if (near && !near.of.leaf) note(most, 'near', 0.03 - near.d, `${name}${when}, ${near.of.name} at (${near.x.toFixed(2)}, ${near.y.toFixed(2)}, ${near.z.toFixed(2)})`);
+        }
+      };
+    if (m.name === 'macaw') return;
     // Its lowest corners are its feet (a sleeper's, its belly): the lowest of them on the ground, none far in it.
-    const low = min(...q.map((p) => p.y)),
-      gaps = q.filter((p) => p.y < low + 0.012).map((p) => p.y - ground(p.x, p.z, p.y + 0.1));
+    const gaps = rest.filter((p) => p.y < low + 0.012).map((p) => p.y - ground(p.x, p.z, p.y + 0.1));
     note(most, 'over', min(...gaps), name);
     note(most, 'under', -min(...gaps), name);
-    // Every corner of it clear of what stands there. (Grass and leaves may touch it.)
-    for (const p of q) {
-      const near = nearest(p, 0.03, low + 0.06);
-      if (near && !near.of.leaf) note(most, 'near', 0.03 - near.d, `${name}, ${near.of.name} at (${near.x.toFixed(2)}, ${near.y.toFixed(2)}, ${near.z.toFixed(2)})`);
-    }
+    clear(rest, '');
+    // And halfway through each thing it does, and as that leaves it: no part of it that has moved in the ground either.
+    for (const { t0, long } of m.turns)
+      for (const t of [t0 + long / 2, t0 + long]) {
+        live.update(t, 0, 0);
+        const now = cornersOf(m).filter((p, k) => p.distanceTo(rest[k]) > 0.01);
+        for (const p of now) note(most, 'nose', D.floor(p.x, p.z) - p.y, `${name} at ${f3(t)} s`);
+        clear(now, ` at ${f3(t)} s`);
+        postures++;
+      }
   });
+  live.update(0, 0, 0);
   assert(most.over[0] <= 0.02 && most.under[0] <= 0.05, `An animal that stays is off the ground drawn under it: over it ${told(most, 'over')}, in it ${told(most, 'under')}.`);
+  assert(most.nose[0] <= 0.03, `An animal that stays puts its nose into the ground: ${told(most, 'nose')}.`);
   assert((most.near?.[0] ?? 0) <= 0.025, `An animal that stays stands in something: ${most.near?.[1]}.`);
-  said.push(`${standing.length} that stay on the ground (${f3(max(0, most.over[0]))} over it, ${f3(max(0, most.under[0]))} in it at the most) and clear of what is by them`);
+  said.push(`those that stay on the ground (${f3(max(0, most.over[0]))} over it, ${f3(max(0, most.under[0]))} in it at the most) and clear of what is by them, in ${postures} postures too`);
 }
 /* ---- the alpacas: alpacas and no llamas, three coats of wool, every hoof on the ground drawn under it ---- */
 {
@@ -510,7 +530,7 @@ function nearest(p, far, top, alsoThem = false) {
       return { edges: edges.size, folds: [...edges.values()].filter((e) => e.length === 2 && e[1].over.clone().sub(e[0].on).dot(e[0].face) > 0 && e[0].face.angleTo(e[1].face) > 0.2).length, light: turns[Math.floor(turns.length / 10)] };
     },
     wool = [],
-    withers = own.group.children
+    withers = groups
       .filter((o) => o.name === 'alpaca')
       .map((o, i) => {
         const [mesh] = o.children,
@@ -572,7 +592,7 @@ function nearest(p, far, top, alsoThem = false) {
       return { name, list };
     },
     // Those that stay, and each of the eight wherever it rests for two seconds or more, halfway through that.
-    resting = own.group.children.filter((o) => o.name === 'cuy').map((o) => corners(o, 'one that stays')),
+    resting = groups.filter((o) => o.name === 'cuy').map((o) => corners(o, 'one that stays')),
     from = times.feed[0];
   for (const [k, acts] of D.acts.entries()) {
     const e = own.animated.find((q) => q.object.name === `cuy-herd-${k}`);
@@ -729,67 +749,100 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
   for (const e of [...entries, his]) e.update(from, 0, 0);
 }
 
-/* ---- the four that stay, and move a little by themselves ---- */
+/* ---- what those that stay do, a sixtieth of a second at a time, the day round ---- */
 {
-  const island = movers[0].parent,
-    idle = model.animated.filter((e) => /^(macaw|penguin|alpaca)/.test(e.object.name || e.object.children[0]?.name || '') && (e.object.parent === island || e.object.parent?.parent === island)),
-    box = new T.Box3(),
-    most = {};
-  assert.equal(idle.length, own.animated.length - 8, 'The macaw, the two penguins and the alpaca’s head that move by themselves are not in the animated list.');
-  idle.forEach((e, i) => {
-    e.update(0, 0, 0);
-    e.object.updateMatrixWorld(true);
-    box.makeEmpty();
-    e.object.traverse((m) => m.isMesh && box.union(new T.Box3().setFromBufferAttribute(m.geometry.attributes.position)));
-    const places = [0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => new T.Vector3([box.min, box.max][a].x, [box.min, box.max][b].y, [box.min, box.max][c].z)))),
-      at = () => (e.object.updateMatrixWorld(true), places.map((p) => p.clone().applyMatrix4(e.object.children[0].matrixWorld))),
-      moved = (a, b) => max(...a.map((p, k) => p.distanceTo(b[k])));
-    let was = at(),
-      far = 0;
-    const first = was;
-    for (let n = 1; n <= 2400; n++) {
-      e.update(n * frame, 0, 0, animationFrame(false, false, frame));
-      const now = at();
-      note(most, 'step', moved(now, was), `${i} at ${f3(n * frame)} s`);
-      far = max(far, moved(now, first));
-      was = now;
+  const p = drawnCompany.children[0].geometry.attributes.position.array,
+    most = {},
+    /** Each one's doings: from when to when its corners move, and how far they have gone from where they were. */
+    doings = stays.map(() => []),
+    far = (m, a, b) => {
+      let d = 0;
+      for (let i = m.from * 3; i < m.from * 3 + m.rest.length; i += 3) d = max(d, (a[i] - b[i]) ** 2 + (a[i + 1] - b[i + 1]) ** 2 + (a[i + 2] - b[i + 2]) ** 2);
+      return d ** 0.5;
+    };
+  live.update(0, 0, 0);
+  const built = p.slice(),
+    was = p.slice(),
+    before = p.slice();
+  for (let n = 1; n <= Math.ceil(P / frame) + 1; n++) {
+    const t = n * frame;
+    live.update(t, 0, 0, animationFrame(false, false, frame));
+    stays.forEach((m, k) => {
+      const by = far(m, p, was);
+      if (by < 1e-5) return;
+      note(most, 'step', by, `${m.name} ${k} at ${f3(t)} s`);
+      let own = doings[k].at(-1);
+      if (!own || t - own[1] > 0.2) {
+        doings[k].push((own = [t - frame, t, 0]));
+        before.set(was.subarray(m.from * 3, m.from * 3 + m.rest.length), m.from * 3);
+      }
+      own[1] = t;
+      own[2] = max(own[2], far(m, p, before));
+    });
+    was.set(p);
+  }
+  assert(stays.every((m) => far(m, p, built) < 1e-4), 'Those that stay do not end the day as they began it.');
+  assert(most.step[0] <= 0.02, `One that stays jumps by ${told(most, 'step')}.`);
+  // Enough to be seen from the file's camera (0.05 is a pixel there), a second or two at a time, and one after another.
+  const all = doings.flatMap((list, k) => list.map(([from, to, by]) => ({ k, from, to, by }))).sort((a, b) => a.from - b.from),
+    small = all.reduce((a, b) => (b.by < a.by ? b : a)),
+    long = all.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
+  assert(small.by >= 0.05 && long.to - long.from <= 2.1, `One that stays moves by only ${f3(small.by)} (${stays[small.k].name} ${small.k} at ${f3(small.from)} s), or for ${f3(long.to - long.from)} s (${stays[long.k].name} ${long.k} at ${f3(long.from)} s).`);
+  for (const a of all) for (const b of all) assert(a.k === b.k || a.from > b.from || a.to <= b.from || stays[a.k].at.distanceTo(stays[b.k].at) > 2, `Two neighbours that stay move at once: ${stays[a.k].name} ${a.k} and ${stays[b.k].name} ${b.k} at ${f3(b.from)} s.`);
+  /** How long none of some of them moves, each time, the day round. */
+  const pauses = (are) => {
+      const list = all.filter(({ k }) => are(stays[k], k));
+      return list.map(({ from }, i) => from - (i ? list[i - 1].to : list.at(-1).to - P));
+    },
+    companies = [
+      ['the cuys’ town', (m) => m.name === 'cuy' && m.at.z < -2, 6],
+      ['the meadow', (m) => m.name === 'cuy' && m.at.z > -2, 12],
+      ...['alpaca', 'penguin', 'macaw'].map((name) => [`the ${name}s`, (m) => m.name === name, 12]),
+    ].map(([name, are, limit]) => {
+      const list = pauses(are);
+      assert(min(...list) > 0.3, `In ${name} two move at once, or one straight after another (${f3(min(...list))} s).`);
+      assert(max(...list) <= limit, `In ${name} nothing moves for ${f3(max(...list))} s: ${limit} at the most.`);
+      assert(max(...list) > 1.8 * min(...list), `In ${name} they take their turns like clockwork: from ${f3(min(...list))} to ${f3(max(...list))} s between two.`);
+      return `${name} ${max(...list).toFixed(1)}`;
+    }),
+    waits = stays.map((m, k) => (['alpaca', 'penguin'].includes(m.name) ? max(...pauses((_, i) => i === k)) : 0));
+  assert(max(...waits) <= 30, `${stays[waits.indexOf(max(...waits))].name} ${waits.indexOf(max(...waits))} does nothing for ${f3(max(...waits))} s: each alpaca and each penguin something within any half minute.`);
+  said.push(`the ${stays.length} that stay do ${all.length} small things a day, one at a time, ${f3(most.step[0])} a frame at the most, still for no longer than (seconds) ${companies.join(', ')}, an alpaca or a penguin for ${max(...waits).toFixed(1)}`);
+  // The same at a time however it was come to; and held, they stay just as they are, and go on from there.
+  const [one, other] = [all[7], all[60]].map(({ from, to }) => mix(from, to, 0.4));
+  live.update(one, 0, 0);
+  const then = p.slice();
+  live.update(other, 0, 0);
+  live.update(one, 0, 0);
+  assert(p.every((x, i) => abs(x - then[i]) < 1e-6), 'Those that stay are not the same twice at a time.');
+  live.update(one, 0, 0, animationFrame(false, false, frame));
+  for (let n = 0; n < 72; n++) live.update(one, 0, 0, animationFrame(true, false, frame));
+  assert(p.every((x, i) => abs(x - then[i]) < 1e-6), 'Held, those that stay move.');
+  for (let n = 1; n <= 90; n++) {
+    was.set(p);
+    live.update(one + n * frame, 0, 0, animationFrame(false, false, frame));
+    for (const m of stays) assert(far(m, p, was) <= 0.02, 'Let go, one that stays jumps.');
+  }
+  assert(p.some((x, i) => abs(x - then[i]) > 1e-3), 'Let go, those that stay do not go on.');
+  // No leaf in a macaw's way (the climber on their pergola least of all): none within 0.06 of the room it takes on its perch, whatever it does there.
+  let leaves = 0;
+  for (const m of stays.filter((q) => q.name === 'macaw')) {
+    const room = new T.Box3();
+    for (const t of [0, ...m.turns.flatMap(({ t0, long }) => [0.3, 0.5, 0.7, 1].map((u) => t0 + u * long))]) {
+      live.update(t, 0, 0);
+      for (const q of cornersOf(m)) room.expandByPoint(q);
     }
-    for (let n = 1; n <= 60; n++) {
-      e.update(2400 * frame, 0, 0, animationFrame(true, false, frame));
-      const now = at();
-      assert(n < 12 || moved(now, was) === 0, `Held, idle animal ${i} moves.`);
-      was = now;
-    }
-    e.update(0, 0, 0);
-    assert(far > 0.05, `Idle animal ${i} hardly moves (${f3(far)}).`);
-  });
-  assert(most.step[0] <= 0.02, `An idle animal jumps by ${told(most, 'step')}.`);
-  said.push(`${idle.length} others moving a little by themselves`);
-  // No leaf in a macaw's way (the climber on their pergola least of all): none within 0.06 of the room it takes on its perch, however it bobs.
-  const works = (await load('cuy-built')).createCuyBuilt({ library, material: library.material, animated: [], lamps: [], clocks: [], season: 'summer' }).cuyBuiltSteps(new T.Group());
-  let perches,
-    leaves = 0;
-  while (!perches) perches = works.next().value;
-  for (const o of own.group.children.filter((q) => q.name === 'macaw')) {
-    const e = own.animated.find((q) => q.object === o || o.children.includes(q.object)),
-      room = new T.Box3(),
-      at = new T.Vector3().copy(perches[o.position.x - 40](0));
-    for (let t = 0; t < (e ? 60 : 0.1); t += 0.1) {
-      e?.update(t, 0, 0);
-      o.updateMatrixWorld(true);
-      room.union(new T.Box3().setFromObject(o, true));
-    }
-    e?.update(0, 0, 0);
-    room.translate(at.clone().sub(o.position)).expandByScalar(0.06);
+    room.expandByScalar(0.06);
     for (let t = 0; t < count; t++) {
       if (!meshes[meshOf[t]].leaf) continue;
       tri.a.fromArray(tris, t * 9);
       tri.b.fromArray(tris, t * 9 + 3);
       tri.c.fromArray(tris, t * 9 + 6);
-      if (tri.a.distanceTo(at) < 1.5) leaves++;
+      if (tri.a.distanceTo(m.at) < 1.5) leaves++;
       assert(!room.intersectsTriangle(tri), `A leaf is in a macaw's way at (${tri.a.x.toFixed(2)}, ${tri.a.y.toFixed(2)}, ${tri.a.z.toFixed(2)}).`);
     }
   }
+  live.update(0, 0, 0);
   assert(leaves > 300, `Only ${leaves} leaves are drawn about the macaws: the climber on their pergola is not among them.`);
 }
 

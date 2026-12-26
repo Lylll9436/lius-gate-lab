@@ -71,10 +71,13 @@ const isle = own.parent.getWorldPosition(new T.Vector3()),
   H = 14,
   corners = [],
   ofMesh = [],
-  meshNames = [];
+  meshNames = [],
+  /** The animals that stay: a mesh by itself, for their small doings, and in his way like all the rest. */
+  company = town.getObjectByName('cuy-company');
+assert(company, 'The animals that stay are not in the town.');
 town.traverse((m) => {
   if (!m.isMesh || m.isInstancedMesh || m.userData.noHit || !m.geometry.attributes.position) return;
-  for (let p = m; p; p = p.parent) if (!p.visible || p === own || (p.userData.keepSeparate && p !== town)) return;
+  for (let p = m; p; p = p.parent) if (!p.visible || p === own || (p.userData.keepSeparate && p !== town && p !== company)) return;
   if (/water|sea|foam|smoke|cloud|rain|glow|hit/i.test(m.name) || m.material.transparent) return;
   const g = m.geometry,
     q = g.getAttribute('position');
