@@ -13194,6 +13194,22 @@ let cuyReport = '';
       assert(Math.min(...tones) > 0.1 && pair.every((o) => o.piece.filter((q) => light(q) > 1.6 * roofs).length > 0.7 * o.piece.length), `The clay cuys are not one pale clay with a band, or have dark eyes (${Math.min(...tones).toFixed(2)} at the darkest, the tile ${roofs.toFixed(2)}).`);
       cuyReport += `; two clay cuys on its house's peak, ${(top - tile.box.min.y).toFixed(2)} of tile under them, and no beam's end on its walls`;
     }
+    // What the cuys' stall sells beside its greens is a heap of small potatoes in Peru's colours, each a piece
+    // of its own, not one round thing in a basket that might be a loaf, or a roast.
+    {
+      const town = alone.town.getObjectByName('cuy-town'),
+        colour = town.geometry.attributes.color,
+        [x, z] = C.polar(0.03, 6.02),
+        potatoes = piecesOf(town).filter((piece) => {
+          const box = new T.Box3().setFromPoints(piece),
+            sides = box.getSize(new T.Vector3()).toArray(),
+            { x: a, z: b } = box.getCenter(new T.Vector3());
+          return Math.hypot(a - x, b - z) < 0.3 && Math.max(...sides) < 0.11 && Math.min(...sides) > 0.04;
+        }),
+        skins = new Set(potatoes.map(([{ i }]) => Math.round((20 * colour.getX(i)) / (colour.getX(i) + colour.getY(i) + colour.getZ(i)))));
+      assert(potatoes.length >= 4 && potatoes.length <= 5 && skins.size === 3, `On the cuys' stall lie ${potatoes.length} potatoes in ${skins.size} colours, not four or five in three.`);
+      cuyReport += `; ${potatoes.length} potatoes in ${skins.size} colours on the cuys' stall`;
+    }
   }
 
   /* ---------------- its shallows and its tide line ---------------- */

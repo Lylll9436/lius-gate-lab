@@ -2,14 +2,15 @@ import * as T from 'three';
 import { hash, palette, type Steps, type TownContext } from './town-shared';
 import { CUY_LOOK, groundAt } from './cuy-land';
 import { CUY_WALLS, lantern, pane, ZOO_LANTERNS } from './cuy-house';
-import { Stock, block, cloth, frame, frustum, plate, ridge, shade, slope, thatch, tiles, tone, trapezoid, turned, under, underside, type P2, type Pen, type RGB, type Straw, type V3 } from './cuy-mason';
+import { Stock, block, cloth, frame, frustum, loaf, plate, ridge, shade, slope, thatch, tiles, tone, trapezoid, turned, under, underside, type P2, type Pen, type RGB, type Straw, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 
 /*
  * The cuys' town: nine houses on two streets, their backs to the terrace walls and their fronts to the
- * plaza, a square with a fountain and a stall of greens, a ramp and three kitchen beds. A cuy is 0.25
- * high and 0.5 long; the houses are 0.95 at most to the top of anything on them. Their eaves are high
- * and short, so that from the town's camera (42 degrees up) every front shows its door and its window.
+ * plaza, a square with a fountain and a stall of greens and potatoes, a ramp and three kitchen beds. A
+ * cuy is 0.25 high and 0.5 long; the houses are 0.95 at most to the top of anything on them. Their eaves
+ * are high and short, so that from the town's camera (42 degrees up) every front shows its door and its
+ * window.
  * What stands this low takes no contact shade from batch() (a building's, 0.7 tall): each wall is
  * painted its own, dark at its foot and under its eaves.
  */
@@ -19,6 +20,16 @@ const STRAW: Straw = { root: tone(W.strawRoot), body: tone(W.straw), lit: tone(W
 
 /** The small houses' measures: their stone foot's top, the eaves of one storey and of two, how far the roof comes out over the street and over the back, the gables' overhang. */
 const CUY_TOWN = { foot: 0.07, eaves: 0.5, tall: 0.61, front: 0.05, back: 0.09, verge: 0.07, door: [0.26, 0.32] as P2, top: 0.95 };
+/** The houses with a clay jar by the door: never where the file's camera, or a Rotate stop, would see it stand on the head or the back of a cuy that stays before it (check-herd). The last house's did. */
+const JARS = [0, 2, 3, 5];
+/** The small potatoes heaped in the stall's basket, in Peru's own colours: each one's place over the basket's foot, how it is turned and tipped, its size and its skin. */
+const POTATOES: readonly [V3, number, number, number, string][] = [
+  [[-0.034, 0.063, 0.024], 0.7, 0.1, 1.1, '#87494a'],
+  [[0.036, 0.062, 0.018], -0.5, -0.1, 1.08, '#6c4f58'],
+  [[-0.002, 0.066, -0.038], 1.5, 0.06, 1.1, '#c79c5c'],
+  [[-0.012, 0.108, 0.002], 1.15, 0.14, 1, '#c79c5c'],
+  [[0.03, 0.103, -0.012], -0.2, -0.2, 0.9, '#87494a'],
+];
 
 export function createCuyTown(ctx: TownContext) {
   const { material } = ctx,
@@ -119,8 +130,7 @@ export function createCuyTown(ctx: TownContext) {
     }
     const rise = tall ? 0.18 : 0.215 + 0.015 * (i % 3);
     roofOver(p, t, w, d, eaves, rise, s.roof, adobe, 50 + i * 7);
-    // A clay jar by some doors.
-    if (i % 3 !== 1) turned(f.at(side * (w * 0.2 + 0.24), M.foot - 0.06, 0.085), [[0.03, 0], [0.058, 0.05], [0.05, 0.1], [0.028, 0.125], [0.038, 0.145, true], [0, 0.13]], 6, tone(i % 2 ? W.clayDark : W.clay, 0.95));
+    if (JARS.includes(i)) turned(f.at(side * (w * 0.2 + 0.24), M.foot - 0.06, 0.085), [[0.03, 0], [0.058, 0.05], [0.05, 0.1], [0.028, 0.125], [0.038, 0.145, true], [0, 0.13]], 6, tone(i % 2 ? W.clayDark : W.clay, 0.95));
   }
   /**
    * The cuys' town hall, on the axis over their square: an arcade of three arches, a blue balcony along
@@ -222,7 +232,7 @@ export function createCuyTown(ctx: TownContext) {
       turned(q.at(0.014 * Math.sin(i), 0, 0, i * 2.4 + 0.5, 0.52), [[0.01, 0], [0.027, 0.055 * k], [0, 0.14 * k]], 4, [shade(c, 0.6), c, shade(c, 1.18)]);
     }
   }
-  /** A stall of greens against the terrace wall: a striped cloth on four posts over the back of a table, two baskets on its front. */
+  /** A stall against the terrace wall: a striped cloth on four posts over the back of a table, two baskets on its front, greens in the one and a heap of potatoes in the other. */
   function stall(p: Pen) {
     const timber = tone(W.timber),
       [w, z0, z1] = [0.5, -0.15, 0.05];
@@ -238,11 +248,12 @@ export function createCuyTown(ctx: TownContext) {
     });
     under(p, [[-(w + 0.1) / 2, 0.31, z1 + 0.03], [(w + 0.1) / 2, 0.31, z1 + 0.03], [(w + 0.1) / 2, 0.38, z0 - 0.03], [-(w + 0.1) / 2, 0.38, z0 - 0.03]], tone(W.cream, 0.6));
     underside(p, -w / 2 - 0.03, w / 2 + 0.03, 0.085, -0.1, 0.19, tone(W.timberDark, 0.6));
-    for (const [x, hex] of [[-0.12, W.leaf], [0.12, W.mustard]] as const) {
-      const b = p.at(x, 0.135, 0.07);
-      turned(b, [[0.06, 0], [0.088, 0.055], [0.07, 0.055]], 7, tone(W.straw, 0.8));
-      cloth(b, 4, 4, (u, v) => [(u - 0.5) * 0.15, 0.045 + 0.06 * Math.sin(PI * u) * Math.sin(PI * v) * (0.75 + 0.5 * hash(Math.round(u * 4) * 3 + Math.round(v * 4) * 7 + x)), (0.5 - v) * 0.15], (u, v) => tone(hex, 0.82 + 0.34 * hash(Math.round(u * 4) * 5 + Math.round(v * 4) * 3 + x)));
-    }
+    const [greens, heap] = [-0.12, 0.12].map((x) => p.at(x, 0.135, 0.07));
+    for (const b of [greens, heap]) turned(b, [[0.06, 0], [0.088, 0.055], [0.07, 0.055]], 7, tone(W.straw, 0.8));
+    cloth(greens, 4, 4, (u, v) => [(u - 0.5) * 0.15, 0.045 + 0.06 * Math.sin(PI * u) * Math.sin(PI * v) * (0.75 + 0.5 * hash(Math.round(u * 4) * 3 + Math.round(v * 4) * 7 - 0.12)), (0.5 - v) * 0.15], (u, v) => tone(W.leaf, 0.82 + 0.34 * hash(Math.round(u * 4) * 5 + Math.round(v * 4) * 3 - 0.12)));
+    turned(heap, [[0.07, 0.055], [0, 0.03]], 7, tone(W.strawRoot, 0.7));
+    for (const [[x, y, z], turn, tip, k, hex] of POTATOES)
+      loaf(heap.at(x, y, z, turn, tip), 6, ([[-0.044, 0, 0, 0], [-0.029, 0.026, 0.023, 0.002], [0.007, 0.032, 0.028, 0.003], [0.034, 0.02, 0.018, -0.001], [0.043, 0, 0, -0.003]] as const).map(([d, w, h, up]) => [d * k, w * k, h * k, up * k] as const), (_i, up) => tone(hex, 0.86 + 0.2 * up));
   }
 
   /** The whole town into g: its masonry one mesh, its straw and boards one of timber's grain. */

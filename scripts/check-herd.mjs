@@ -20,6 +20,7 @@ import * as T from 'three';
 // - on the island as it is drawn (its meshes, read back from the town): every paw on the ground, the bridge
 //   and the ramp included, and nothing in their way; those that stay on the ground too, and clear of what
 //   stands by them; the alpacas of an alpaca's size, each hoof on the slope under it, no two coats alike;
+//   and no clay jar that seems to stand on a cuy's head, from the file's camera or a Rotate stop;
 // - as the town batches them: a paw that is down stays where it is; no part of a cuy jumps; the four that
 //   move a little by themselves do;
 // - held (Pause) they are at rest within 0.8 s and never move until let go, raising the frame's `moved` while
@@ -40,10 +41,10 @@ const load = (name, copy = '') => import(pathToFileURL(path.join(output, name + 
 const H = await load('cuy-herd'),
   A = await load('cuy-animals'),
   C = await load('cuy-plan'),
-  { angleDiff } = await load('town-plan'),
+  { angleDiff, chapterBearings } = await load('town-plan'),
   { animationFrame } = await load('town-shared'),
   { createCityMaterials } = await load('city-materials'),
-  { buildCityModel } = await load('city-scene'),
+  { buildCityModel, TOWN_PITCH } = await load('city-scene'),
   // The keeper's day; and a shorter one, that they would fit as well.
   times = (await load('cuy-figure')).MATIAS_DAY,
   shorter = { feed: [0, 30], play: [92, 130], period: 160 };
@@ -513,6 +514,65 @@ function nearest(p, far, top, alsoThem = false) {
   coats.sort((a, b) => a - b);
   assert(coats.every((c, i) => !i || c > 1.5 * coats[i - 1]), `Two of the alpacas have the same coat (${coats.map(f3).join(', ')} bright).`);
   said.push(`three alpacas of three coats, ${withers.map(f3).join(', ')} at the withers, their hooves within ${f3(worst[0])} of the ground`);
+}
+
+/* ---- no jar on a cuy's head: the queue's camera, the file's own way, saw one stand there like a hat ---- */
+{
+  const g = new T.Group(),
+    steps = (await load('cuy-town')).createCuyTown({ library, material: library.material, season: 'summer' }).cuyTownSteps(g);
+  while (!steps.next().done);
+  // The town's jars: the pieces of its masonry (corners in one place are one) as high as a jar and as wide.
+  const { index, attributes } = g.getObjectByName('cuy-town').geometry,
+    at = (i) => new T.Vector3().fromBufferAttribute(attributes.position, i),
+    of = new Map(),
+    root = (key) => {
+      while (of.get(key) !== key) key = of.get(key);
+      return key;
+    },
+    pieces = new Map();
+  for (let i = 0; i < index.count; i += 3) {
+    const keys = [0, 1, 2].map((k) => at(index.getX(i + k)).toArray().map((n) => Math.round(n * 1e4)).join());
+    for (const key of keys) if (!of.has(key)) of.set(key, key);
+    for (const key of keys) of.set(root(key), root(keys[0]));
+  }
+  for (const key of of.keys()) pieces.set(root(key), (pieces.get(root(key)) ?? new T.Box3()).expandByPoint(new T.Vector3(...key.split(',').map((n) => n / 1e4))));
+  const jars = [...pieces.values()].filter((b) => abs(b.max.y - b.min.y - 0.145) < 0.004 && [b.max.x - b.min.x, b.max.z - b.min.z].every((w) => w > 0.09 && w < 0.125)),
+    corners = (o, name) => {
+      const list = [];
+      o.updateMatrixWorld(true);
+      o.traverse((m) => m.isMesh && list.push(...Array.from({ length: m.geometry.attributes.position.count }, (_, i) => new T.Vector3().fromBufferAttribute(m.geometry.attributes.position, i).applyMatrix4(m.matrixWorld))));
+      return { name, list };
+    },
+    // Those that stay, and each of the eight wherever it rests for two seconds or more, halfway through that.
+    resting = own.group.children.filter((o) => o.name === 'cuy').map((o) => corners(o, 'one that stays')),
+    from = times.feed[0];
+  for (const [k, acts] of D.acts.entries()) {
+    const e = own.animated.find((q) => q.object.name === `cuy-herd-${k}`);
+    for (const a of acts.filter((q) => q.kind !== 'go' && q.t1 - q.t0 >= 2)) {
+      e.update(from + (a.t0 + a.t1) / 2, 0, 0);
+      resting.push(corners(e.object, `cuy ${k} from ${a.t0.toFixed(1)} s`));
+    }
+    e.update(from, 0, 0);
+  }
+  let near = Infinity;
+  for (let stop = 0; stop < 4; stop++) {
+    const b = chapterBearings['cuy-island'] + (stop * Math.PI) / 2,
+      across = new T.Vector3(cos(b), 0, -sin(b)),
+      up = new T.Vector3(-sin(b) * sin(TOWN_PITCH), cos(TOWN_PITCH), -cos(b) * sin(TOWN_PITCH)),
+      toward = new T.Vector3().crossVectors(across, up);
+    for (const jar of jars) {
+      const mid = jar.getCenter(new T.Vector3()),
+        [foot, neck] = [jar.min.y, jar.max.y].map((y, i) => new T.Vector3(mid.x, y, mid.z).dot(up) + (i ? 0.038 : -0.03) * sin(TOWN_PITCH));
+      for (const { name, list } of resting) {
+        if (max(...list.map((p) => p.dot(toward))) < mid.dot(toward)) continue;
+        const top = max(-Infinity, ...list.filter((p) => abs(p.dot(across) - mid.dot(across)) < 0.05).map((p) => p.dot(up)));
+        if (top < neck) near = min(near, foot - top);
+        assert(top < foot - 0.05 || top > neck, `From ${stop ? `Rotate stop ${stop}` : 'the file’s camera'} the jar at ${mid.x.toFixed(2)}, ${mid.z.toFixed(2)} stands on ${name}, ${f3(top - foot)} of it hidden.`);
+      }
+    }
+  }
+  assert(jars.length >= 3 && resting.length > 20, `The town has ${jars.length} jars, and ${resting.length} places where a cuy rests.`);
+  said.push(`none of the town's ${jars.length} jars on the head of a cuy that rests there, from the file's camera or a Rotate stop (${f3(near)} over the nearest)`);
 }
 
 /* ---- as the town batches them, frame by frame ---- */
