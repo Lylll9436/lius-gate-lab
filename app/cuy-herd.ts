@@ -11,11 +11,13 @@ import { finish, hash, type Steps, type TownContext } from './town-shared';
  * The cuys' day on the zoo island. Eight of them live by their keeper's: noses in the greens while he
  * feeds them on their day meadow; about it on their own when he has gone; home over their bridge in a
  * line when he sits down to play, and each to its own house, where they listen; and back over the bridge
- * before he comes to feed them again. The rest of the town (cuy-zoo.ts) stays where it is.
+ * to be fed again. The rest of the town (STAYING) stays where it is.
  *
  * It is a day as the figures' are (figure-rig.ts): acts laid down one after another, a pure function of
- * town time, held by the rig's own clock (Pause; reduced motion). At its start (his feeding's) all eight
- * stand round him, still.
+ * town time, held by the rig's own clock (Pause; reduced motion). At its start, time 0, he has just knelt
+ * down with the greens: the first of them are at his feet and the others come over the bridge to him in one
+ * close file. That moment is the zoo's still too (reduced motion; the island's first picture): then they
+ * stand there as they were walking, every paw down.
  *
  * None skates. A way is laid down once as a track (where the body is and how it is turned, all along it),
  * and the feet are put on it: two and two crosswise, as a trotting animal's, each standing where it was
@@ -55,7 +57,7 @@ export function herdFloor(): (x: number, z: number) => number {
       if (d < near) [near, at] = [d, past + v];
       past += l;
     }
-    const on = near < half + 0.05 ? smooth(at, -0.1, 0.04) * (1 - smooth(at, long - 0.04, long + 0.1)) : 0,
+    const on = near < half + 0.05 ? smooth(at, -0.1, 0.06) * (1 - smooth(at, long - 0.06, long + 0.1)) : 0,
       deck = on ? C.cuyDeck(min(1, max(0, at / long))) : 0;
     if (on === 1) return deck;
     let y = groundAt(x, z);
@@ -241,7 +243,7 @@ export const HERD: readonly Cuy[] = [
 /** Where the greens are held out to them, ahead of him. */
 const GREENS: Near = [0.2, 0];
 
-/** How they go: about the meadow, and home in a line, one `apart` seconds behind another. */
+/** How they go: about the meadow, and over the bridge in a line, one `apart` seconds behind another. */
 export const HERD_GAIT: { amble: DayGait; trot: DayGait; apart: number } = {
   amble: { speed: 0.36, stride: 0.23, ease: 0.45, turn: 0.5, minTurn: 0.4 },
   trot: { speed: 0.66, stride: 0.3, ease: 0.5, turn: 0.5, minTurn: 0.4 },
@@ -293,16 +295,24 @@ const TOWN_DAY: readonly Doing[] = [
 /* ------------------------------------------------------------------ */
 /** The keeper's day as the herd needs it: when he feeds them and when he plays to them, and his day's length (seconds). */
 export type HerdTimes = { readonly feed: readonly [number, number]; readonly play: readonly [number, number]; readonly period: number };
-/** How the herd fits his day: `up`, how long after he sits down to play they set off; `after`, how long after he stops they come back, if there is time; `ready`, how long before he feeds them the last is in its place. */
-export const HERD_FIT = { up: 1.0, after: 5, ready: 7 };
+/**
+ * How the herd fits his day: `up`, how long after he sits down to play they set off for home. They come back in two
+ * parties: the `first` so many of them are in their places `ahead` seconds before he kneels to feed them, waiting for
+ * him as he comes on to the meadow; the others are on the bridge as he does, the middle one at the middle of it.
+ * None keeps quite in step: a cuy is up to `loose` seconds before its turn or behind it, and as they come over the
+ * boards each strays up to `stray` from side to side.
+ */
+export const HERD_FIT = { up: 1.0, first: 3, ahead: 4.4, loose: 0.09, stray: 0.03 };
 type Mood = 'feed' | 'graze' | 'home' | 'wait';
 type Act = { t0: number; t1: number } & ({ kind: 'stay'; at: Stand; mood: Mood } | { kind: 'go'; track: Track; gait: DayGait; strides: number } | { kind: 'hop'; at: Stand; to: number });
 /** A cuy at a moment: its middle (`y` its height, a hop's lift in it), the way it faces, how its body is pitched, rolled and squashed, and its four paws' places on the island. */
 export type CuyMoment = { x: number; y: number; z: number; heading: number; pitch: number; roll: number; squash: number; feet: number[] };
 export type HerdDay = {
   period: number;
-  /** Each cuy's acts, their times from the start of his feeding. */
+  /** Each cuy's acts, one after another round the day, from when it comes to its place by him until it does again; their times from the start of his feeding (the first may have begun before it). */
   acts: Act[][];
+  /** What a cuy is doing at a time of the town's, and that time as its acts count it. */
+  act: (k: number, time: number) => { act: Act; t: number };
   floor: (x: number, z: number) => number;
   day: (k: number, time: number) => CuyMoment;
   still: (k: number, time: number) => CuyMoment;
@@ -354,12 +364,36 @@ export function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
     // Straight on to the bridge from the meadow, and straight off it into the square.
     over: XZ[] = [on(bridge[1], bridge[0], 0.32), ...bridge, on(bridge[2], bridge[3], 0.06)];
 
-  const acts: Act[][] = HERD.map(() => []),
-    fedAt = HERD.map((c) => onMeadow(c.feed, c.scale)),
+  const fedAt = HERD.map((c) => onMeadow(c.feed, c.scale)),
     homeAt = HERD.map((c) => inTown(c.home, c.scale)),
+    { trot, apart } = HERD_GAIT,
+    seconds = (q: number) => q / trot.speed + trot.ease / 2;
+  yield;
+
+  // Over the bridge to be fed (their ways first: a cuy's day runs from when it comes to its place by him to when it does again).
+  const back: { track: Track; first: number; whole: number }[] = [];
+  for (const [k, c] of HERD.entries()) {
+    const track = wayOf(homeAt[k], fedAt[k], [...c.to.map(fromSquare).reverse(), ...[...over].reverse(), ...c.by.map(byHim)], c.scale, HERD_FIT.stray, c.seed, floorAt);
+    back.push({ track, first: seconds(passes(track, bridge[3])), whole: walkTiming(track.q, trot).seconds });
+    yield;
+  }
+  const last = HERD.length - 1,
+    // When each comes on to the bridge, from the start of his feeding: the last to go home the first to come, a party at a time.
+    comes = back.map((_, k) => {
+      const early = last - k < HERD_FIT.first,
+        order = early ? last - k : last - HERD_FIT.first - k,
+        loose = 2 * HERD_FIT.loose * (hash(HERD[k].seed * 1.7 + 4) - 0.5);
+      if (!early) return (order - (last - HERD_FIT.first) / 2) * apart + loose - C.lengthOf(C.cuyLine) / 2 / trot.speed;
+      const party = back.slice(-HERD_FIT.first);
+      return order * apart + loose - HERD_FIT.ahead - max(...party.map((w, i) => w.whole - w.first + (HERD_FIT.first - 1 - i) * apart));
+    }),
+    there = back.map((w, k) => comes[k] + w.whole - w.first),
+    leaves = back.map((w, k) => period + comes[k] - w.first);
+
+  const acts: Act[][] = HERD.map(() => []),
     at = [...fedAt],
-    until = HERD.map(() => 0);
-  let mood: Mood = 'feed';
+    until = [...there];
+  let mood: Mood = 'wait';
   const add = (k: number, seconds: number, act: { kind: Act['kind'] } & Record<string, unknown>) => {
       acts[k].push({ ...act, t0: until[k], t1: until[k] + seconds } as unknown as Act);
       until[k] += seconds;
@@ -397,7 +431,9 @@ export function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
       }
     };
 
-  // Fed, and then about the meadow by themselves.
+  // Waiting for him; fed, and then about the meadow by themselves.
+  for (const k of HERD.keys()) rest(k, 0.6);
+  mood = 'feed';
   for (const k of HERD.keys()) rest(k, fed);
   mood = 'graze';
   const settled = fed + 14,
@@ -408,9 +444,7 @@ export function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
   }
 
   // Home in a line: each sets off so that it comes to the bridge in its turn.
-  const { trot, apart } = HERD_GAIT,
-    foot = over[0],
-    seconds = (q: number) => q / trot.speed + trot.ease / 2;
+  const foot = over[0];
   const homeward: { track: Track; to: Stand; first: number }[] = [];
   for (const [k, c] of HERD.entries()) {
     const track = way(k, homeAt[k], [...over, ...c.to.map(fromSquare)], 0.016);
@@ -421,70 +455,63 @@ export function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
   homeward.forEach((w, k) => go(k, max(until[k], off + k * apart - w.first), w.track, trot, w.to));
   mood = 'home';
 
-  // Back over the bridge in time to be fed, the last to come home the first to go.
-  const back: { track: Track; to: Stand; first: number; whole: number }[] = [];
-  for (const [k, c] of HERD.entries()) {
-    const track = way(k, fedAt[k], [...c.to.map(fromSquare).reverse(), ...[...over].reverse(), ...c.by.map(byHim)], 0.016);
-    back.push({ track, to: fedAt[k], first: seconds(passes(track, bridge[3])), whole: walkTiming(track.q, trot).seconds });
-    yield;
-  }
-  const turn = (k: number) => (HERD.length - 1 - k) * apart,
-    latest = min(...back.map((w, k) => period - HERD_FIT.ready - (w.whole - w.first) - turn(k))),
-    soonest = max(...back.map((w, k) => until[k] + 1.5 + w.first - turn(k))),
-    comes = max(soonest, min(latest, played + HERD_FIT.after + max(...back.map((w, k) => w.first - turn(k))))),
-    leaves = back.map((w, k) => comes + turn(k) - w.first),
-    [home, away] = [max(...until), min(...leaves)];
-  // (At home meanwhile, what there is time for: they end it as they began, so each leaves as it came.)
+  // (At home, what there is time for: they end it as they began, so each leaves as it came.)
+  const [home, away] = [max(...until), min(...leaves)];
   for (const d of TOWN_DAY) if (mix(home, away, d.share ?? 0) + 5 < leaves[d.k]) does(d, mix(home, away, d.share ?? 0));
-  back.forEach((w, k) => go(k, leaves[k], w.track, trot, w.to));
-  mood = 'wait';
-  for (const k of HERD.keys()) rest(k, period);
+  back.forEach((w, k) => go(k, leaves[k], w.track, trot, fedAt[k]));
   yield;
 
-  const into = (time: number) => (((time - feed[0]) % period) + period) % period,
-    actAt = (k: number, t: number) => acts[k].find((a) => t < a.t1) ?? acts[k][acts[k].length - 1];
+  const act = (k: number, time: number) => {
+    const from = there[k],
+      t = from + ((((time - feed[0] - from) % period) + period) % period);
+    return { act: acts[k].find((a) => t < a.t1) ?? acts[k][acts[k].length - 1], t };
+  };
   /** A cuy at `time` of the town's (pure: the same time always gives the same answer). */
   const day = (k: number, time: number): CuyMoment => {
-    const t = into(time),
-      act = actAt(k, t),
-      c = HERD[k],
-      size = c.scale,
-      since = t - act.t0;
-    if (act.kind === 'stay') return nodded(act.at, resting(act.mood, k, since) * smooth(since, 0, 0.5) * smooth(act.t1 - t, 0, 0.5), size);
-    if (act.kind === 'hop') return hopping(act.at, act.to, since / (act.t1 - act.t0), size);
-    // On its way: `x` strides into it, and how much of a trot it is at.
-    const { track, gait, strides: n } = act,
-      { along, pace } = walkProgress(track.q, since, gait),
-      x = (along / track.q) * n,
-      go = min(1, pace / 0.6),
-      s = onTrack(track, along),
-      feet = Array.from({ length: 12 }, () => 0);
-    for (let f = 0; f < 4; f++) {
-      // Right fore with left hind, and left fore with right hind half a stride later: up for half of each stride, on to where the body will stand over it.
-      const late = f === 1 || f === 2 ? 0.5 : 0,
-        swing = min(n - late, max(late, round(x - late) + late)),
-        [a, b] = [max(0, swing - 0.25), min(n, swing + 0.25)],
-        u = min(1, max(0, (x - a) / (b - a))),
-        put = (m: number) => onTrack(track, (min(n, max(0, m)) / n) * track.q);
-      pawAt(put(swing - 0.5), f, size, feet);
-      if (u > 0) pawAt(put(swing + 0.5), f, size, feet, smooth(u, 0, 1));
-      feet[f * 3 + 1] += 0.026 * size * go ** 0.5 * sin(PI * u);
-    }
-    const beat = cos(2 * TAU * x),
-      m = nodded(s, 0.022 * go * sin(2 * TAU * x + 0.7), size, feet);
-    m.y += c.bob * size * go * (0.5 - 0.5 * beat);
-    m.roll = c.rock * go * sin(TAU * x);
-    m.squash = 1 - 0.028 * go * beat;
-    return m;
+    const { act: a, t } = act(k, time),
+      size = HERD[k].scale,
+      since = t - a.t0;
+    if (a.kind === 'go') return going(a, since, HERD[k]);
+    if (a.kind === 'hop') return hopping(a.at, a.to, since / (a.t1 - a.t0), size);
+    return nodded(a.at, resting(a.mood, k, since) * smooth(since, 0, 0.5) * smooth(a.t1 - t, 0, 0.5), size);
   };
-  /** The still pose it settles into if its day is held at `time`: where it is, on its four feet. */
+  /** The still pose it settles into if its day is held at `time`: where it is on its four feet, its head as it was; on its way, stopped in its stride, looking a little to one side. */
   const still = (k: number, time: number): CuyMoment => {
-    const t = into(time),
-      act = actAt(k, t),
-      s = act.kind === 'go' ? onTrack(act.track, walkProgress(act.track.q, t - act.t0, act.gait).along) : act.at;
-    return nodded(act.kind === 'hop' && t - act.t0 > HOP.long / 2 ? { ...s, h: act.to } : s, 0, HERD[k].scale);
+    const { act: a, t } = act(k, time);
+    if (a.kind === 'stay') return day(k, time);
+    if (a.kind === 'hop') return nodded(t - a.t0 > HOP.long / 2 ? { ...a.at, h: a.to } : a.at, 0, HERD[k].scale);
+    const m = going(a, t - a.t0, HERD[k], true),
+      look = (n: number) => hash(HERD[k].seed * 3.7 + n) - 0.5;
+    return { ...m, heading: m.heading + 0.42 * look(1.3), pitch: m.pitch + 0.16 * look(5.1) };
   };
-  return { period, acts, floor: floorAt, day, still };
+  return { period, acts, act, floor: floorAt, day, still };
+}
+/** A cuy on its way, `since` seconds into it; `stopped`, as it stands if it is held there: at the nearest place, or almost, where its stride has all four paws down, one pair before it and one behind. */
+function going({ track, gait, strides: n }: Act & { kind: 'go' }, since: number, { scale: size, bob, rock }: Cuy, stopped = false): CuyMoment {
+  // `x` strides into it, and how much of a trot it is at.
+  const { along, pace } = walkProgress(track.q, since, gait),
+    been = (along / track.q) * n,
+    stood = round(2 * been - 0.5) / 2 + 0.25,
+    x = stopped ? min(n, max(0, stood + min(0.1, max(-0.1, been - stood)))) : been,
+    go = stopped ? 0 : min(1, pace / 0.6),
+    put = (m: number) => onTrack(track, (min(n, max(0, m)) / n) * track.q),
+    feet = Array.from({ length: 12 }, () => 0);
+  for (let f = 0; f < 4; f++) {
+    // Right fore with left hind, and left fore with right hind half a stride later: up for half of each stride, on to where the body will stand over it.
+    const late = f === 1 || f === 2 ? 0.5 : 0,
+      swing = min(n - late, max(late, round(x - late) + late)),
+      [a, b] = [max(0, swing - 0.25), min(n, swing + 0.25)],
+      u = min(1, max(0, (x - a) / (b - a)));
+    pawAt(put(swing - 0.5), f, size, feet);
+    if (u > 0) pawAt(put(swing + 0.5), f, size, feet, smooth(u, 0, 1));
+    feet[f * 3 + 1] += 0.026 * size * go ** 0.5 * sin(PI * u);
+  }
+  const beat = cos(2 * TAU * x),
+    m = nodded(put(x), 0.022 * go * sin(2 * TAU * x + 0.7), size, feet);
+  m.y += bob * size * go * (0.5 - 0.5 * beat);
+  m.roll = rock * go * sin(TAU * x);
+  m.squash = 1 - 0.028 * go * beat;
+  return m;
 }
 /** How its body nods as it stays somewhere: nibbling in bursts with its head down, looking up between them; at home, up and listening. */
 function resting(mood: Mood, k: number, t: number) {
@@ -494,7 +521,8 @@ function resting(mood: Mood, k: number, t: number) {
     nibble = 0.5 - 0.5 * cos(TAU * 2.4 * t);
   if (mood === 'feed') return busy * (0.03 + 0.035 * nibble) - (1 - busy) * 0.035;
   if (mood === 'graze') return busy * (0.095 + 0.03 * nibble) - (1 - busy) * 0.02;
-  return -0.05 * busy;
+  // (Waiting for him, one with its nose higher than another.)
+  return (mood === 'wait' ? -0.02 - 0.07 * hash(k * 7 + 3) : -0.05) * busy;
 }
 /** A hop of joy, `u` of the way through: down, up and round with a twist, its haunches kicking after its shoulders, and down again facing `to`. */
 function hopping(s: Stand, to: number, u: number, size: number): CuyMoment {

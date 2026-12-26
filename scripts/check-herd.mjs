@@ -9,9 +9,11 @@ import * as T from 'three';
 // they do), held to the island as it is built:
 // - their weight: 18,000 triangles and 16 meshes at most, each of the eight cuys that go about one mesh;
 //   built in steps, none longer than 8 ms;
-// - the eight's day: pure and periodic, the still pose of his feeding at its start; all eight round the keeper
-//   as long as he feeds them; over their bridge in a line when he sits down to play, and home until he stops
-//   (or as long as there is time for); back over it the other way round, and in their places before he is;
+// - the eight's day: pure and periodic; over their bridge in a line when he sits down to play, and home until
+//   he stops; back over it the other way round; all eight round him by the twelfth second he feeds them, until
+//   he has done;
+// - his day's start, which is the zoo's still too: two or three at his feet, and the others on the bridge in one
+//   close file, no two of the eight alike;
 // - their motion, a sixtieth of a second at a time, the day round: how fast they go and turn, and no jump in
 //   how a body is held; on their way two paws or more always down, and none farther from its body than it goes;
 // - no two of them overlap, nor one of them and one of the ten that stay;
@@ -42,9 +44,9 @@ const H = await load('cuy-herd'),
   { animationFrame } = await load('town-shared'),
   { createCityMaterials } = await load('city-materials'),
   { buildCityModel } = await load('city-scene'),
-  // The keeper's day, and the one the herd was worked out on (cuy-zoo's animals takes it when it is given none).
-  worked = { feed: [0, 34], play: [104, 146], period: 160 },
-  times = names.includes('cuy-figure') ? (await load('cuy-figure')).MATIAS_DAY : worked;
+  // The keeper's day; and a shorter one, that they would fit as well.
+  times = (await load('cuy-figure')).MATIAS_DAY,
+  shorter = { feed: [0, 30], play: [92, 130], period: 160 };
 const { abs, cos, hypot, max, min, sin } = Math,
   frame = 1 / 60,
   f3 = (v) => v.toFixed(3),
@@ -148,7 +150,21 @@ const ROUND = [
     return least;
   },
   sizes = H.HERD.map((c) => c.scale),
-  K = C.KEEPER.feed;
+  K = C.KEEPER.feed,
+  bridgeLong = C.lengthOf(C.cuyLine),
+  /** How far along the cuys' bridge a place is, from its end on the meadow, and how far off its middle. */
+  along = ({ x, z }) => {
+    let [off, at, past] = [Infinity, 0, 0];
+    C.cuyLine.slice(1).forEach((b, i) => {
+      const a = C.cuyLine[i],
+        l = hypot(b[0] - a[0], b[1] - a[1]),
+        u = min(l, max(0, ((x - a[0]) * (b[0] - a[0]) + (z - a[1]) * (b[1] - a[1])) / l)),
+        d = hypot(x - a[0] - ((b[0] - a[0]) * u) / l, z - a[1] - ((b[1] - a[1]) * u) / l);
+      if (d < off) [off, at] = [d, past + u];
+      past += l;
+    });
+    return { at, off };
+  };
 /** Those that stay, as they are built, on the ground (`standing`; the macaws are on the aviary's perches), and which of them are batched with the island (`staying`: the ten cuys the last). */
 const standing = own.group.children.filter((o) => o.position.x < 30 && !o.name.startsWith('cuy-herd') && !own.animated.some((e) => o.children.includes(e.object))),
   staying = standing.filter((o) => !own.animated.some((e) => e.object === o)),
@@ -159,7 +175,7 @@ const standing = own.group.children.filter((o) => o.position.x < 30 && !o.name.s
   });
 
 /* ---- the eight's day, as numbers ---- */
-for (const [of, day] of [['the keeper’s day', times], ...(times === worked ? [] : [['the day it was worked out on', worked]])]) {
+for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorter]]) {
   const D = H.herdDay(day),
     P = day.period,
     from = day.feed[0],
@@ -169,27 +185,55 @@ for (const [of, day] of [['the keeper’s day', times], ...(times === worked ? [
     when = (k, t) => `cuy ${k} at ${f3(t)} s`;
   // Its acts, one after another round the day; the same whenever it is asked, and a day on.
   D.acts.forEach((acts, k) => {
-    acts.forEach((a, i) => assert(abs(a.t0 - (i ? acts[i - 1].t1 : 0)) < 1e-6 && a.t1 > a.t0, `On ${of} cuy ${k}'s day has a gap at ${f3(a.t0)} s.`));
-    assert(abs(acts.at(-1).t1 - P) < 1e-6, `On ${of} cuy ${k}'s day ends at ${f3(acts.at(-1).t1)} s, not ${P}.`);
+    acts.forEach((a, i) => assert((!i || abs(a.t0 - acts[i - 1].t1) < 1e-6) && a.t1 > a.t0, `On ${of} cuy ${k}'s day has a gap at ${f3(a.t0)} s.`));
+    assert(abs(acts.at(-1).t1 - acts[0].t0 - P) < 1e-6, `On ${of} cuy ${k}'s day is ${f3(acts.at(-1).t1 - acts[0].t0)} s long, not ${P}.`);
     for (let t = 0.31; t < P; t += 5.7) {
       const then = D.day(k, from + t);
       assert(apart(then, D.day(k, from + t)) === 0, `On ${of} ${when(k, t)} is not the same twice.`);
       assert(apart(then, D.day(k, from + t + P)) < 1e-6, `On ${of} ${when(k, t)} is elsewhere a day on.`);
     }
-    assert(apart(D.day(k, from), D.still(k, from)) === 0, `On ${of} cuy ${k} is not still at its start.`);
   });
-  // With him while he feeds them; home, all of them, for his playing; back in their places before he is.
+  // As he kneels down to feed them, held there too: two or three at his feet, the others one behind another on the bridge.
+  for (const as of ['day', 'still']) {
+    const now = H.HERD.map((_, k) => D[as](k, from)),
+      far = now.map((m) => hypot(m.x - K.at[0], m.z - K.at[1])),
+      here = far.filter((d) => d < 1.35).length,
+      file = now.filter((_, k) => far[k] >= 1.35).map((m) => along(m)).sort((a, b) => a.at - b.at),
+      gaps = file.slice(1).map((p, i) => p.at - file[i].at),
+      at = `On ${of}, as he kneels down${as === 'still' ? ' and they are held' : ''},`;
+    assert(here === 2 || here === 3, `${at} ${here} of the eight are at his feet, not two or three.`);
+    assert(file.every((p) => p.off <= C.CUY_BRIDGE.half - 0.12 && p.at > 0.3 && p.at < bridgeLong - 0.3), `${at} one of the others is not on the boards of their bridge (${file.map((p) => `${f3(p.at)}, ${f3(p.off)} off its middle`).join('; ')}).`);
+    assert(min(...gaps) >= 0.44 && max(...gaps) <= 0.85 && max(...gaps) - min(...gaps) >= 0.04, `${at} those on the bridge are not one close file, a little uneven (${gaps.map(f3).join(', ')} apart).`);
+    if (as === 'day') continue;
+    // Standing, every paw down; on the bridge in the middle of a stride; and no two of them alike.
+    const own = now.map((m, k) => {
+      const [s, c] = [sin(m.heading), cos(m.heading)];
+      return [m.pitch, ...[0, 3, 6, 9].flatMap((i) => [(m.feet[i] - m.x) * c - (m.feet[i + 2] - m.z) * s, (m.feet[i] - m.x) * s + (m.feet[i + 2] - m.z) * c].map((v, j) => v / sizes[k] - H.PAWS[i / 3][j]))];
+    });
+    now.forEach((m, k) => {
+      for (const i of [0, 3, 6, 9]) assert(abs(m.feet[i + 1] - D.floor(m.feet[i], m.feet[i + 2])) <= 0.012, `${at} cuy ${k} has a paw ${f3(m.feet[i + 1] - D.floor(m.feet[i], m.feet[i + 2]))} off the floor.`);
+      assert(far[k] < 1.35 || max(...own[k].slice(1).map(abs)) > 0.045, `${at} cuy ${k} is not in its stride: it stands square.`);
+      for (let j = 0; j < k; j++) {
+        const off = max(...own[k].map((v, i) => abs(v - own[j][i])), abs(angleDiff(m.heading, now[j].heading)) / 6);
+        assert(off > 0.02, `${at} cuys ${j} and ${k} stand alike (${f3(off)} apart in all they do).`);
+        const clear = between(...[m, now[j]].map((n, i) => rounds(n.x, n.y, n.z, n.heading, sizes[i ? j : k])));
+        assert(clear > 0.01, `${at} cuys ${j} and ${k} stand ${f3(clear)} apart.`);
+      }
+    });
+  }
+  // With him while he feeds them; home, all of them, for his playing.
   const walks = D.acts.map((acts) => acts.filter((a) => a.kind === 'go' && a.track.q > 6)),
     home = max(...walks.map(([w]) => w.t1)),
     away = min(...walks.map(([, w]) => w.t0)),
-    back = max(...walks.map(([, w]) => w.t1));
+    back = max(...walks.map(([, w]) => w.t1)) - P;
   assert(walks.every((w) => w.length === 2), `On ${of} the eight do not each go home once and come back once.`);
+  assert(back <= 12, `On ${of} the last is in its place ${f3(back)} s after he begins to feed them.`);
   D.acts.forEach((acts, k) => {
-    assert(acts[0].kind === 'stay' && acts[0].mood === 'feed' && acts[0].t1 >= fed && hypot(acts[0].at.x - K.at[0], acts[0].at.z - K.at[1]) < 1.35, `On ${of} cuy ${k} is not with him all the while he feeds them.`);
+    const until = acts.findIndex((a) => a.t1 >= fed);
+    assert(acts.slice(0, until + 1).every((a) => a.kind === 'stay' && hypot(a.at.x - K.at[0], a.at.z - K.at[1]) < 1.35) && acts[until].mood === 'feed', `On ${of} cuy ${k} is not with him, once it is there, all the while he feeds them.`);
   });
   assert(walks.every(([w]) => w.t0 >= plays) && home <= plays + 24, `On ${of} they are home ${f3(home - plays)} s after he sits down to play.`);
-  assert(away >= played || back > P - H.HERD_FIT.ready - 0.01, `On ${of} the first leaves home ${f3(played - away)} s before he stops playing, and there is time to stay.`);
-  assert(back <= P - 4, `On ${of} the last is in its place ${f3(P - back)} s before he feeds them.`);
+  assert(away >= played, `On ${of} the first leaves home ${f3(played - away)} s before he stops playing.`);
   // In a line over the bridge: past its middle one after another, and the other way round as they come back.
   const mid = [0, 1].map((i) => (C.CUY_BRIDGE.line[1][i] + C.CUY_BRIDGE.line[2][i]) / 2),
     past = [0, 1].map((n) =>
@@ -211,7 +255,7 @@ for (const [of, day] of [['the keeper’s day', times], ...(times === worked ? [
       const t = n * frame,
         now = D.day(k, from + t),
         at = when(k, t),
-        act = D.acts[k].find((a) => t % P < a.t1);
+        { act } = D.act(k, from + t);
       note(most, 'speed', hypot(now.x - was.x, now.z - was.z) / frame, at);
       note(most, 'turn', abs(angleDiff(now.heading, was.heading)) / frame, at);
       note(most, act?.kind === 'hop' ? 'hop' : 'jump', abs(now.y - was.y) + abs(now.pitch - was.pitch) + abs(now.roll - was.roll) + abs(now.squash - was.squash), at);
@@ -253,7 +297,7 @@ for (const [of, day] of [['the keeper’s day', times], ...(times === worked ? [
   }
   assert(close.herd[0] >= 0.01 && close.stay[0] >= 0, `On ${of} two cuys overlap: ${told(close, 'herd')}, one that stays and one that goes ${told(close, 'stay')}.`);
   said.push(
-    `on ${of} (${P.toFixed(1)} s): all home ${(home - plays).toFixed(1)} s after he sits down, the first away again ${away >= played ? `${(away - played).toFixed(1)} s after` : `${(played - away).toFixed(1)} s before`} he stops, the last in its place ${(P - back).toFixed(1)} s before he feeds them; at most ${f3(most.speed[0])} a second, turning ${most.turn[0].toFixed(1)} radians a second; two never nearer than ${f3(close.herd[0])}, or than ${f3(close.stay[0])} to one that stays`,
+    `on ${of} (${P.toFixed(1)} s): all home ${(home - plays).toFixed(1)} s after he sits down, the first away again ${(away - played).toFixed(1)} s after he stops, the last in its place ${back.toFixed(1)} s after he has knelt down to feed them; at most ${f3(most.speed[0])} a second, turning ${most.turn[0].toFixed(1)} radians a second; two never nearer than ${f3(close.herd[0])}, or than ${f3(close.stay[0])} to one that stays`,
   );
 }
 
@@ -385,19 +429,21 @@ function nearest(p, far, top, alsoThem = false) {
   D.acts.forEach((acts, k) => {
     for (const act of acts) {
       const still = act.kind !== 'go';
-      for (let t = act.t0 + 0.02; t < act.t1; t += still ? Infinity : 0.1) {
-        const at = times.feed[0] + t,
-          [m, soon] = [D.day(k, at), D.day(k, at + 0.01)];
+      // (And as they stand when they are held as he kneels down.)
+      for (const t of [...(act === D.act(k, times.feed[0]).act ? [null] : []), ...Array.from({ length: still ? 1 : Math.ceil((act.t1 - act.t0 - 0.02) / 0.1) }, (_, i) => act.t0 + 0.02 + 0.1 * i)]) {
+        const at = times.feed[0] + (t ?? 0),
+          m = t === null ? D.still(k, at) : D.day(k, at),
+          soon = t === null ? m : D.day(k, at + 0.01);
         for (let f = 0; f < 4; f++) {
           const [x, y, z] = m.feet.slice(f * 3, f * 3 + 3);
           if (hypot(soon.feet[f * 3] - x, soon.feet[f * 3 + 1] - y, soon.feet[f * 3 + 2] - z) > 1e-9) continue;
           const d = y - ground(x, z, y + 0.1);
           off.push(abs(d));
-          note(most, d > 0 ? 'over' : 'under', abs(d), `cuy ${k}'s paw at ${f3(t)} s, (${x.toFixed(2)}, ${z.toFixed(2)})`);
+          note(most, d > 0 ? 'over' : 'under', abs(d), `cuy ${k}'s paw at ${f3(t ?? 0)} s, (${x.toFixed(2)}, ${z.toFixed(2)})`);
         }
         for (const [x, z, r, y] of rounds(m.x, m.y, m.z, m.heading, sizes[k])) {
           const near = nearest(v.set(x, y, z), r, -Infinity, true);
-          if (near) note(most, 'touch', r - near.d, `cuy ${k} at ${f3(t)} s, ${near.of.name} at (${near.x.toFixed(2)}, ${near.y.toFixed(2)}, ${near.z.toFixed(2)})`);
+          if (near) note(most, 'touch', r - near.d, `cuy ${k} at ${f3(t ?? 0)} s, ${near.of.name} at (${near.x.toFixed(2)}, ${near.y.toFixed(2)}, ${near.z.toFixed(2)})`);
         }
       }
     }
@@ -481,7 +527,7 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
       }
       if (delta) {
         // (A hop of joy goes off with a kick, and comes down with a bump.)
-        const hop = D.acts[k].some((a) => a.kind === 'hop' && t % P > a.t0 - 2 * frame && t % P < a.t1 + 2 * frame) ? 'hop' : '';
+        const hop = [-2, 2].some((f) => D.act(k, from + t + f * frame).act.kind === 'hop') ? 'hop' : '';
         for (let i = 4; i < 8; i++) {
           note(most, hop + 'body', delta[i].length(), at);
           if (before) note(most, hop + 'pop', delta[i].distanceTo(before[i]), at);
