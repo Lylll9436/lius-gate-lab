@@ -13028,6 +13028,26 @@ let cuyReport = '';
     const pair = [{ x: 0, z: 0, r: [1, 1, 1] }, { x: 1.4, z: 0, r: [0.5, 0.5, 0.5] }];
     assert(couples(list) <= 2 && couples(pair) === 1, `The couple of one big rock and one half its size stands ${couples(list)} times on the cuy island's shore.`);
     for (const q of list) assert([C.costaWalk, C.sierraWalk, C.selvaWalk, C.paving].every((walk) => walk(q.x, q.z) > 0.7 * Math.min(q.r[0], q.r[2])), `A rock stands on a walk of the cuy island's at ${q.x.toFixed(2)}, ${q.z.toFixed(2)}.`);
+    // Between the outcrops the bar's sand lies open, and there the beach and the pool's own strips lie in one plane: it is
+    // one sand, whichever of them is on top. (The beach was dry right to the pool, and where the one cut through the other
+    // a splinter of it stood in the damp; the string of boulders had lain over it.)
+    {
+      const look = new T.Raycaster(),
+        tone = ({ object, face, barycoord }) => T.Triangle.getInterpolatedAttribute(object.geometry.attributes.color, face.a, face.b, face.c, barycoord, new T.Vector3()).toArray().map((v) => v ** (1 / 2.2));
+      let [looked, worst] = [0, 0];
+      for (let x = -12.5; x < -4.5; x += 0.09)
+        for (let z = 2.5; z < 10.8; z += 0.09) {
+          const d = C.pool(x, z);
+          if (d < 0.06 || d > 1.2 || C.shoreWidth(x, z) > 2.85) continue;
+          look.set(new T.Vector3(x + P.x, 6, z + P.z), new T.Vector3(0, -1, 0));
+          const [a, b] = look.intersectObject(land, true).filter((h) => h.object.material.userData.surfaceKind === 'sand');
+          if (!b || a.point.y - b.point.y > 0.012) continue;
+          looked++;
+          const [p, q] = [tone(a), tone(b)];
+          worst = Math.max(worst, ...p.map((v, k) => Math.abs(v - q[k])));
+        }
+      assert(looked > 100 && worst < 0.09, `The sand by the penguins' pool is of two colours where its two skins meet: ${worst.toFixed(3)} apart (${looked} places).`);
+    }
     cuyReport += `, its ${list.length} rocks (the north shore's in groups of ${g.counts.join(', ')}; the pool's outcrops ${o.long.map((l) => l.toFixed(1)).join(', ')} long, none over ${highest.toFixed(2)})`;
   }
 
