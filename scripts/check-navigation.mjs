@@ -4278,13 +4278,13 @@ const laneD3 = {};
       settle();
       assert(sky.skyShown && island().reach === 0, 'The sky island is hidden in the About chapter, or in view there.');
       // (The tropic island, which no chapter's frame hides, is out of view there and so in the scene.)
-      for (near of [0, 1]) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in the About chapter, or in view there.`);
+      for (near of seas.keys()) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in the About chapter, or in view there.`);
       chapter('people', 1440, true);
       step();
       assert(!sky.skyShown && !pool.mesh.visible, 'Glided into the People chapter from About, where it is out of view, the sky island does not go at once.');
       settle();
       assert(!sky.skyShown, 'The sky island shows in the People chapter.');
-      for (near of [0, 1]) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in the People chapter, or in view there.`);
+      for (near of seas.keys()) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in the People chapter, or in view there.`);
       chapter('airport', 1440, true);
       for (let f = 0, still = 0; f < 1200 && still < 5; f++) {
         const was = sky.skyShown;
@@ -4293,7 +4293,7 @@ const laneD3 = {};
         assert(was || !sky.skyShown || !sky.tween || island().reach <= 1, `The sky island comes back in view at frame ${f} of the glide out of the People chapter.`);
       }
       assert(sky.skyShown && island().reach === 0, 'The sky island does not come back once the glide out of the People chapter has ended, or shows in Departures.');
-      for (near of [0, 1]) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in Departures, or in view there.`);
+      for (near of seas.keys()) assert(sky.tropicShown && tropicIsland().reach === 0, `The ${seas[near].name} is hidden in Departures, or in view there.`);
       chapter('people', 1440, true);
       step();
       sky.cityMode = true;
@@ -4304,7 +4304,7 @@ const laneD3 = {};
       assert(sky.skyShown, 'The sky island is hidden in Inspect.');
       sky.inspect = null;
       // From the opening view, where it is hidden, City mode and Inspect bring the tropic island back at once.
-      for (near of [0, 1]) for (const into of ['City mode', 'Inspect']) {
+      for (near of seas.keys()) for (const into of ['City mode', 'Inspect']) {
         open(1440, 900);
         hero(true);
         settle();
@@ -4328,18 +4328,17 @@ const laneD3 = {};
         open(w, h);
         hero(wide);
         settle();
-        let inView = false,
-          zooIn = false;
+        const inView = seas.map(() => false);
         for (const d of drifts) {
           sky.driftAngle = d;
           step();
           assert(!sky.skyShown && !sky.island.root.visible && !pool.mesh.visible, `The opening view at ${w} x ${h.toFixed(0)}, drifted ${d.toFixed(2)}, shows the sky island or its pool.`);
-          for (near of [0, 1]) assert(!sky.tropicShown && !lands[near].visible, `The opening view at ${w} x ${h.toFixed(0)}, drifted ${d.toFixed(2)}, shows the ${seas[near].name} or its shallows.`);
-          inView ||= tropicIsland(0).reach > 1;
-          zooIn ||= tropicIsland(1).reach > 1;
+          for (near of seas.keys()) assert(!sky.tropicShown && !lands[near].visible, `The opening view at ${w} x ${h.toFixed(0)}, drifted ${d.toFixed(2)}, shows the ${seas[near].name} or its shallows.`);
+          for (const i of seas.keys()) inView[i] ||= tropicIsland(i).reach > 1;
         }
-        if (inView) tropicIn.push(`${w} x ${h.toFixed(0)}`);
-        if (zooIn) (seas[1].nav.hero ??= []).push(`${w} x ${h.toFixed(0)}`);
+        const size = `${w} x ${h.toFixed(0)}`;
+        if (inView[0]) tropicIn.push(size);
+        for (const [i, n] of seas.entries()) if (i && inView[i]) (n.nav.hero ??= []).push(size);
       }
       assert(cut > 0, 'The check no longer finds the opening frame the sky island was cut by.');
       assert(tropicIn.length > 0, 'The check no longer finds an opening frame the tropic island would stand in.');
@@ -4366,7 +4365,7 @@ const laneD3 = {};
         if (f % 30 === 0 && f < 90) run.zoomBy(1 / 1.25);
       });
       assert(sky.skyShown && island().reach > 1, 'Zoomed out three times from the opening view at 1440 x 900, the sky island is not in view.');
-      for (near of [0, 1]) assert(sky.tropicShown && tropicIsland().reach > 1, `Zoomed out three times from the opening view at 1440 x 900, the ${seas[near].name} is not in view.`);
+      for (near of seas.keys()) assert(sky.tropicShown && tropicIsland().reach > 1, `Zoomed out three times from the opening view at 1440 x 900, the ${seas[near].name} is not in view.`);
       open(390, Math.max(320, 0.46 * 844));
       hero(false);
       settle();
@@ -4378,7 +4377,7 @@ const laneD3 = {};
       assert(sky.skyShown, 'Dragged in a phone\'s opening view, the sky island stays hidden.');
       // Dragged toward the tropic island, on a phone (where it stands in the opening frame's bottom
       // left, hidden) and at 1440 x 900 (where it lies just past the frame's foot).
-      for (near of [0, 1]) for (const [w, h, wide] of [[390, Math.max(320, 0.46 * 844), false], [1440, 900, true]]) {
+      for (near of seas.keys()) for (const [w, h, wide] of [[390, Math.max(320, 0.46 * 844), false], [1440, 900, true]]) {
         open(w, h);
         hero(wide);
         settle();
@@ -4395,18 +4394,18 @@ const laneD3 = {};
       sky.camera.updateProjectionMatrix();
       shownInView('The opening view zoomed out by the wheel at 1440 x 900', 30);
       assert(sky.skyShown, 'Zoomed out by the wheel from the opening view, the sky island stays hidden.');
-      for (near of [0, 1]) assert(sky.tropicShown, `Zoomed out by the wheel from the opening view, the ${seas[near].name} stays hidden.`);
+      for (near of seas.keys()) assert(sky.tropicShown, `Zoomed out by the wheel from the opening view, the ${seas[near].name} stays hidden.`);
       open(1440, 900);
       chapter('town-hall', 1440, true);
       settle();
       last(true);
       settle();
       assert(!sky.skyShown, 'The sky island shows in the reading page\'s last shot.');
-      for (near of [0, 1]) assert(!sky.tropicShown && !lands[near].visible, `The ${seas[near].name} shows in the reading page's last shot.`);
+      for (near of seas.keys()) assert(!sky.tropicShown && !lands[near].visible, `The ${seas[near].name} shows in the reading page's last shot.`);
       run.cancel();
       shownInView('The last shot dragged', 30);
       assert(sky.skyShown, 'Dragged, the reading page\'s last shot keeps the sky island hidden.');
-      for (near of [0, 1]) assert(sky.tropicShown, `Dragged, the reading page's last shot keeps the ${seas[near].name} hidden.`);
+      for (near of seas.keys()) assert(sky.tropicShown, `Dragged, the reading page's last shot keeps the ${seas[near].name} hidden.`);
       chapter('town-hall', 1440, true);
       settle();
       last(true);
@@ -4484,7 +4483,7 @@ const laneD3 = {};
           step();
           if (was) tropicWorst.kept++;
         };
-      for (near of [0, 1]) {
+      for (near of seas.keys()) {
       const NAME = seas[near].name;
       for (const [size, w, h, shift, drop, wide] of [...leaving, ['1024 x 1366', 1024, 1366, 492 / 2048, 0, true], ['2560 x 1440', 2560, 1440, 492 / 5120, 0, true], ['3440 x 1440', 3440, 1440, 492 / 6880, 0, true]])
         for (const { into, frameIt } of [
@@ -4539,7 +4538,7 @@ const laneD3 = {};
       // zoom in carries it off: it is never drawn for a moment on the way out; where the zoom in leaves
       // some of it in the frame (a phone's), it shows at once and stays.
       const plus = [];
-      for (near of [0, 1]) for (const [w, h, wide] of [[1280, 720, true], [1440, 900, true], [1920, 1080, true], [390, Math.max(320, 0.46 * 844), false]]) {
+      for (near of seas.keys()) for (const [w, h, wide] of [[1280, 720, true], [1440, 900, true], [1920, 1080, true], [390, Math.max(320, 0.46 * 844), false]]) {
         open(w, h);
         hero(wide);
         settle();
@@ -4677,7 +4676,7 @@ const laneD3 = {};
         assert(run.awaited.size === 0 && !inScene().includes(false) && !pictures.length, 'Dragged on City mode\'s overview, the islands that have landed do not come under the hand.');
         // Under a hand on the opening view as well, though the camera glides under it (the hand took it from
         // the - button's zoom, so the panel's place is measured again); not while the hand holds still.
-        for (near of [0, 1]) {
+        for (near of seas.keys()) {
           begin();
           run.zoomBy(1 / 1.25);
           step();

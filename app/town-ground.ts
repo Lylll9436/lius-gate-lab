@@ -31,6 +31,8 @@ type Point = [number, number, number];
 /** The airport's surf strip (see buildTerrain): its vertices across, inner edge first. */
 export const AIRPORT_FOAM_ROW = 3;
 
+/** The shore's colours that another shore's own banks take from here (the zoo's: its pool, its channels' mouths, its foam). */
+export const SHORE_COLOUR = { lip: '#efd9a4', damp: '#d6ba86', shelf: '#a8d8cf', foam: '#eaf6f2' };
 /**
  * The shore by width out from the outline: a crisp darker turf lip, dry sand, wet sand, the
  * waterline, a pale shelf, the drop. The shelf colours sit under the sea's translucent turquoise
@@ -39,11 +41,11 @@ export const AIRPORT_FOAM_ROW = 3;
 export const SHORE_PROFILE = [
   { width: 0, height: 0, color: '#98b74a' },
   { width: 0.22, height: -0.004, color: palette.lawnEdge },
-  { width: 0.32, height: -0.008, color: '#efd9a4' },
+  { width: 0.32, height: -0.008, color: SHORE_COLOUR.lip },
   { width: 1.9, height: -0.014, color: palette.sand },
-  { width: 2.5, height: -0.02, color: '#d6ba86' },
+  { width: 2.5, height: -0.02, color: SHORE_COLOUR.damp },
   { width: 2.85, height: -0.026, color: palette.sandWet },
-  { width: 3.3, height: -0.05, color: '#a8d8cf' },
+  { width: 3.3, height: -0.05, color: SHORE_COLOUR.shelf },
   { width: 4.6, height: -0.17, color: '#5fb8c8' },
   { width: 7.2, height: -0.48, color: '#2f8fb6' },
 ];
@@ -357,7 +359,7 @@ const FOAM_BANDS = [
     { from: 2.8, to: 3.0, wobble: 0.5, alpha: 0.9 },
     { from: 3.3, to: 3.46, wobble: 0, alpha: 0.45 },
   ],
-  FOAM_COLOUR = new T.Color('#eaf6f2');
+  FOAM_COLOUR = new T.Color(SHORE_COLOUR.foam);
 /**
  * A sea island's tide line and the faint band beyond it, as rows of the foam mesh (positions, RGBA and
  * index into `out`): through its shore stations at the shore profile's widths, wobbling by the way round

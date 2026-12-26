@@ -86,7 +86,7 @@ export { TROPIC_EXTENT, TROPIC_SEEN, type TropicIsland } from './town-tropic';
  *   coast, water, terraces and walks, in its own frame) and its ground, in its own group, `cuyLand`,
  *   with its shallows and its own foam; setShown takes the whole island away and brings it back;
  * - cuy-zoo.ts: all that stands on it: cuy-house.ts (the zoo's house, a model (model 'zoo') whose root
- *   stands at the island's middle), cuy-built.ts (the gate, the bridges, the lamps, the aviary),
+ *   stands at the island's middle), cuy-built.ts (the gate, the bridges, the lamps, the macaws' pergola),
  *   cuy-town.ts (the cuys' town), cuy-plants.ts, cuy-animals.ts with cuy-herd.ts (the cuys' day) and
  *   cuy-figure-look.ts with cuy-figure.ts (Matias Quintana and his day). It is the one part of the town
  *   that comes in a file of its own (fetchZoo);

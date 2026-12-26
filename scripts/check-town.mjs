@@ -745,9 +745,8 @@ city.traverse((o) => {
       assert(Number.isFinite(value), 'Non-finite vertex');
   }
 });
-// (The zoo's own caps are with its island's checks, below. The glass of the lamps that stand still is one
-// mesh, 29 fewer: the cap was 450 before.)
-assert(meshes <= 440, `Static batching regression: ${meshes} meshes`);
+// (The zoo's own caps are with its island's checks, below.)
+assert(meshes < 420, `Static batching regression: ${meshes} meshes`);
 assert(triangles < 900000, `Triangle budget exceeded: ${Math.round(triangles)}`);
 // Every custom program declares the varyings it reads in the fragment stage (one missing drops
 // the mesh). Nothing compiles GLSL in Node, so this checks the patched text.
@@ -4319,23 +4318,27 @@ assert.equal(lowSun(rad(-10)), 0);
   assert(birds.object.children.every((bird) => Math.abs(bird.scale.x - 0.4) < 1e-9), 'The gulls shrink with their presence.');
   birds.dispose();
 }
-// The rain falls over the airport's island too (out past the deck's far edge at -55.2) and over the
-// neighbours on the sea with their shallows (the tropic island's south shore at z 61.2, its shallows to
-// about 64.1; the cuy island's east shore at x 69.3, its shallows to about 72.3): a square of ±74 round
-// the town's centre, as dense as it was over ±50: the scene asks for (148 / 100)² times the streaks.
+// The rain falls over the airport's island too (out past the deck's far edge at -55.2) and over every
+// neighbour on the sea with its shallows (the tropic island's south shore is at z 61.2, the cuy island's
+// east shore at x 69.3): a square round the town's centre, no wider than they ask by more than 3, and as
+// dense as it was over ±50: the scene asks for as many streaks more as it is larger.
 {
   const { createRain } = await load('city-atmosphere'),
+    { SEA_NEIGHBOURS } = await load('city-scene'),
+    { TROPIC_SHALLOWS } = await load('town-ground'),
     rain = createRain(),
     p = rain.object.geometry.getAttribute('position'),
-    streaks = p.count / 2;
+    streaks = p.count / 2,
+    // How far each asks it to reach: its deck's edge, or its waterline and its shallows (as wide round each).
+    asked = [['airport', -(plan.AIRPORT.z - plan.AIRPORT.hd - plan.AIRPORT.armour)], ...SEA_NEIGHBOURS.map((n) => [n.id, Math.max(...n.outline(256).map(({ x, z }) => Math.max(Math.abs(x), Math.abs(z)))) + TROPIC_SHALLOWS.width])];
   let reach = 0;
   for (let i = 0; i < p.count; i++) reach = Math.max(reach, Math.abs(p.getX(i)), Math.abs(p.getZ(i)));
-  const zoo = plan.sites['cuy-island'];
-  assert(reach > 73 && reach <= 74 && reach > -(plan.AIRPORT.z - plan.AIRPORT.hd - plan.AIRPORT.armour) && reach > plan.TROPIC_SPAN.z1 + 3 && reach > zoo.x + zoo.w / 2 + 3, `The rain reaches ${reach.toFixed(1)}, not over the airport and the neighbours on the sea.`);
-  assert(Math.abs(streaks / (2 * 74) ** 2 - 1700 / (2 * 50) ** 2) < 0.002, `The rain is thinner over ±74 (${streaks} streaks).`);
+  for (const [name, far] of asked) assert(reach > far, `The rain reaches ${reach.toFixed(1)}, not over the ${name} (${far.toFixed(1)}).`);
+  assert(reach < Math.max(...asked.map(([, far]) => far)) + 3, `The rain reaches ${reach.toFixed(1)}, further out than any island (${asked.map(([name, far]) => `${name} ${far.toFixed(1)}`).join(', ')}).`);
+  assert(Math.abs(streaks / (2 * reach) ** 2 - 1700 / (2 * 50) ** 2) < 0.002, `The rain is thinner, or denser, over ±${reach.toFixed(0)} (${streaks} streaks).`);
   rain.dispose();
-  const scene = await fs.readFile(path.join(root, 'app/city-scene.ts'), 'utf8');
-  assert(scene.includes('createRain(Math.round((tier === \'low\' ? 900 : 1700) * 2.1904))'), 'The scene\'s rain is no longer (148 / 100)² times as many streaks.');
+  const [, times] = /createRain\(Math\.round\(\(tier === 'low' \? 900 : 1700\) \* ([\d.]+)\)\)/.exec(await fs.readFile(path.join(root, 'app/city-scene.ts'), 'utf8')) ?? [];
+  assert(Math.abs(1700 * times - streaks) < 1, `The scene asks for ${times} times the streaks over ±50, not for createRain's own ${streaks}.`);
 }
 // Manual Day is plain daylight at every hour: never the real sun's golden hour or its warm low
 // light, the key light high. Auto and Night keep the real sun.
@@ -13086,7 +13089,8 @@ let cuyReport = '';
     // 20,500 while its rocks were round): the greens' grass, the sand, the floors' stone and the plaza's
     // paving, which cast nothing, the stone of its walls and rocks, which casts, and its foam. All of it batched with a surface kind,
     // one-sided and opaque, cutting no holes, its shade in its vertices' colours; but the foam, which is
-    // drawn as the shore's is, over the sea, in the shore's foam's own material.
+    // drawn as the shore's is, over the sea, in the shore's foam's own material and white. Where its banks
+    // have the shore's colours they take them from it (SHORE_COLOUR), none typed a second time.
     let triangles = 0;
     const meshes = [];
     land.traverse((o) => o.isMesh && meshes.push(o));
@@ -13100,6 +13104,11 @@ let cuyReport = '';
     }
     assert(meshes.length <= 6 && triangles <= 19600, `The cuy island's ground is ${meshes.length} meshes and ${triangles} triangles.`);
     assert(tide.material === model.land.getObjectByName('tide-foam').material && tide.renderOrder === 3 && !tide.castShadow, 'The cuy island\'s foam is not drawn as the shore\'s is.');
+    const white = (o) => [...o.geometry.attributes.color.array.slice(0, 3)],
+      { SHORE_COLOUR } = await load('town-ground'),
+      laid = await fs.readFile(path.join(root, 'app/cuy-land.ts'), 'utf8');
+    assert.deepEqual(white(tide), white(model.land.getObjectByName('tide-foam')), 'The cuy island\'s foam is another white than the shore\'s.');
+    for (const [name, colour] of Object.entries(SHORE_COLOUR)) assert(laid.includes(`SHORE_COLOUR.${name}`) && !laid.includes(colour), `The cuy island's ground has a colour of its own for the shore's ${name} (${colour}).`);
     // Nothing of it in another ground's batch.
     let strange = 0;
     for (const other of [model.land, model.tropicLand]) each(other, (p) => p.x > span.x0 - 2 && p.x < span.x1 + 2 && p.z > span.z0 - 2 && p.z < span.z1 + 2 && isle.on(p.x, p.z, 2) && strange++);

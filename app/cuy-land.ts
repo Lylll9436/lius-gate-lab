@@ -4,7 +4,7 @@ import * as C from './cuy-plan';
 import type { Field, XZ } from './cuy-plan';
 import { FOREST_SHADE, lomaDrift } from './cuy-planting';
 import { palette, hash, noise2, WATER, type Steps, type TownContext } from './town-shared';
-import { SHORE_PROFILE, addShallowsSteps, shoreHeight, type SeaRing } from './town-ground';
+import { SHORE_COLOUR, SHORE_PROFILE, addShallowsSteps, shoreHeight, type SeaRing } from './town-ground';
 import { hullRing, type TropicIsland } from './town-tropic';
 
 /*
@@ -706,9 +706,9 @@ export function createCuyLand(ctx: TownContext) {
     });
   }
   /** The pool's bed a distance d under its edge: pale on the shelf, deep on the floor. */
-  const poolTone = (d: number): RGB => mix(rgb('#a8d8cf'), mix(rgb(L.bed), rgb(L.poolBed), 0.66), step(-d, 0.1, 0.45));
+  const poolTone = (d: number): RGB => mix(rgb(SHORE_COLOUR.shelf), mix(rgb(L.bed), rgb(L.poolBed), 0.66), step(-d, 0.1, 0.45));
   /** The sand a distance d from the pool's edge: wet by the water, then damp, then as the sand there is. */
-  const poolSand = (d: number, dry: RGB): RGB => mix(mix(rgb(palette.sandWet), rgb('#d6ba86'), step(d, 0.05, 0.3)), dry, step(d, 0.3, 0.75));
+  const poolSand = (d: number, dry: RGB): RGB => mix(mix(rgb(palette.sandWet), rgb(SHORE_COLOUR.damp), step(d, 0.05, 0.3)), dry, step(d, 0.3, 0.75));
   /** The penguins' pool: the desert going down to the water and on under it, in strips along the water's edge, and its bed. */
   function* pool(sand: Sheet, stone: Sheet): Steps {
     const gone = (x: number, z: number) => C.coast(x, z).inland < -1.3,
@@ -938,7 +938,7 @@ export function createCuyLand(ctx: TownContext) {
     yield;
     // Its colours by width, on the open shore and by the rocks (damp all over: little of it is ever dry).
     const profile = SHORE_PROFILE.map((p) => [p.width, rgb(p.color)] as const),
-      [wet, bed, lip] = [rgb(palette.sandWet), rgb(L.bed), rgb('#efd9a4')],
+      [wet, bed, lip] = [rgb(palette.sandWet), rgb(L.bed), rgb(SHORE_COLOUR.lip)],
       byWidth = (w: number): RGB => {
         let k = 1;
         while (k < profile.length - 1 && profile[k][0] < w) k++;
@@ -1442,7 +1442,7 @@ export function createCuyLand(ctx: TownContext) {
     const [p, c, idx]: [number[], number[], number[]] = [[], [], []],
       tide: Field = (x, z) => C.shoreWidth(x, z) - 2.9,
       up = (x: number, z: number) => C.water(x, z) < 0.25 && C.coast(x, z).shore < 0.9,
-      white = rgb('#eaf6f2'),
+      white = rgb(SHORE_COLOUR.foam),
       from = (b: number): XZ => {
         const [x, z] = C.cuy.shorePoint(b, 2.9);
         return [x - C.CUY.x, z - C.CUY.z];
