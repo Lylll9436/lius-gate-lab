@@ -123,19 +123,18 @@ const PATIENCE = { program: 500, fence: 1000, again: 100 };
  * (countWaits), and before and after them any time without an answer. Then, too, nothing is looked at.
  */
 const LONGEST_WAIT = 8000;
-/** What a renderer's waits have come to: how much longer its GPU is waited for (0: everything counts as ready), whether they add up, when it was last looked at, and how many asks in a row have brought an answer. */
-const waits = new WeakMap<T.WebGLRenderer, { left: number; together: boolean; looked: number; brought: number }>();
+/** What a renderer's waits have come to: how much longer its GPU is waited for (0: everything counts as ready), whether they add up, when it was last looked at and last asked, and how many asks in a row have brought an answer. */
+const waits = new WeakMap<T.WebGLRenderer, { left: number; together: boolean; looked: number; asked: number; brought: number }>();
 /** From now on the waits for the GPU add up (`together`: the town is built, and only they keep it from the page), or are counted afresh, each by itself (it is there, and the browser may well say again). */
 export function countWaits(renderer: T.WebGLRenderer, together: boolean) {
   const { left = 1, brought = 0 } = (together && waits.get(renderer)) || {};
-  waits.set(renderer, { left: left > 0 ? LONGEST_WAIT : 0, together, looked: 0, brought });
+  waits.set(renderer, { left: left > 0 ? LONGEST_WAIT : 0, together, looked: 0, asked: 0, brought });
 }
 /** Whether a wait for the GPU is over, to be asked now and then, in a task of its own each time: `look` says yes, or it has gone on for `limit` ms, or the GPU is waited for no longer. */
 function waited(renderer: T.WebGLRenderer, look: () => boolean, patience: number, limit = Infinity) {
   if (!waits.has(renderer)) countWaits(renderer, false);
   const began = performance.now();
-  let since = began,
-    asked = false;
+  let asked = false;
   waits.get(renderer)!.looked = began;
   return () => {
     const its = waits.get(renderer)!,
@@ -149,9 +148,10 @@ function waited(renderer: T.WebGLRenderer, look: () => boolean, patience: number
     asked = false;
     if (its.brought > 1) its.left = 0;
     if (yes || its.left <= 0 || now - began > limit) return true;
-    if (now - since > (its.brought ? PATIENCE.again : patience)) {
+    // (Asked by whichever of the waits under way comes to it first, once for all of them.)
+    if (now - Math.max(began, its.asked) > (its.brought ? PATIENCE.again : patience)) {
       renderer.getContext().getError();
-      since = performance.now();
+      its.asked = performance.now();
       asked = true;
     }
     return false;
@@ -164,16 +164,18 @@ function waited(renderer: T.WebGLRenderer, look: () => boolean, patience: number
  * once.
  */
 export function gpuDone(renderer: T.WebGLRenderer, limit = 3000) {
-  const gl = renderer.getContext() as WebGL2RenderingContext;
-  let sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  const gl = renderer.getContext() as WebGL2RenderingContext,
+    sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0),
+    // (Anything but a plain "not yet": a lost context, or the one given back since, answers null.)
+    over = waited(renderer, () => !sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.UNSIGNALED, PATIENCE.fence, limit);
+  let done = false;
   gl.flush();
-  // (Anything but a plain "not yet": a lost context, or the one given back since, answers null.)
-  const over = waited(renderer, () => !sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.UNSIGNALED, PATIENCE.fence, limit);
   return () => {
-    if (!over()) return false;
-    gl.deleteSync(sync);
-    sync = null;
-    return true;
+    if (!done && over()) {
+      gl.deleteSync(sync);
+      done = true;
+    }
+    return done;
   };
 }
 

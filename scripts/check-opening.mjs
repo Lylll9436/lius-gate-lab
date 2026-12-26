@@ -213,7 +213,7 @@ function graphics(canvas) {
       },
       getProgramInfoLog: () => '',
       checkFramebufferStatus: () => own.FRAMEBUFFER_COMPLETE,
-      fenceSync: () => (lost ? null : promise(gpu.done)),
+      fenceSync: () => (lost ? null : (page.fence = promise(gpu.done))),
       getSyncParameter(it) {
         if (lost || it.age !== age) return null;
         if (it.looked !== page.turn) Object.assign(it, { looked: page.turn, seen: told(it) });
@@ -297,7 +297,7 @@ const NOON = { night: 0, elevation: 40, azimuth: 180, hours: 12 };
  * them go (ms), `islands` and `rehearse` what goes wrong with those.
  */
 function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0, islands = {}, rehearse } = {}) {
-  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, done: 8, ask: 40, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, islands, rehearse });
+  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, done: 8, ask: 40, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
@@ -378,13 +378,17 @@ await check('by an address in the city', async () => {
 });
 
 // A browser whose GPU process is busy tells the page nothing until it is asked outright. It is, late, and
-// once that has proved needed nothing is waited for any more; the town on the page, it all starts afresh.
+// once that has proved needed nothing is waited for any more. The town on the page, the browser tells again,
+// and is waited for again.
 await check('a busy browser, told only when it asks outright', async () => {
   const it = visit({ gpu: { tells: 'asked' } }),
     at = await it.opens(5000),
     { length } = page.asks;
   assert(length <= 3, `Still asked outright after that has proved needed: ${length} times.`);
+  page.gpu.tells = 'soon';
+  page.held = 0;
   await it.stands(10000);
+  assert(!page.held, `The town on the page, an island's program is used ${page.held} ms too soon.`);
   await it.leaves();
   return `${at}, after ${length} outright asks`;
 });
@@ -403,13 +407,18 @@ for (const [name, how] of [
     return at;
   });
 // A GPU truly at work (a first visit's shaders) is waited for, and the page not held up by it: neither by a
-// program used before it is linked, nor by asking often; and an ask answered by chance changes nothing.
+// program used before it is linked, nor by asking often; and an ask answered by chance changes nothing. Nor,
+// the town on the page, by the lamps' shaders, however long they take in all.
 await check('a GPU at work', async () => {
   const ats = [];
   for (const link of [440, 520, 540, 1700]) {
     const it = visit({ gpu: { link, each: 40 } });
     ats.push(await it.opens(12000));
     await it.stands(20000);
+    if (link === 1700) {
+      Object.assign(page.gpu, { link: 4000, each: 4000 });
+      await pass(16000);
+    }
     assert(!page.held, `Programs linked after ${link} ms: one is used ${page.held} ms too soon, after ${page.asks.length} outright asks.`);
     await it.leaves();
   }
@@ -418,13 +427,14 @@ await check('a GPU at work', async () => {
 // A context lost and given back between two looks: what the old one was asked for means nothing to the new.
 await check('a context lost and given back', async () => {
   const ats = [];
-  for (const ms of [0, 20, 40, 60, 100, 200, 400]) {
+  for (const ms of [0, 20, 40, 60, 100, 200, 400, 'a fence is out']) {
     const it = visit();
     await goOn(() => page.context, 1000);
-    await pass(ms);
+    if (ms >= 0) await pass(ms);
+    else await goOn(() => page.fence, 5000);
     page.context.lose();
     page.context.restore();
-    ats.push(await it.opens(5000));
+    ats.push(await it.opens(3000));
     await it.stands(5000);
     await it.leaves();
   }
@@ -459,7 +469,7 @@ await check('timers that wait for the page to load', async () => {
 // other island and the calls that wait for both do not; and it is reported once.
 const fails = (what) =>
   function* () {
-    yield;
+    for (let i = 0; i < 400; i++) yield;
     throw new Error(`${what} fails, as it is meant to in this check.`);
   };
 await check('a rehearsal that fails', async () => {
@@ -480,10 +490,10 @@ for (const [id, other] of [['sky-island', 'tropic-island'], ['tropic-island', 's
         assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
       }
       assert(await goOn(() => !it.state().awaited.length, 5000), `Still waited for after 5 s: ${it.state().awaited.join(', ')}.`);
+      assert(!it.state().kept, 'City mode still waits, for an island that failed.');
       await pass(3000);
-      const { kept, skyShown, tropicShown } = it.state(),
+      const { skyShown, tropicShown } = it.state(),
         shown = { 'sky-island': skyShown, 'tropic-island': tropicShown };
-      assert(!kept, 'City mode still waits, for an island that failed.');
       assert(shown[other] && !shown[id], `In City mode, ${shown[other] ? 'the island that failed is shown' : `${other} is missing as well`}.`);
       await it.leaves(1);
       return at;
