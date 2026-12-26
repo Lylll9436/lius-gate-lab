@@ -41,7 +41,8 @@ import { timeSteps } from './pace.mjs';
 //   one before the nose that pulls, till there is half of them or less; the rest he lays on the grass, and there
 //   it lies, a cuy's nose at it, until it is eaten up;
 // - from the island's own file view he is in sight at his three activities, and never long out of it on his ways;
-//   and the ring round the house does not show through him as he walks past its front;
+//   and the ring round the house does not show through him as he walks past its front; at night he feeds them and
+//   plays in a lantern's light;
 // - the cuys keep off him (once the herd is on the island);
 // - batched by the town he moves as he does here, his greens, his camera and his strap with him.
 // What is wrong in someone else's part of the island (a leaf in his way, how the town batches him) is told at
@@ -974,6 +975,37 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
   }
   assert(worst.n <= 3, `The ring round the house shows through Matias as he walks past it: ${worst.n} pixels of it at ${worst.at}. A face of the house stands edge-on to the camera behind him.`);
   said.push(`the house's ring through him in ${worst.n} pixels at the most as he passes`);
+  entry.update(0, 0, 0);
+}
+
+/* ---- his two scenes at night ---- */
+{
+  // (How strong the lamps' light is on the ground at a place, as cuy-built's poolLight lays it: 0.42 by a lamp's foot, nothing past its reach.)
+  const pools = town.getObjectByName('cuy-lamp-pools'),
+    { position, uv, strength } = pools.geometry.attributes,
+    { WASH_PEAK } = await load('city-materials'),
+    [a, b, c] = [0, 1, 2].map(() => new T.Vector3()),
+    light = (x, z) => {
+      let sum = 0;
+      for (let i = 0; i < position.count; i += 3) {
+        [a, b, c].forEach((p, k) => p.fromBufferAttribute(position, i + k).applyMatrix4(pools.matrixWorld).sub(isle));
+        const area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z),
+          f = ((b.x - x) * (c.z - z) - (c.x - x) * (b.z - z)) / area,
+          g = ((c.x - x) * (a.z - z) - (a.x - x) * (c.z - z)) / area;
+        if (!(f >= 0 && g >= 0 && f + g <= 1)) continue;
+        const of = (q, n) => f * q.getComponent(i, n) + g * q.getComponent(i + 1, n) + (1 - f - g) * q.getComponent(i + 2, n),
+          u = WASH_PEAK + (0.85 - WASH_PEAK) * Math.hypot(of(uv, 0), of(uv, 1)),
+          e = clamp((u - 0.2) / 0.65, 0, 1);
+        sum += of(strength, 0) * (1 - e * e * (3 - 2 * e)) * (0.5 + 0.5 / (1 + 3 * u));
+      }
+      return sum;
+    },
+    lit = [F.MATIAS_DAY.feed, F.MATIAS_DAY.play].map(([from, to]) => {
+      entry.update((from + to) / 2, 0, 0);
+      return light(him.position.x, him.position.z);
+    });
+  assert(lit.every((l) => l >= 0.12), `At night Matias is in the dark at what he does: the lamps' light is ${f3(lit[0])} where he feeds them and ${f3(lit[1])} where he plays.`);
+  said.push(`at night the lamps' light ${f3(lit[0])} where he feeds them and ${f3(lit[1])} where he plays (${Math.max(...strength.array).toFixed(2)} at a lamp's foot)`);
   entry.update(0, 0, 0);
 }
 

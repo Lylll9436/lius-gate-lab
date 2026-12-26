@@ -482,9 +482,10 @@ export const PERGOLA = { at: [9.93, 2.0] as XZ, r: 1.3 };
 /** Where he kneels to feed the cuys, on their day meadow, and the bench on the crest, over their roofs, where he plays to them. (Where he films them from he works out for himself, by the gap between their roofs: cuy-figure.) */
 export const KEEPER = {
   feed: { at: [3.55, -1.05] as XZ, ry: 0.12 },
-  /** His barrow of greens, left along the meadow's wall (its wheel at the wall's end, its handles into the meadow): a corner of it within his reach from where he stands before he kneels. */
-  barrow: { at: [4.132, -1.688] as XZ, ry: 3.0 },
-  bass: { at: polar(0.29, 8.42) as XZ, ry: inward(0.29) },
+  /** His barrow of greens, left along the meadow's wall (its wheel at the wall's end, its handles into the meadow): a corner of it within his reach from where he stands before he kneels. On the side of its tub that is turned to him hangs a lantern, for the nights. */
+  barrow: { at: [4.132, -1.688] as XZ, ry: 3.0, lantern: [4.212, -1.4] as XZ },
+  /** Where he plays, and the lantern that stands on the free end of his bench. */
+  bass: { at: polar(0.29, 8.42) as XZ, ry: inward(0.29), lantern: [-1.627, -7.57] as XZ },
 };
 /** How long he and the animals take to settle when the town is held (Pause), and under reduced motion (seconds). One for all of them: each clock falls behind by its own at every Pause, and with two the cuys would drift from their keeper. */
 export const ZOO_HOLD = { settle: 0.8, reduced: 0.15 };
