@@ -926,6 +926,13 @@ assert.deepEqual(
   ],
   'Each neighbour’s place says where it lies, and no other place does.',
 );
+// The zoo's note is on a zoo, its grounds before its house: it has a label of its own. Every other
+// place's is on a building.
+assert.deepEqual(
+  buildings.filter((b) => b.noteLabel).map((b) => [b.id, b.noteLabel]),
+  [['cuy-island', { en: 'About this zoo', zh: '这座动物园' }]],
+  'The zoo’s architecture note has not its own label, or another place’s has.',
+);
 // The People chapter lists the members: on DAY everyone published, and the test member. The
 // page's own list is the visitor's day's.
 assert.deepEqual(
@@ -1112,7 +1119,7 @@ for (const b of buildings) {
     [architecture.en, ['three landscapes of Peru', 'town', 'bridge', 'house']],
     [architecture.zh, ['秘鲁的三种风光', '小镇', '木桥', '小楼']],
   ])
-    for (const word of words) assert(text.includes(word), 'The cuy island\u2019s About this building leaves out "' + word + '": ' + text);
+    for (const word of words) assert(text.includes(word), 'The cuy island\u2019s About this zoo leaves out "' + word + '": ' + text);
 }
 // One role label for the PhD members; only the supervisor differs (owner's decision), and the
 // visiting PhD researchers who stay in the Visiting PhD Residence, whose label says so.
@@ -1310,6 +1317,8 @@ const islands = [
       },
     },
     style: { en: 'Open zoo', zh: '开放式动物园' },
+    /** Its architecture note's label (the others': "About this building"). */
+    note: { en: 'About this zoo', zh: '这座动物园' },
     glyph: ['zoo', 'the paw print', 'lucide-paw-print'],
     site: { url: 'https://cuylab.org/', host: 'cuylab.org', label: { en: 'CUY Lab website', zh: 'CUY Lab 官网' } },
     /** Anything of his or CUY Lab's, which the island's own file never shows (its own name is the cuys', not theirs). */
@@ -1377,7 +1386,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         ...n.links.map((l) => l.label[locale]),
         locale === 'zh' ? '完整简介' : 'Full profile',
         ...n.sections.flatMap((s) => [s.heading[locale], s.body[locale]]),
-        locale === 'zh' ? '这栋建筑' : 'About this building',
+        (island.note ?? { en: 'About this building', zh: '这栋建筑' })[locale],
         building.style[locale],
         building.architecture[locale],
         locale === 'zh' ? '继续探索' : 'Continue exploring',

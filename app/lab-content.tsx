@@ -736,7 +736,7 @@ function ArchitectureNote({
     <details className="architecture-note">
       <summary>
         <PlaceGlyph kind={glyphFor(building.id)} size={16} />
-        {locale === 'zh' ? '这栋建筑' : 'About this building'}
+        {building.noteLabel?.[locale] ?? (locale === 'zh' ? '这栋建筑' : 'About this building')}
         <em>{building.style[locale]}</em>
       </summary>
       <p>{building.architecture[locale]}</p>

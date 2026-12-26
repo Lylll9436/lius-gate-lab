@@ -39,6 +39,8 @@ export type Building = {
    * words as its own category, which it shows while no neighbour is published for it.
    */
   where?: Text;
+  /** The label over its architecture note, where that is not "About this building": the zoo's is on its grounds before its house. */
+  noteLabel?: Text;
 };
 const t = (en: string, zh: string): Text => ({ en, zh });
 const places: Building[] = [
@@ -359,6 +361,7 @@ const places: Building[] = [
     sections: [],
     related: ['town-hall', 'pengyuan-liu'],
     where: t('Off the east shore', '东岸外海上'),
+    noteLabel: t('About this zoo', '这座动物园'),
   },
   {
     id: 'airport',
