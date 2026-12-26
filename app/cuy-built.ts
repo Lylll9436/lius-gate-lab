@@ -4,6 +4,7 @@ import { hash, palette, type Steps, type TownContext } from './town-shared';
 import { groundAt } from './cuy-land';
 import { CUY_WALLS, DOOR_LIGHT, bench, lantern } from './cuy-house';
 import { climber } from './cuy-plants';
+import { CUY_GREENS } from './cuy-figure-look';
 import { createSheet, type Sheet } from './cuy-shapes';
 import { Stock, blade, blend, block, cloth, cuts, frustum, plate, shade, stone, tone, tube, turned, under, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
@@ -682,7 +683,7 @@ export function createCuyBuilt(ctx: TownContext) {
         tall = 0.23 - 0.1 * f + 0.05 * hash(k * 3.7),
         out = 0.05 + 0.2 * f,
         on = (u: number, h: number): V3 => [x0 + dx * out * u, 0.3 + tall * h, z0 + dz * out * u];
-      blade(heap, [[on(0, 0), 0.026], [on(0.4, 0.75), 0.05], [on(1, 1), 0.044]], on(1.7, 0.72), tone(['#7fa650', '#6b9643', '#92b25a'][k % 3], 0.95 + 0.12 * hash(k)));
+      blade(heap, [[on(0, 0), 0.026], [on(0.4, 0.75), 0.05], [on(1, 1), 0.044]], on(1.7, 0.72), tone(CUY_GREENS[[1, 0, 3][k % 3]], 1.14 + 0.14 * hash(k)));
     }
   }
 

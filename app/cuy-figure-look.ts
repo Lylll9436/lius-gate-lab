@@ -24,6 +24,8 @@ import type { Steps } from './town-shared';
 const part = (g: T.Object3D, pieces: T.BufferGeometry[], material: Material, kind: 'fabric' | 'paint', name?: string) => meshOf(g, pieces.map((p) => shownOnly(p)), material, kind, name);
 /** How much taller than Alison he is: his root is scaled this much all over. */
 export const MATIAS_SCALE = 1.06;
+/** What the cuys eat out of his hand: the bunch he holds out, and the heap on his barrow (cuy-built's) that he takes it from. */
+export const CUY_GREENS = ['#526933', '#60773a', '#455c30', '#6c7f40'];
 /** His colours (sRGB), each at or under the figures' HSV saturation 0.55. */
 const MATIAS_LOOK = {
   hair: '#3b2c25',
@@ -40,7 +42,7 @@ const MATIAS_LOOK = {
   boots: '#70503b',
   sole: '#45352b',
   // The props: greens; the bass (a muted oxblood body, a cream guard, a maple neck, a dark board); the camera.
-  leaf: ['#526933', '#60773a', '#455c30', '#6c7f40'],
+  leaf: CUY_GREENS,
   stem: '#93a964',
   twine: '#cbb284',
   bass: '#9b554a',
