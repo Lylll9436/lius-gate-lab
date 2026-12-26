@@ -16,8 +16,9 @@ import { timeSteps } from './pace.mjs';
 //   part, 0.02 a change of motion, 2.5 a second his heading), and for a walk whose boots are put down and
 //   stay down, at 0.8 a second, what that takes: 0.019 his root, 0.044 his swinging arms, 0.075 the boot that
 //   swings past, 0.026 its landing (more only where his way is steeper than 1 in 5); for his hop onto the
-//   bench and his drop off it, 0.03 his root and 0.032 his landing; a boot on the ground stays there (a hundredth
-//   a step as a rule); his arms never straight;
+//   bench and his drop off it, 0.038 his root, 0.047 a leg, 0.05 as his boots leave the ground and as they come
+//   to it and 0.036 in the rest of him: wherever in it a frame falls; a boot on the ground stays there (a
+//   hundredth a step as a rule); his arms never straight;
 // - his soles: the lower one 0.008 off his floor wherever that is level, 0.025 over a layer's edge or a
 //   bridge's end; and that floor (matiasFloor) the one drawn, layer by layer (its table is printed when one
 //   is off: cuy-plan's FLOOR and BRIDGES hold what is laid where);
@@ -237,6 +238,8 @@ const alike = (a, b, at = '') => {
 }
 
 /* ---- what of him is measured ---- */
+/** What he does quickly: his turns on the spot, down on his knee and up, at the barrow, with his bass and on his bench. */
+const quick = D.acts.filter((a) => a.kind !== 'walk' && a.t1 - a.t0 < 3);
 const shows = (o) => {
     for (let p = o; p && p !== parent; p = p.parent) if (!p.visible) return false;
     return true;
@@ -273,7 +276,8 @@ const shows = (o) => {
     for (let k = 0; k < now.at.length; k += 3) {
       const d = Math.hypot(now.at[k] - was.at[k], now.at[k + 1] - was.at[k + 1], now.at[k + 2] - was.at[k + 2]),
         key = legs[who[k / 3]] ? 'leg' : 'part';
-      if (d > m[key]) {
+      // (What does not show has no place; a NaN in what does stays, and is over every bar.)
+      if (d > m[key] || (Number.isNaN(d) && now.vis[who[k / 3]] && was.vis[who[k / 3]])) {
         m[key] = d;
         if (key === 'part') m.of = meshes[who[k / 3]].parent.name;
       }
@@ -314,7 +318,37 @@ const soles = joints.knees.map((knee) => {
     slopes = Array.from({ length: Math.ceil(P / frame) + 3 }, (_, n) => Math.abs(Math.tan(D.day(n * frame).slope))),
     slides = [],
     flips = [],
-    slide = [0, 0];
+    slide = [0, 0],
+    /** One frame's motion held to its bars: how far his root, a part and a leg of his went in it, and how far off the frame before's (`before`) that is. Returns it, for the next. */
+    held = (now, was, before, day, prev, n, when) => {
+      const m = moved(now, was),
+        steep = Math.max(0, Math.max(...slopes.slice(Math.max(0, n - 60), n + 61)) - 0.2),
+        walks = day.pace > 0 || prev.pace > 0,
+        /** Up onto the bench, or down off it. */
+        hops = (day.sit > 0 && day.sit < 1) || (prev.sit > 0 && prev.sit < 1),
+        delta = now.at.map((p, k) => p - was.at[k]);
+      assert(m.root <= (hops ? 0.038 : 0.019 + 0.04 * steep), `${when} Matias's root moves ${f3(m.root)} in a sixtieth of a second.`);
+      assert(m.part <= (walks || hops ? 0.044 : 0.036), `${when} Matias's ${m.of} moves ${f3(m.part)} in a sixtieth of a second.`);
+      assert(m.leg <= (walks ? 0.075 + 0.15 * steep : hops ? 0.047 : 0.036), `${when} a leg of Matias's moves ${f3(m.leg)} in a sixtieth of a second.`);
+      if (before) {
+        // (His legs', and the rest of him.)
+        const pops = [
+          [0, 0],
+          [0, 0],
+        ];
+        for (let k = 0; k < delta.length; k += 3) {
+          const d = Math.hypot(delta[k] - before[k], delta[k + 1] - before[k + 1], delta[k + 2] - before[k + 2]),
+            its = pops[legs[who[k / 3]] ? 0 : 1];
+          if (d > its[0]) [its[0], its[1]] = [d, k];
+        }
+        pops.forEach(([pop, of], i) => {
+          assert(pop <= (walks ? 0.026 + 0.08 * steep : hops ? (i ? 0.036 : 0.05) : 0.02), `${when} Matias's ${meshes[who[of / 3]].parent.name} pops (its motion ${f3(pop)} off the frame before's).`);
+          most.pop = Math.max(most.pop, pop);
+        });
+      }
+      for (const key of ['root', 'part', 'leg']) most[key] = Math.max(most[key], m[key]);
+      return delta;
+    };
   entry.update(0, 0, 0);
   let was = sample(),
     before = null,
@@ -326,26 +360,9 @@ const soles = joints.knees.map((knee) => {
     entry.update(t, 0, 0);
     day = D.day(t);
     const now = sample(),
-      m = moved(now, was),
-      steep = Math.max(0, Math.max(...slopes.slice(Math.max(0, n - 60), n + 61)) - 0.2),
       walks = day.pace > 0 || prev.pace > 0,
-      /** Up onto the bench, or down off it. */
-      hops = (day.sit > 0 && day.sit < 1) || (prev.sit > 0 && prev.sit < 1),
       when = `At ${f3(t)} s (${day.station})`,
-      delta = now.at.map((p, k) => p - was.at[k]);
-    assert(m.root <= (hops ? 0.03 : 0.019 + 0.04 * steep), `${when} Matias's root moves ${f3(m.root)} in a sixtieth of a second.`);
-    assert(m.part <= (walks || hops ? 0.044 : 0.036), `${when} Matias's ${m.of} moves ${f3(m.part)} in a sixtieth of a second.`);
-    assert(m.leg <= (walks ? 0.075 + 0.15 * steep : 0.036), `${when} a leg of Matias's moves ${f3(m.leg)} in a sixtieth of a second.`);
-    if (before) {
-      let pop = 0,
-        of = 0;
-      for (let k = 0; k < delta.length; k += 3) {
-        const d = Math.hypot(delta[k] - before[k], delta[k + 1] - before[k + 1], delta[k + 2] - before[k + 2]);
-        if (d > pop) [pop, of] = [d, k];
-      }
-      assert(pop <= (walks ? 0.026 + 0.08 * steep : hops ? 0.032 : 0.02), `${when} Matias's ${meshes[who[of / 3]].parent.name} pops (its motion ${f3(pop)} off the frame before's).`);
-      most.pop = Math.max(most.pop, pop);
-    }
+      delta = held(now, was, before, day, prev, n, when);
     const turn = Math.abs(plan.angleDiff(day.heading, prev.heading)) / frame;
     assert(turn <= 2.5, `${when} Matias turns ${f3(turn)} a second.`);
     // Out of its reach his arm would go straight: whatever he holds or takes hold of.
@@ -404,10 +421,21 @@ const soles = joints.knees.map((knee) => {
       entry.update(t, 0, 0);
       parent.updateMatrixWorld(true);
     });
-    for (const key of ['root', 'part', 'leg']) most[key] = Math.max(most[key], m[key]);
     most.turn = Math.max(most.turn, turn);
     [was, before] = [now, delta];
   }
+  // His day is as long as his ways are, so a frame may fall anywhere in what he does quickly: that again, a third and two thirds of a frame on.
+  for (const act of quick)
+    for (const off of [1 / 3, 2 / 3]) {
+      let last = null;
+      for (let n = Math.floor(act.t0 / frame) - 3; n * frame < act.t1; n++) {
+        const t = (n + off) * frame;
+        entry.update(t, 0, 0);
+        const now = sample(),
+          its = D.day(t);
+        last = { now, day: its, delta: last && held(now, last.now, last.delta, its, last.day, n, `At ${f3(t)} s (${its.station})`) };
+      }
+    }
   assert.deepEqual([...flips].sort((a, b) => a.localeCompare(b)), ['camera', 'camera', 'greens', 'greens'], `Of Matias's things come or go: ${flips.join(', ')}.`);
   slides.sort((a, b) => a - b);
   const median = slides[slides.length >> 1];
@@ -530,8 +558,10 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
       }
     }
   }
-  // All of him, his props too, every fifth of a second.
-  for (let t = 0.05; t < P; t += 0.2) {
+  // All of him, his props too: every fifth of a second, and in what he does quickly every thirtieth.
+  const times = Array.from({ length: Math.floor(P / 0.2) }, (_, n) => 0.05 + 0.2 * n);
+  for (const { t0, t1 } of quick) for (let t = t0 - 0.3; t < t1 + 0.1; t += 1 / 30) times.push(t);
+  for (const t of times) {
     entry.update(t, 0, 0);
     const now = sample(),
       day = D.day(t),

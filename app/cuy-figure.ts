@@ -549,10 +549,10 @@ const GREENS = {
   low: { over: 0.16, tip: 0.8, bend: [-0.9, -0.1, -0.2] as V3 },
 };
 /**
- * How he takes them out of the barrow, `p` of the way through it: his hand down among the leaves over its rim
- * (`heap`: how far ahead of him and to his left as he stands before it, and how high over the ground), he
- * leaning over (`over`: ahead and round); his fingers close; and he draws a bunch out of the heap (`open`: how
- * much of it is out), up and back to him on an arc (`arc`).
+ * How he takes them out of the barrow, `p` of the way through it: he leans over it (`down`; `over`: ahead and
+ * round), his hand after him over its rim (`reach`, some way `above` it) and down among the leaves (`heap`: how
+ * far ahead of him and to his left as he stands before it, and how high over the ground); his fingers close; and
+ * he draws a bunch out of the heap (`open`: how much of it is out), up and back to him on an arc (`arc`).
  */
 const GATHER = {
   heap: [0.38, -0.03, 0.43] as V3,
@@ -560,6 +560,8 @@ const GATHER = {
   bend: [-0.8, 0.5, -0.4] as V3,
   arc: 0.13,
   down: (p: number) => smooth(p, 0, 0.38),
+  reach: (p: number) => smooth(p, 0.13, 0.4),
+  above: (p: number) => 0.06 * (1 - smooth(p, 0.24, 0.38)),
   close: (p: number) => smooth(p, 0.36, 0.48),
   draw: (p: number) => smooth(p, 0.48, 1),
   open: (p: number) => smooth(p, 0.47, 0.74),
@@ -830,7 +832,7 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
     const stems = stemsAt(m.eaten);
     let at = between(carried, offered, m.offer),
       bend = mixV(mixV(GATHER.bend, G.carry.bend, drawn), G.offer.bend, m.offer),
-      holding = GATHER.down(m.greens);
+      holding = GATHER.reach(m.greens);
     if (m.laid > 0) {
       const lies = here(places.rest);
       lies.p.y += LAYING.thick * stems;
@@ -841,7 +843,11 @@ function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places:
       holding = 1 - LAYING.back(m.laid);
       if (holding > 0) toward(j, 0, pointOf(at, palmOf(MATIAS_HOLDS.greens)), bend, holding);
       at = between(at, lies, LAYING.fall(m.laid));
-    } else toward(j, 0, pointOf(at, palmOf(MATIAS_HOLDS.greens)), bend, holding);
+    } else {
+      const palm = pointOf(at, palmOf(MATIAS_HOLDS.greens));
+      palm.y += GATHER.above(m.greens);
+      toward(j, 0, palm, bend, holding);
+    }
     const closed = GATHER.close(m.greens) * (1 - LAYING.open(m.laid)),
       open = max(1e-3, GATHER.open(m.greens));
     if (GATHER.close(m.greens) > 0) {
