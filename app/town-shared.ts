@@ -144,6 +144,23 @@ export function animationFrame(paused: boolean, reduced: boolean, dt: number): A
  */
 export type AnimatedUpdate = (time: number, night: number, rain: number | undefined, frame: AnimationFrame) => void;
 
+/**
+ * Work done in steps: a generator that yields wherever it may be left off, every few milliseconds of
+ * work at most, so that whoever runs it can hand the main thread back to the page between any two of
+ * them (city-scene's inSlices, while the town goes up under a page that is being scrolled and
+ * clicked). What it makes never depends on where it was left off: a step reads nothing another piece
+ * of stepwise work may change meanwhile. The phases of the town's build yield their names as well
+ * (town-build's buildTownInPhases).
+ */
+export type Steps<R = void> = Generator<string | void, R, void>;
+/** Stepwise work, all of it at once: the checks, and anything that cannot wait. */
+export function finish<R>(steps: Steps<R>): R {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
 export type TownContext = {
   library: ReturnType<typeof createCityMaterials>;
   material: ReturnType<typeof createCityMaterials>['material'];

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { blob, DEPTH, lathe, paint, part, shade, torsoAt } from './city-people';
 import { atEase, FORE, HIP, SHOULDER, smooth, TAU, THIGH_R, UPPER, type FigureJoints, type Material, type V3 } from './figure-rig';
+import type { Steps } from './town-shared';
 
 /*
  * Matias Quintana's little figure for the zoo island: the zoo's keeper, his look only (his poses and his
@@ -17,9 +18,6 @@ import { atEase, FORE, HIP, SHOULDER, smooth, TAU, THIGH_R, UPPER, type FigureJo
  * crop) is left out, and rounds have as many sides as their size on screen asks at the closest zoom.
  * Everything is in the rig's own units (his root's frame) unless it says otherwise.
  */
-
-/** Work done in steps (the shape of town-shared's Steps): a generator that yields between parts, a few milliseconds each at most. */
-export type Steps<R = void> = Generator<string | void, R, void>;
 
 /** How much taller than Alison he is: his root is scaled this much all over. */
 export const MATIAS_SCALE = 1.06;

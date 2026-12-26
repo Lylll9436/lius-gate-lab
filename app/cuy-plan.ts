@@ -233,8 +233,7 @@ export const ARRIVAL = { gate: 6.0, deck0: 7.0, deck1: 11.0, half: 0.62 };
 export const arrival = stroke([onAxis(1.8), onAxis(ARRIVAL.deck0 + 0.2)], WALK.main);
 export const LOOKOUTS = {
   /** Over the penguins' pool. */ pool: { at: [-7.0, 3.95] as XZ, r: 1.0 },
-  /** On the crest behind the cuys' town: the bench where the keeper plays. */ crest: { at: polar(0.2, 8.45) as XZ, r: 0.95 },
-  /** Before the aviary. */ aviary: { at: [7.62, 0.92] as XZ, r: 0.92 },
+  /** Before the aviary, where the boards widen, and the bench there. */ aviary: { at: [7.62, 0.92] as XZ, bench: [7.2, 1.95] as XZ },
 };
 const half = WALK.half;
 export const costaWalk = union(0.5, stroke(LOOP.costa, half), disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r));
@@ -357,8 +356,13 @@ export const hub: Field = (x, z) => min(hubEast(x, z), x < 0.4 ? max(offCosta(x,
 
 /* ---- the cuys' town ---- */
 export type CuyHouse = { phi: number; r: number; w: number; d: number; wall: number; roof: 'tile' | 'thatch'; tone: number; door: number; kind?: 'bell' | 'tall' };
-/** Two rows of houses backed on the terrace walls, their streets before them, the square on the axis where the bridge lands. */
-export const TOWN: { houses: CuyHouse[]; square: { phi: number; r: number; half: number }; ramp: { phi: number; w: number }; street: [number, number] } = {
+/** A street of theirs: a band round the plaza, `half` wide either side of r, from one bearing to another. */
+export type CuyStreet = { r: number; half: number; from: number; to: number };
+/**
+ * Two rows of houses backed on the terrace walls, their streets before them, the square on the axis where the bridge
+ * lands; and the ramp from the one street up to the other, `w` wide, coming `run` out from the upper terrace's wall.
+ */
+export const TOWN: { houses: CuyHouse[]; square: { phi: number; r: number }; ramp: { phi: number; w: number; run: number }; streets: CuyStreet[] } = {
   houses: [
     { phi: -0.315, r: 5.86, w: 0.84, d: 0.66, wall: 0.4, roof: 'thatch', tone: 1, door: 0 },
     { phi: -0.125, r: 5.84, w: 0.92, d: 0.7, wall: 0.58, roof: 'tile', tone: 0, door: 0, kind: 'tall' },
@@ -370,48 +374,100 @@ export const TOWN: { houses: CuyHouse[]; square: { phi: number; r: number; half:
     { phi: 0.42, r: 7.24, w: 0.92, d: 0.7, wall: 0.56, roof: 'tile', tone: 1, door: 0, kind: 'tall' },
     { phi: 0.565, r: 7.26, w: 0.78, d: 0.66, wall: 0.4, roof: 'thatch', tone: 2, door: 2 },
   ],
-  square: { phi: 0.165, r: 5.5, half: 0.72 },
-  ramp: { phi: 0.27, w: 0.42 },
-  street: [4.86, 5.44],
+  square: { phi: 0.165, r: 5.5 },
+  ramp: { phi: 0.27, w: 0.42, run: 0.84 },
+  streets: [
+    { r: 5.19, half: 0.27, from: -0.46, to: 0.82 },
+    { r: 6.64, half: 0.21, from: -0.3, to: 0.68 },
+  ],
 };
-/** The cuys' bridge: from their day meadow along the basin before the plaza's low wall, a step in plan, up to the square. */
-export const CUY_BRIDGE = { half: 0.24, y: 0.34, line: [axial(2.8, 1.15), axial(2.8, 3.42), axial(0.82, 3.42), axial(0.82, 4.95)] as XZ[] };
-export const cuyBridge = CUY_BRIDGE.line;
 export const cuySquare = box(...polar(TOWN.square.phi, TOWN.square.r), 1.5, 1.2, inward(TOWN.square.phi), 0.12);
+
+/* ---- the floors and the bridges ---- */
+/**
+ * How high what is laid on the island's ground stands over it: the one table of these heights. cuy-land lays the
+ * walks, the streets and the square by it, cuy-built the boards and the bridges and cuy-town its ramp; the cuys
+ * (cuy-herd) and their keeper (cuy-figure) stand on it, and check-herd and check-matias hold it to what is drawn.
+ */
+export const FLOOR = {
+  /** The hub's stone: its flags; the plaza's ring of darker stone on them, and the crown of the kerb round them all; its inlay; and how much lower the turf is laid along that kerb. */
+  flags: 0.022,
+  ring: 0.034,
+  inlay: 0.04,
+  dip: 0.05,
+  /** The Costa's crushed shell; the crest walk's two rows of flags, the inner a hair the lower (each lies a little over the other's edge). */
+  shell: 0.012,
+  setts: [0.017, 0.021],
+  /** The forest's boards. */
+  boards: 0.085,
+  /** The cuys' earth streets, their square's slab, and the head of the ramp up from the one street to the other (its foot comes in level with the ground). */
+  street: 0.016,
+  square: 0.03,
+  ramp: 0.01,
+  /** The copings of the moat's banks (give or take a hair, stone by stone). */
+  coping: 0.035,
+};
+/**
+ * The cuys' bridge: from their day meadow along the basin before the plaza's low wall, a step in plan, up to the
+ * square. Its deck is `half` wide either side of its line, `y` high over the water and `end` at the square, where
+ * it has come up over the shares `up` of the way; at both ends its boards lie over the bank's coping, a hair proud
+ * of it, and end just behind it.
+ */
+export const CUY_BRIDGE = { half: 0.24, y: PLAZA.y + 0.06, end: SIERRA.lower + 0.06, up: [0.6, 0.87], line: [axial(2.8, 1.07), axial(2.8, 3.42), axial(0.82, 3.42), axial(0.82, 4.95)] as XZ[] };
+export const cuyBridge = CUY_BRIDGE.line;
+/** Its line as it is built and walked, its two corners just rounded. */
+export const cuyLine: XZ[] = cuyBridge.flatMap((b, i): XZ[] => {
+  if (!i || i + 1 === cuyBridge.length) return [b];
+  const toward = (q: XZ): XZ => {
+      const f = 0.26 / hypot(q[0] - b[0], q[1] - b[1]);
+      return [b[0] + (q[0] - b[0]) * f, b[1] + (q[1] - b[1]) * f];
+    },
+    [p, q] = [toward(cuyBridge[i - 1]), toward(cuyBridge[i + 1])];
+  return Array.from({ length: 7 }, (_, k): XZ => {
+    const t = k / 6;
+    return [(1 - t) ** 2 * p[0] + 2 * t * (1 - t) * b[0] + t * t * q[0], (1 - t) ** 2 * p[1] + 2 * t * (1 - t) * b[1] + t * t * q[1]];
+  });
+});
+/** The height of its deck a share t of the way along that line (0 their day meadow, 1 their square). */
+export const cuyDeck = (t: number) => CUY_BRIDGE.y + (CUY_BRIDGE.end - CUY_BRIDGE.y) * ease((t - CUY_BRIDGE.up[0]) / (CUY_BRIDGE.up[1] - CUY_BRIDGE.up[0]));
+/**
+ * The loop's two bridges, over the west channel and the east: on the walk's own round behind the cuys' town (`r`),
+ * `half` wide either side of it, each from one bearing to another. Their decks run from `up` over the ground at the
+ * one end to as much at the other (onto the forest's boards: level with them), bowed by `arch`: no steeper than about
+ * 1 in 6, as the walks are.
+ */
+export const BRIDGES = {
+  r: 8.3,
+  half: 0.56,
+  arch: 0.07,
+  spans: [
+    { from: -0.845, to: -0.565, up: [0.04, 0.04] },
+    { from: 0.965, to: 1.225, up: [0.04, FLOOR.boards] },
+  ],
+};
+/** The height of such a bridge's deck a share t of the way over it. */
+export function bridgeDeck({ from, to, up }: (typeof BRIDGES.spans)[number], t: number) {
+  const [y0, y1] = [top(...polar(from, BRIDGES.r)) + up[0], top(...polar(to, BRIDGES.r)) + up[1]];
+  return y0 + (y1 - y0) * t + BRIDGES.arch * sin(PI * t);
+}
+/**
+ * Where the forest's boards lie (negative on them): the walk, from the east bridge's end, whose deck they go on from,
+ * to a hand's breadth over the plaza's kerb.
+ */
+export const boardwalk: Field = (x, z) => max(selvaWalk(x, z), -0.16 - plaza(x, z), (BRIDGES.spans[1].to - toPolar(x, z).phi) * BRIDGES.r);
+/** Where the low wall round the cuys' day meadow stands, as a point on its ring sees it (positive there): it is open to the water, to the plaza, to the boardwalk and at the foot of their bridge. */
+export const meadowWall: Field = (x, z) => min(channels(x, z) - 0.34, plaza(x, z) - 0.12, selvaWalk(x, z) - 0.1, hypot(x - cuyBridge[0][0], z - cuyBridge[0][1]) - 0.85);
 
 /* ---- the aviary ---- */
 export const AVIARY = { at: [9.55, 2.0] as XZ, r: 1.3, h: 3.0 };
 
-/* ---- the keeper's three places ---- */
+/* ---- the keeper's places ---- */
+/** Where he kneels to feed the cuys, on their day meadow, and the bench on the crest, over their roofs, where he plays to them. (Where he films them from he works out for himself, by the gap between their roofs: cuy-figure.) */
 export const KEEPER = {
   feed: { at: [3.55, -1.05] as XZ, ry: 0.12 },
   bass: { at: polar(0.29, 8.42) as XZ, ry: inward(0.29) },
-  camera: { at: polar(-0.12, 5.16) as XZ, ry: inward(-0.12) + 1.0 },
 };
 
-/* ---- planting ---- */
-export type Spot = { x: number; z: number; s: number; seed: number };
-const at = (x: number, z: number, s: number, seed: number): Spot => ({ x, z, s, seed });
-const on = (phi: number, r: number, s: number, seed: number): Spot => at(...polar(phi, r), s, seed);
-export const PLANTS = {
-  /** Columnar cacti, in three clumps on the desert. */
-  cactus: [at(-3.75, 6.9, 1.12, 1), at(-2.95, 7.4, 0.78, 2), at(-10.6, 1.7, 1.15, 3), at(-10.1, 0.6, 0.82, 4), at(-0.75, 6.35, 0.74, 6)],
-  agave: [at(-4.45, 7.35, 1, 1), at(-2.15, 6.65, 0.85, 2), at(-9.75, 2.35, 0.9, 3), at(-9.6, -0.35, 0.8, 4), at(-0.1, 4.6, 0.8, 5), at(-1.15, 5.45, 0.7, 6)],
-  /** Small gnarled quenua trees on the meadow's rim and by the bridges. */
-  quenua: [on(-0.33, 10.2, 1.1, 1), on(-0.05, 10.85, 0.95, 2), on(0.62, 10.3, 1.05, 3), on(-0.5, 9.7, 0.85, 4), on(0.86, 9.75, 0.85, 5)],
-  /** Ichu tufts: loose drifts on the terraces, never a grid. */
-  ichu: [
-    ...[[-0.4, 9.45, 1], [-0.33, 9.9, 0.8], [-0.12, 9.45, 0.9], [0.05, 10.2, 1], [0.1, 9.35, 0.7], [0.33, 10.55, 1], [0.4, 10.1, 0.85], [0.46, 9.45, 1], [0.54, 9.8, 0.75], [0.72, 9.5, 1], [0.78, 10.0, 0.8], [0.92, 9.3, 0.8], [-0.52, 8.95, 0.75], [0.2, 10.95, 0.8], [-0.1, 10.9, 0.9], [0.36, 11.0, 0.8], [-0.28, 11.1, 0.85], [0.62, 10.9, 0.75], [-0.44, 10.2, 0.8]].map(([p, r, s], k) => on(p, r, s, k + 1)),
-    ...[[-0.5, 7.3, 0.85], [-0.5, 6.65, 0.7], [-0.45, 7.6, 0.8], [0.78, 7.35, 0.9], [0.86, 6.9, 0.75], [0.74, 6.75, 0.65], [-0.5, 5.8, 0.75], [-0.46, 6.35, 0.6], [0.84, 5.85, 0.8], [0.93, 6.3, 0.7]].map(([p, r, s], k) => on(p, r, s, k + 31)),
-  ] as Spot[],
-  /** Totora rushes at the pool's two ends. */
-  totora: [at(...poolAt(1.15, -1.02), 1, 1), at(...poolAt(0.72, -1.38), 0.8, 2), at(...poolAt(2.3, -0.55), 0.85, 3), at(...poolAt(-2.75, -0.35), 0.75, 4)],
-  /** Small flowering cushions by the walks. */
-  cushions: [on(0.12, 10.75, 1.1, 10), on(-0.485, 6.98, 1, 1), on(0.7, 7.45, 1.05, 2), on(0.9, 7.1, 0.8, 3), on(-0.18, 9.35, 0.9, 4), on(0.5, 10.35, 1, 5), at(-1.75, 5.2, 0.9, 6), at(-8.9, 2.0, 0.8, 7), at(-6.95, -0.35, 0.9, 8), at(-6.95, 0.35, 0.75, 9)],
-  /** The forest: tall canopy at the back, cecropias on its light edges, big leaves below. */
-  canopy: [at(10.0, -4.75, 1.12, 1), at(11.15, -2.35, 0.98, 2), at(8.05, -7.0, 0.86, 3), at(11.45, 0.05, 0.8, 4), at(8.95, -5.95, 0.72, 6), at(6.1, 4.75, 0.72, 5)],
-  cecropia: [at(8.0, 4.95, 0.95, 1), at(9.3, -1.55, 0.95, 4), at(6.3, -3.05, 0.78, 5), at(5.05, 6.35, 0.75, 3)],
-  leaves: [at(9.35, -2.7, 1, 1), at(9.6, -0.5, 0.95, 2), at(6.6, -4.2, 0.9, 3), at(5.7, -3.7, 0.8, 4), at(6.75, -1.5, 0.95, 5), at(6.9, 3.25, 1, 6), at(5.2, 3.6, 1.05, 8), at(4.35, 4.5, 0.95, 7), at(6.9, 6.0, 0.85, 9), at(9.2, 4.55, 0.95, 10), at(8.55, -4.9, 1, 11), at(7.0, -6.0, 0.9, 12), at(11.3, 1.75, 0.95, 13), at(4.0, 3.45, 0.85, 14), at(7.55, 5.75, 0.95, 15), at(8.45, 3.6, 0.9, 16), at(10.55, 3.65, 0.95, 18), at(5.9, 6.95, 0.8, 17), at(10.4, -1.2, 0.95, 19), at(10.6, -3.6, 1, 20), at(9.5, -6.3, 0.85, 21), at(6.95, -0.35, 0.8, 22), at(3.95, 5.6, 0.75, 23), at(5.9, 5.55, 0.62, 24), at(8.15, 6.1, 0.6, 25), at(4.75, 4.05, 0.6, 26), at(6.2, 4.05, 0.62, 27), at(7.75, 4.0, 0.6, 28), at(10.0, 4.3, 0.62, 29), at(8.3, -3.9, 0.7, 31), at(10.75, 2.75, 0.6, 30), at(5.35, 7.35, 0.6, 32), at(6.4, -5.0, 0.62, 33), at(9.0, -0.35, 0.62, 34)],
-};
-/** Lamps: low, five, where the ways part. */
-export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.95, -1.55], polar(1.3, 9.15), polar(2.35, 4.4)];
+/* ---- the lamps ---- */
+/** Low, five: before the gate, at the forecourt, at the Costa's turn, by the bench on the crest, and where the forest's boards leave the plaza. */
+export const LAMPS: XZ[] = [onAxis(4.7, -1.05), [-2.05, 4.75], [-8.8, 2.4], polar(0.45, 8.62), polar(2.35, 4.4)];

@@ -1,6 +1,6 @@
 import type * as T from 'three';
-import type { TownContext } from './town-shared';
-import { groundAt, finish, type Steps } from './cuy-land';
+import { finish, type Steps, type TownContext } from './town-shared';
+import { groundAt } from './cuy-land';
 import { TERRACE_POTS } from './cuy-house';
 import { createCuyBuilt } from './cuy-built';
 import { createCuyTown } from './cuy-town';

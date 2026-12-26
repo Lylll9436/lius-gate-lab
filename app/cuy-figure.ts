@@ -15,11 +15,10 @@ import {
   STRAP_ROWS,
   type Hold,
   type MatiasFigure,
-  type Steps,
 } from './cuy-figure-look';
 import { armState, atEase, easeArm, figureClock, HIP, mix, mixV, reach, SHOE, SHOULDER, smooth, THIGH_R, type FigureJoints, type Material, type V3 } from './figure-rig';
 import { angleDiff, blendDay, planDay, polylineLength, smoothstep, walkProgress, type DayGait, type XZ } from './town-plan';
-import type { TownContext } from './town-shared';
+import { finish, type Steps, type TownContext } from './town-shared';
 
 /*
  * Matias Quintana's day on the zoo island: his motion (his look is cuy-figure-look.ts's). He is the shared
@@ -48,34 +47,33 @@ const { PI, sin, cos, hypot, abs, max, min, atan2, floor: whole } = Math;
 /* What he walks on                                                     */
 /* ------------------------------------------------------------------ */
 /**
- * What is laid on the land where he goes, over groundAt (cuy-land's walks, cuy-zoo's boards and bridges):
- * the plaza's, the forecourt's and the arrival's paving, the Costa's shell, the Sierra's setts, the
- * Selva's boards, the day meadow's turf; and the loop's two bridges (each from one bearing to another, on
- * the walk's own radius `r`: its deck runs from `foot` over the ground at one end to the other, arched by
- * `arch`). He steps up onto a layer and down off it over one of his steps: its edge eases away over `ease`
- * beside it. If any of these moves where it is built, it moves here: check-matias.mjs holds this floor to
- * the one drawn.
+ * How far beside a layer's edge he has stepped down off it, or not yet up onto it: one of his steps.
  */
-export const MATIAS_FLOOR = { paving: 0.028, shell: 0.014, setts: 0.018, boards: 0.085, turf: 0.002, ease: 0.26, bridges: [[-0.845, -0.565], [0.965, 1.225]] as [number, number][], r: 8.3, half: 0.56, foot: 0.04, arch: 0.2 };
-/** The floor drawn at a point of the island where he goes: what his soles stand on. */
+const STEP = 0.26;
+/**
+ * The floor drawn at a point of the island where he goes: what his soles stand on. It is what is laid over the
+ * ground there, by the plan's own table (cuy-plan's FLOOR and BRIDGES): the plaza's, the forecourt's and the
+ * arrival's paving, the Costa's shell, the Sierra's setts, the Selva's boards, and the loop's two bridges, which he
+ * goes on to and off as he steps on to a layer and off it. check-matias.mjs holds it to the floor that is drawn.
+ */
 export function matiasFloor(x: number, z: number) {
-  const F = MATIAS_FLOOR,
+  const F = C.FLOOR,
+    B = C.BRIDGES,
     ground = groundAt(x, z),
     { phi, r } = C.toPolar(x, z),
     // A layer's lift at `d` outside its edge.
-    laid = (lift: number, d: number) => (d <= 0 ? lift : d >= F.ease ? 0 : lift * (1 - smoothstep(d / F.ease))),
-    paved = min(C.plaza(x, z), C.forecourt(x, z), C.arrival(x, z));
-  let y = ground + max(laid(F.paving, paved), C.inSierra(x, z) ? laid(F.setts, C.sierraWalk(x, z)) : 0);
-  if (!C.inSierra(x, z))
-    y = max(y, ground + max(laid(F.shell, C.costaWalk(x, z)), laid(F.turf, hypot(x - C.MEADOW.x, z - C.MEADOW.z) - C.MEADOW.r), laid(F.boards, max(C.selvaWalk(x, z), -0.02 - C.plaza(x, z), 0.12 - C.channels(x, z)))));
-  if (abs(r - F.r) < F.half)
-    for (const [a, b] of F.bridges) {
-      const off = max(a - phi, phi - b) * r;
-      if (off >= F.ease) continue;
-      const end = (p: number) => groundAt(...C.polar(p, F.r)) + F.foot,
-        t = min(1, max(0, (phi - a) / (b - a))),
-        deck = mix(end(a), end(b), t) + F.arch * sin(PI * t);
-      y += max(0, deck - y) * (off > 0 ? 1 - smoothstep(off / F.ease) : 1);
+    laid = (lift: number, d: number) => (d <= 0 ? lift : d >= STEP ? 0 : lift * (1 - smoothstep(d / STEP))),
+    paved = min(C.plaza(x, z), C.forecourt(x, z), C.arrival(x, z)),
+    // (Where flags lie at two heights his boots are on both: their mean.)
+    mean = (a: number, b: number) => (a + b) / 2;
+  let y = ground + laid(mean(F.flags, F.ring), paved);
+  if (C.inSierra(x, z)) y = max(y, ground + laid(mean(F.setts[0], F.setts[1]), C.sierraWalk(x, z)));
+  else y = max(y, ground + laid(F.shell, C.costaWalk(x, z)), ground + laid(F.boards, C.boardwalk(x, z)));
+  if (abs(r - B.r) < B.half)
+    for (const span of B.spans) {
+      const { from, to } = span,
+        off = max(from - phi, phi - to) * r;
+      if (off < STEP) y += max(0, C.bridgeDeck(span, min(1, max(0, (phi - from) / (to - from)))) - y) * (off > 0 ? 1 - smoothstep(off / STEP) : 1);
     }
   return y;
 }
@@ -92,12 +90,12 @@ export const MATIAS_SEAT = { height: 0.46, back: -0.205, front: 0.135, long: 1.1
 /**
  * What stands on or by the loop's own line, over what the plan holds of it: the house's veranda (how far its
  * posts' feet come out from its east wall) and its doorstep (out from its south wall); the bench before the
- * aviary (its middle, its length along z and its depth); how far a lamp's hood comes out from its post at the
- * corners (cuy-plan's LAMPS: it is at his head's height); and the posts at the bridges' ends, `rail` either side of the walk's
- * middle, so that he goes on to a bridge and off it between them. He goes round them all, `clear` off, and
- * nearer the doorstep, which is low (`step`: the walk is narrow there).
+ * aviary (its length along z and its depth; cuy-plan's LOOKOUTS has its place); how far a lamp's hood comes out
+ * from its post at the corners (cuy-plan's LAMPS: it is at his head's height); and the posts at the bridges' ends,
+ * `rail` either side of the walk's middle, so that he goes on to a bridge and off it between them. He goes round
+ * them all, `clear` off, and nearer the doorstep, which is low (`step`: the walk is narrow there).
  */
-export const MATIAS_ROUND = { veranda: 0.76, doorstep: 0.47, bench: { at: [6.95, 1.95] as XZ, long: 1.2, deep: 0.36 }, lamp: 0.265, rail: 0.52, post: 0.1, clear: 0.36, step: 0.28 };
+export const MATIAS_ROUND = { veranda: 0.76, doorstep: 0.47, bench: { long: 1.2, deep: 0.36 }, lamp: 0.265, rail: 0.52, post: 0.1, clear: 0.36, step: 0.28 };
 /**
  * How he goes round, each measure off the plan's own lines:
  * - `film`: his lane along the crest as he films, off the crest's inner wall (SIERRA.r2), and `bench` past the
@@ -192,6 +190,7 @@ function* siteSteps(): Steps<MatiasSite> {
     P = C.PLAZA,
     R = MATIAS_ROUND,
     H = C.HOUSE,
+    [ax, az] = C.LOOKOUTS.aviary.bench,
     feed = { x: K.feed.at[0], z: K.feed.at[1], heading: K.feed.ry },
     [bx, bz] = K.bass.at,
     bench = C.toPolar(bx, bz),
@@ -227,9 +226,9 @@ function* siteSteps(): Steps<MatiasSite> {
     solids: [C.Field, number][] = [
       [C.box(H.x + R.veranda / 2, H.z, H.w + R.veranda, H.d), R.clear],
       [C.box(H.x, H.z + R.doorstep / 2, H.w, H.d + R.doorstep), R.step],
-      [C.box(R.bench.at[0] + 0.6, R.bench.at[1] + 0.6, R.bench.deep + 1.2, R.bench.long + 1.2), R.clear],
+      [C.box(ax + 0.6, az + 0.6, R.bench.deep + 1.2, R.bench.long + 1.2), R.clear],
       ...C.LAMPS.map(([x, z]): [C.Field, number] => [C.disc(x, z, R.lamp), R.clear]),
-      ...MATIAS_FLOOR.bridges.flat().flatMap((phi) => [-1, 1].map((side): [C.Field, number] => [C.disc(...C.polar(phi, MATIAS_FLOOR.r + side * R.rail), R.post), R.clear])),
+      ...C.BRIDGES.spans.flatMap(({ from, to }) => [from, to]).flatMap((phi) => [-1, 1].map((side): [C.Field, number] => [C.disc(...C.polar(phi, C.BRIDGES.r + side * R.rail), R.post), R.clear])),
     ],
     clear = ([x, z]: XZ): XZ => {
       for (const [f, off] of solids) {
@@ -274,13 +273,6 @@ function* siteSteps(): Steps<MatiasSite> {
       home,
     },
   };
-}
-/** A generator's work, all at once. */
-function done<R>(steps: Steps<R>): R {
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1063,7 +1055,7 @@ export function* matiasPlanSteps(): Steps<MatiasPlan> {
   return (plan ??= matiasDayOf(site));
 }
 /** The same at once, where no one has stepped through it yet (10 to 20 ms). */
-export const matiasPlan = () => plan ?? done(matiasPlanSteps());
+export const matiasPlan = () => plan ?? finish(matiasPlanSteps());
 /**
  * His day's times, in seconds from its start, for whoever lives by them (the cuys: with him on their meadow while
  * he feeds them, home over their bridge while he plays): `feed`, `film` and `play` from when to when, and its
@@ -1109,7 +1101,7 @@ export function matiasClock(him: MatiasFigure, plan: MatiasPlan) {
   });
 }
 /** Matias on the island, all at once (placeMatiasSteps does it in steps). */
-export const placeMatias = (ctx: { material: Material; animated: TownContext['animated'] }, parent: T.Object3D) => done(placeMatiasSteps(ctx, parent));
+export const placeMatias = (ctx: { material: Material; animated: TownContext['animated'] }, parent: T.Object3D) => finish(placeMatiasSteps(ctx, parent));
 /**
  * Matias on the zoo island, for its build: his figure in `parent` (the island's group: its origin the island's
  * middle, unturned), a pivot of its own (`keepSeparate`, `prebatched`: the town batches it part by part, town-

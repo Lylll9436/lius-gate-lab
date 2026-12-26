@@ -1,9 +1,9 @@
 import * as T from 'three';
 import { WASH_PEAK } from './city-materials';
-import { hash, noise2, palette, sstep, type TownContext } from './town-shared';
-import { CUY_LOOK as L, groundAt } from './cuy-land';
+import { hash, palette, type Steps, type TownContext } from './town-shared';
+import { CUY_GROUND, CUY_LOOK as L, groundAt } from './cuy-land';
 import { CUY_WALLS, DOOR_LIGHT, bench, lantern } from './cuy-house';
-import { Stock, blade, blend, block, cloth, cuts, frustum, plate, shade, stone, tone, tube, turned, under, underside, type P2, type Pen, type RGB, type Steps, type V3 } from './cuy-mason';
+import { Stock, blade, blend, block, cloth, cuts, frustum, plate, shade, stone, tone, tube, turned, under, underside, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 import type { XZ } from './cuy-plan';
 
@@ -19,7 +19,7 @@ const { PI, abs, atan2, cos, hypot, max, min, sin } = Math;
 /* Lines                                                                */
 /* ------------------------------------------------------------------ */
 /** The place a share t of the way along a line, and the way it runs there (rotation.y of a thing whose front goes on along it). */
-export function onLine(line: XZ[], t: number) {
+function onLine(line: XZ[], t: number) {
   let r = t * C.lengthOf(line);
   for (let k = 0; k + 1 < line.length; k++) {
     const [a, b] = [line[k], line[k + 1]],
@@ -29,28 +29,6 @@ export function onLine(line: XZ[], t: number) {
   }
   throw new Error('A line of no length.');
 }
-/** The cuys' bridge along its line (cuy-plan's), its two corners just rounded. */
-export const cuyLine: XZ[] = (() => {
-  const L = C.cuyBridge,
-    r = 0.26,
-    out: XZ[] = [L[0]];
-  for (let i = 1; i + 1 < L.length; i++) {
-    const [a, b, c] = [L[i - 1], L[i], L[i + 1]],
-      toward = (q: XZ): XZ => {
-        const l = hypot(q[0] - b[0], q[1] - b[1]);
-        return [b[0] + ((q[0] - b[0]) * r) / l, b[1] + ((q[1] - b[1]) * r) / l];
-      },
-      [p, q] = [toward(a), toward(c)];
-    for (let k = 0; k <= 6; k++) {
-      const t = k / 6;
-      out.push([(1 - t) ** 2 * p[0] + 2 * t * (1 - t) * b[0] + t * t * q[0], (1 - t) ** 2 * p[1] + 2 * t * (1 - t) * b[1] + t * t * q[1]]);
-    }
-  }
-  out.push(L[L.length - 1]);
-  return out;
-})();
-/** The height of the cuys' deck a share t of the way along it (0 their day meadow, 1 their square): level over the water, up to the square at its end. */
-export const cuyDeck = (t: number) => C.CUY_BRIDGE.y + (C.SIERRA.lower + 0.03 - C.CUY_BRIDGE.y) * C.ease((t - 0.62) / 0.36);
 
 /* ------------------------------------------------------------------ */
 /* Lamps                                                                */
@@ -74,32 +52,28 @@ const paving: C.Field = (x, z) => min(C.plaza(x, z), C.forecourt(x, z), C.arriva
 /** The grounds round a lamp in the order they are laid, each in cuy-land's own colour and cut along the plan's own line: the same ground with the light on it, not a disc over it. */
 function grounds(lx: number, lz: number): Ground[] {
   const one = (hex: string) => () => tone(hex),
-    // (Its broad patches between two tones; grass as the ground's own shader greys it.)
-    two = ([a, b]: string[], grass = false) => (x: number, z: number): RGB => {
-      const c = blend(tone(a), tone(b), sstep(noise2(x * 0.16 + 5, z * 0.16 + 3) * 0.6 + noise2(x * 0.43 + 11, z * 0.43 + 7) * 0.4, 0.3, 0.7));
-      return grass ? [c[0] * 0.89, c[1] * 0.909, c[2] * 0.861] : c;
+    // (Grass as the ground's own shader greys it.)
+    grass = (of: Ground['tone']) => (x: number, z: number): RGB => {
+      const c = of(x, z);
+      return [c[0] * 0.89, c[1] * 0.909, c[2] * 0.861];
     },
-    ring = (r: number, half: number): C.Field => (x, z) => abs(C.toPolar(x, z).r - r) - half;
+    ring = (r: number, half: number): C.Field => (x, z) => abs(C.toPolar(x, z).r - r) - half,
+    G = CUY_GROUND;
   if (C.inSierra(lx, lz)) {
-    // The crest walk's flags between their kerbs; or a terrace: the square, the two streets' earth, the turf.
+    // The crest walk's flags between their kerbs (and the meadow behind them); or a terrace: the square, the two streets' earth, the turf.
     if (C.toPolar(lx, lz).r > C.SIERRA.r2) return [{ inside: ring(8.36, 0.41), tone: one(L.sett) }, { tone: one(L.settDark) }];
-    return [{ inside: C.cuySquare, tone: one('#d8cfbb') }, ...[ring(5.19, 0.27), ring(6.64, 0.21)].map((inside) => ({ inside, tone: one('#dcc6a0') })), { tone: two(L.puna, true) }];
+    return [{ inside: C.cuySquare, tone: one(L.square) }, ...C.TOWN.streets.map((s) => ({ inside: ring(s.r, s.half), tone: one(L.earth) })), { tone: grass(G.puna) }];
   }
-  const [desert, forest, lawn] = [two(L.desert), two(L.forest, true), two(L.lawn, true)];
   return [
     // (Paving and shell walk each within its kerb.)
     { inside: (x, z) => paving(x, z) + 0.115, tone: one(L.plaza) },
     { inside: paving, tone: one(L.kerb) },
-    { inside: C.selvaWalk, tone: one('#5f4c33') },
+    { inside: C.selvaWalk, tone: one(L.boardUnder) },
     { inside: (x, z) => C.costaWalk(x, z) + 0.115, tone: one(L.shell) },
-    { inside: C.costaWalk, tone: one('#c9b592') },
-    { inside: (x, z) => hypot(x - C.MEADOW.x, z - C.MEADOW.z) - C.MEADOW.r, tone: two(['#8fb04c', '#9dbb58'], true) },
-    {
-      tone: (x, z) => {
-        const r = C.region(x, z);
-        return (C.coast(x, z).inland < 0 || r === 'costa' ? desert : r === 'selva' ? forest : lawn)(x, z);
-      },
-    },
+    { inside: C.costaWalk, tone: one(L.shellKerb) },
+    { inside: C.disc(C.MEADOW.x, C.MEADOW.z, C.MEADOW.r), tone: grass(G.meadow) },
+    { inside: (x, z) => (C.coast(x, z).inland < 0 || C.region(x, z) === 'costa' ? -1 : 1), tone: G.desert },
+    { tone: grass(G.green) },
   ];
 }
 /** A corner of the ground in a pool: its place, its height, and where it lies to each line the pool is cut along. */
@@ -413,13 +387,13 @@ export function createCuyBuilt(ctx: TownContext) {
 
   /* ---- the bridges and the boardwalk ---- */
   /** One of the loop's bridges over a channel: boards on two bowed beams, a rail and a lower one on four posts a side. */
-  function loopBridge(p: Pen, from: number, to: number, seed: number) {
-    const line = Array.from({ length: 13 }, (_, k): XZ => C.polar(from + ((to - from) * k) / 12, 8.3)),
-      [y0, y1] = [groundAt(...line[0]) + 0.04, groundAt(...line[12]) + 0.04],
-      y = (t: number) => y0 + (y1 - y0) * t + 0.2 * sin(PI * t),
+  function loopBridge(p: Pen, span: (typeof C.BRIDGES.spans)[number], seed: number) {
+    const B = C.BRIDGES,
+      line = Array.from({ length: 13 }, (_, k): XZ => C.polar(span.from + ((span.to - span.from) * k) / 12, B.r)),
+      y = (t: number) => C.bridgeDeck(span, t),
       timber = tone(W.timber),
       dark = tone(W.timberDark);
-    boards(p, line, 0.56, y, { pitch: 0.19, thick: 0.07, tones: [W.timber, '#a87d55', '#b98e64'], seed, lids: [0, 0.2, 0.4, 0.6, 0.8, 1] });
+    boards(p, line, B.half, y, { pitch: 0.19, thick: 0.07, tones: [W.timber, '#a87d55', '#b98e64'], seed, lids: [0, 0.2, 0.4, 0.6, 0.8, 1] });
     for (const s of [-1, 1]) {
       const side = (t: number, off: number, h: number): V3 => {
           const a = onLine(line, t);
@@ -441,41 +415,31 @@ export function createCuyBuilt(ctx: TownContext) {
       }
     }
   }
-  /** The cuys' bridge: narrow boards on piles over the basin, a step in plan, a low round kerb either side. */
+  /** The cuys' bridge: narrow boards on piles over the basin, a step in plan, a low round kerb either side; its boards run on over the coping at either end (their dark bed too) and come down behind it. */
   function cuyBridge(p: Pen) {
-    const half = C.CUY_BRIDGE.half,
-      dark = tone(W.timberDark);
-    // The kerbs' stations: close round the two corners, far along the straights; the underside's, wider.
-    const L = C.lengthOf(cuyLine),
-      // Its boards go from one bank to the other and rest on the edges of their stones, which are as high as they are; only the kerbs run on over them.
-      bank = (from: number, step: number) => {
-        let t = from;
-        for (let k = 0; k < 24; k++, t += step) {
-          const { x, z } = onLine(cuyLine, t);
-          if (C.channels(x, z) < 0.035) break;
-        }
-        return t;
-      },
-      span: P2 = [bank(0, 0.004), bank(1, -0.004)],
-      stations: number[] = [0],
-      lids = [span[0]];
+    const { half, up } = C.CUY_BRIDGE,
+      line = C.cuyLine,
+      dark = tone(W.timberDark),
+      L = C.lengthOf(line),
+      climb = (t: number) => up[0] + (up[1] - up[0]) * t,
+      sorted = (list: number[]) => list.sort((a, b) => a - b),
+      // The kerbs' stations: close round the two corners, far along the straights, and where the deck climbs; its underside's, wider.
+      stations: number[] = [0, climb(0.15), climb(0.5), climb(0.85)],
+      lids = [0, climb(0), climb(0.25), climb(0.5), climb(0.75), climb(1), 1];
     let past = 0;
-    for (let k = 0; k + 1 < cuyLine.length; k++) {
-      past += hypot(cuyLine[k + 1][0] - cuyLine[k][0], cuyLine[k + 1][1] - cuyLine[k][1]);
-      if (k % 7 === 0 || k % 2 === 0 || k + 2 === cuyLine.length) stations.push(past / L);
-      if (k % 7 === 0 || k % 7 === 3 || k % 7 === 6) lids.push(min(span[1], past / L));
+    for (let k = 0; k + 1 < line.length; k++) {
+      past += hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]);
+      if (k % 7 === 0 || k % 2 === 0 || k + 2 === line.length) stations.push(past / L);
+      if ((k % 7 === 0 || k % 7 === 3 || k % 7 === 6) && k + 2 < line.length) lids.push(past / L);
     }
-    // (One more length where the deck begins to climb, or the bed would come up through it.)
-    lids.push(0.64);
-    boards(p, cuyLine, half, (t) => cuyDeck(t), { pitch: 0.158, thick: 0.07, tones: ['#b98d62', '#c49a6e', '#ad8158'], seed: 11, span, lids: lids.sort((a, b) => a - b), lip: 0.024 });
-    stations.push(0.8, 0.9);
-    stations.sort((a, b) => a - b);
+    boards(p, line, half, C.cuyDeck, { pitch: 0.158, thick: 0.07, tones: ['#b98d62', '#c49a6e', '#ad8158'], seed: 11, lids: sorted(lids), lip: 0.024 });
+    sorted(stations);
     for (const s of [-1, 1]) {
       const side = (t: number, h: number): V3 => {
-        const [a, b] = [onLine(cuyLine, max(0, t - 0.006)), onLine(cuyLine, min(1, t + 0.006))],
-          at = onLine(cuyLine, t),
+        const [a, b] = [onLine(line, max(0, t - 0.006)), onLine(line, min(1, t + 0.006))],
+          at = onLine(line, t),
           ry = atan2(b.x - a.x, b.z - a.z);
-        return [at.x + s * (half - 0.01) * cos(ry), cuyDeck(t) + h, at.z - s * (half - 0.01) * sin(ry)];
+        return [at.x + s * (half - 0.01) * cos(ry), C.cuyDeck(t) + h, at.z - s * (half - 0.01) * sin(ry)];
       };
       // (Inside a corner the stations crowd together: one is enough.)
       const kerb = stations.map((t) => side(t, 0.045)).filter((q, k, all) => k === 0 || k + 1 === all.length || hypot(q[0] - all[k - 1][0], q[2] - all[k - 1][2]) > 0.06);
@@ -486,9 +450,14 @@ export function createCuyBuilt(ctx: TownContext) {
       }
     }
   }
-  /** The forest's boardwalk, its boards fanning round the bend, swelling before the aviary; the lamps light it. */
-  const boardwalk = (p: Pen) =>
-    boards(p.lit(lampLight()), C.LOOP.selva, C.boardHalf, (_t, x, z) => groundAt(x, z) + 0.085, { pitch: 0.265, thick: 0.08, tones: ['#a27a55', '#af8660', '#96704c'], seed: 17, keep: (x, z) => C.channels(x, z) > 0.12 && C.plaza(x, z) > -0.02 });
+  /** The forest's boardwalk, from the last board of the bridge to the plaza's kerb, its boards fanning round the bend, swelling before the aviary; the lamps light it. */
+  function boardwalk(p: Pen) {
+    const line = C.LOOP.selva,
+      on = (t: number) => ((q) => C.boardwalk(q.x, q.z) < 0)(onLine(line, t));
+    let from = 0;
+    while (!on(from)) from += 0.0005;
+    boards(p.lit(lampLight()), line, C.boardHalf, (_t, x, z) => groundAt(x, z) + C.FLOOR.boards, { pitch: 0.265, thick: 0.08, tones: ['#a27a55', '#af8660', '#96704c'], seed: 17, span: [from, 1] });
+  }
 
   /* ---- walls people lean on, rails, seats ---- */
   function* edges(p: Pen, timber: Pen): Steps {
@@ -518,11 +487,10 @@ export function createCuyBuilt(ctx: TownContext) {
     {
       const M = C.MEADOW,
         ring = Array.from({ length: 73 }, (_, k): XZ => [M.x + (M.r + 0.02) * sin((k / 72) * 2 * PI), M.z + (M.r + 0.02) * cos((k / 72) * 2 * PI)]),
-        open = ([x, z]: XZ) => C.channels(x, z) > 0.34 && C.plaza(x, z) > 0.12 && C.selvaWalk(x, z) > 0.1 && hypot(x - C.cuyBridge[0][0], z - C.cuyBridge[0][1]) > 0.85,
         runs: XZ[][] = [],
         run: XZ[] = [];
       for (const q of ring) {
-        if (open(q)) run.push(q);
+        if (C.meadowWall(...q) > 0) run.push(q);
         else if (run.length) runs.push(run.splice(0));
       }
       if (run.length) runs.push(run);
@@ -550,7 +518,8 @@ export function createCuyBuilt(ctx: TownContext) {
       B = C.KEEPER.bass;
     seat(B.at[0] - 0.035 * sin(B.ry), B.at[1] - 0.035 * cos(B.ry), B.ry, 1.16, 1);
     // (Painted, on the boardwalk's bare boards.)
-    seat(6.95, 1.95, atan2(C.AVIARY.at[0] - 6.95, C.AVIARY.at[1] - 1.95), 1.1, 2, W.blue);
+    const [ax, az] = C.LOOKOUTS.aviary.bench;
+    seat(ax, az, atan2(C.AVIARY.at[0] - ax, C.AVIARY.at[1] - az), 1.1, 2, W.blue);
   }
 
   /* ---- the aviary ---- */
@@ -639,7 +608,7 @@ export function createCuyBuilt(ctx: TownContext) {
   function lamps(g: T.Object3D, p: Pen) {
     C.LAMPS.forEach(([x, z], k) => {
       // (One stands on the boardwalk: on its boards.)
-      const q = p.at(x, groundAt(x, z) + (C.selvaWalk(x, z) < -0.1 ? 0.085 : 0), z, C.AXIS + k * 0.9);
+      const q = p.at(x, groundAt(x, z) + (C.boardwalk(x, z) < -0.1 ? C.FLOOR.boards : 0), z, C.AXIS + k * 0.9);
       frustum(q, -0.12, 0.3, 0.3, 0.13, 0.22, 0.22, tone(W.stoneLight), { top: true, foot: 0.82 });
       block(q, -0.058, 0.058, 0.13, 0.5, -0.058, 0.058, tone(W.timberDark), { bevel: 0.016, hide: 'ud' });
       lantern(g, material, q.at(0, 0.5, 0), 1.25);
@@ -716,8 +685,7 @@ export function createCuyBuilt(ctx: TownContext) {
     yield;
     boats(w);
     yield;
-    loopBridge(w, -0.845, -0.565, 5);
-    loopBridge(w, 0.965, 1.225, 9);
+    C.BRIDGES.spans.forEach((span, k) => loopBridge(w, span, 5 + 4 * k));
     yield;
     boardwalk(w);
     yield;

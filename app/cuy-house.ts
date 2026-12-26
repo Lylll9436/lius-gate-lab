@@ -1,9 +1,9 @@
 import * as T from 'three';
 import { WASH_PEAK } from './city-materials';
-import { hash, palette, type TownContext } from './town-shared';
+import { finish, hash, palette, type Steps, type TownContext } from './town-shared';
 import type { WindowRole } from './town-batch';
 import type { Kit } from './town-kit';
-import { Stock, block, cloth, cuts, finish, frame, frustum, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, type P2, type Pen, type RGB, type Steps, type V3 } from './cuy-mason';
+import { Stock, block, cloth, cuts, frame, frustum, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 
 /** The zoo's colours in masonry and joinery (the brief's: adobe, andesite, clay, blue joinery, timber, straw, the woven bands). */

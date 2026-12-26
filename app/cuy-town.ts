@@ -1,8 +1,8 @@
 import * as T from 'three';
-import { hash, palette, type TownContext } from './town-shared';
-import { groundAt } from './cuy-land';
+import { hash, palette, type Steps, type TownContext } from './town-shared';
+import { CUY_LOOK, groundAt } from './cuy-land';
 import { CUY_WALLS, lantern, pane, ZOO_LANTERNS } from './cuy-house';
-import { Stock, block, cloth, frame, frustum, plate, ridge, shade, slope, thatch, tiles, tone, trapezoid, turned, under, underside, type P2, type Pen, type RGB, type Steps, type Straw, type V3 } from './cuy-mason';
+import { Stock, block, cloth, frame, frustum, plate, ridge, shade, slope, thatch, tiles, tone, trapezoid, turned, under, underside, type P2, type Pen, type RGB, type Straw, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 
 /*
@@ -185,17 +185,17 @@ export function createCuyTown(ctx: TownContext) {
   /** The ramp from the square to the upper street: earth between two stone cheeks, with cleats, a small lantern on a post at each cheek's foot. */
   function ramp(g: T.Object3D, p: Pen, timber: Pen, w: number, rise: number, run: number) {
     const k = atan2(rise, run),
-      earth = tone('#dcc6a0');
-    p.face([[-w / 2, 0.02, run], [w / 2, 0.02, run], [w / 2, rise, 0], [-w / 2, rise, 0]], [0, cos(k), Math.sin(k)], [shade(earth, 0.94), shade(earth, 0.94), earth, earth]);
+      earth = tone(CUY_LOOK.earth);
+    p.face([[-w / 2, 0, run], [w / 2, 0, run], [w / 2, rise, 0], [-w / 2, rise, 0]], [0, cos(k), Math.sin(k)], [shade(earth, 0.94), shade(earth, 0.94), earth, earth]);
     p.face([[-w / 2, rise, 0], [w / 2, rise, 0], [w / 2, rise, -0.14], [-w / 2, rise, -0.14]], [0, 1, 0], earth);
     // (A cheek's outline lies in the ramp's own run: x down it, y up.)
-    for (const x of [-w / 2, w / 2 + 0.09]) plate(p.at(x, 0, 0, -PI / 2), [[-0.14, -0.06], [run + 0.05, -0.06], [run + 0.05, 0.1], [0, rise + 0.075], [-0.14, rise + 0.075]], 0, 0.09, tone(W.stone[1]), { bevel: 0.018, back: true, open: [0] });
+    for (const x of [-w / 2, w / 2 + 0.09]) plate(p.at(x, 0, 0, -PI / 2), [[-0.14, -0.08], [run + 0.05, -0.08], [run + 0.05, 0.08], [0, rise + 0.075], [-0.14, rise + 0.075]], 0, 0.09, tone(W.stone[1]), { bevel: 0.018, back: true, open: [0] });
     for (const q of [-1, 1]) {
       const n = p.at(q * (w / 2 + 0.045), 0, run);
-      block(n, -0.062, 0.062, -0.06, 0.17, -0.062, 0.062, tone(W.stoneLight), { bevel: 0.018, hide: 'ud' });
-      lantern(g, material, n.at(0, 0.17, 0), 0.62);
+      block(n, -0.062, 0.062, -0.08, 0.15, -0.062, 0.062, tone(W.stoneLight), { bevel: 0.018, hide: 'ud' });
+      lantern(g, material, n.at(0, 0.15, 0), 0.62);
     }
-    for (const u of [0.16, 0.33, 0.5, 0.67]) block(timber.grain(0, u * 9).at(0, rise * (1 - u / run) + 0.004, u, 0, k), -w / 2 + 0.01, w / 2 - 0.01, 0, 0.03, -0.035, 0.035, tone(W.timberDark), { bevel: 0.01, hide: 'dlr' });
+    for (const u of [0.16, 0.33, 0.5, 0.67]) block(timber.grain(0, u * 9).at(0, rise * (1 - u / run) - 0.006, u, 0, k), -w / 2 + 0.01, w / 2 - 0.01, 0, 0.03, -0.035, 0.035, tone(W.timberDark), { bevel: 0.01, hide: 'dlr' });
   }
   /** A narrow kitchen bed of quinoa, `long` along the frame's x behind a low stone edge: a bank of broad leaves and the tall ripening plumes over it. */
   function bed(p: Pen, plume: string, seed: number) {
@@ -260,9 +260,10 @@ export function createCuyTown(ctx: TownContext) {
     fountain(on(p, C.TOWN.square.phi - 0.03, 5.72, 0, 0.02));
     {
       const S = C.SIERRA,
-        [x, z] = C.polar(C.TOWN.ramp.phi, S.r1),
-        at = [x, S.lower - 0.02, z, C.inward(C.TOWN.ramp.phi)] as const;
-      ramp(g, p.at(...at), t.at(...at), C.TOWN.ramp.w, S.upper - S.lower + 0.03, 0.84);
+        { phi, w, run } = C.TOWN.ramp,
+        [x, z] = C.polar(phi, S.r1),
+        at = [x, S.lower, z, C.inward(phi)] as const;
+      ramp(g, p.at(...at), t.at(...at), w, S.upper - S.lower + C.FLOOR.ramp, run);
     }
     stall(on(p, 0.03, 6.02));
     yield;

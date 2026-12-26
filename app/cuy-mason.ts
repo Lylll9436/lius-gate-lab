@@ -20,15 +20,6 @@ import { hash } from './town-shared';
 export type V3 = [number, number, number];
 export type P2 = [number, number];
 export type RGB = readonly [number, number, number];
-/** Stepwise work: a generator that yields wherever it may be left off (town-shared's Steps, where the islands are built late). */
-export type Steps<R = void> = Generator<string | void, R, void>;
-/** Stepwise work, all of it at once. */
-export function finish<R>(steps: Steps<R>): R {
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
-}
 
 const { PI, cos, sin, hypot, min, max, abs } = Math;
 const tones = new Map<string, RGB>();

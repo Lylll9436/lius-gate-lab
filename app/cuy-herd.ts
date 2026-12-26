@@ -5,7 +5,7 @@ import * as C from './cuy-plan';
 import type { XZ } from './cuy-plan';
 import { figureClock, mix, smooth } from './figure-rig';
 import { angleDiff, walkProgress, walkTiming, type DayGait } from './town-plan';
-import { hash, type TownContext } from './town-shared';
+import { finish, hash, type Steps, type TownContext } from './town-shared';
 
 /*
  * The cuys' day on the zoo island. Eight of them live by their keeper's: noses in the greens while he
@@ -26,56 +26,20 @@ import { hash, type TownContext } from './town-shared';
  */
 const { PI, abs, atan2, ceil, cos, floor, hypot, max, min, round, sin } = Math;
 const TAU = PI * 2;
-export type Steps<R = void> = Generator<void, R, void>;
 
 /* ------------------------------------------------------------------ */
 /* What they walk on                                                    */
 /* ------------------------------------------------------------------ */
-/**
- * What is laid on the ground where they go, over groundAt (cuy-land's): the streets' earth, each street a band
- * round the plaza (`r` out and `half` to either side, from one bearing to another), the square's slab, the
- * plaza's stone, and how far the turf `dip`s along its kerb; and the ramp up to the upper street (cuy-town's):
- * how far it runs in from the terrace's wall, and how far over the lower street its foot is and over the upper
- * its head.
- */
-export const HERD_FLOOR = {
-  street: 0.016,
-  streets: [{ r: 5.19, half: 0.27, from: -0.46, to: 0.82 }, { r: 6.64, half: 0.21, from: -0.3, to: 0.68 }],
-  square: 0.03,
-  plaza: 0.034,
-  dip: 0.05,
-  ramp: { run: 0.84, foot: -0.005, head: 0.01 },
-};
-/** The bridge along its line, its two corners rounded as it is built. */
-function bridgeLine(): XZ[] {
-  const L = C.CUY_BRIDGE.line,
-    out: XZ[] = [L[0]];
-  for (let i = 1; i + 1 < L.length; i++) {
-    const [a, b, c] = [L[i - 1], L[i], L[i + 1]],
-      toward = (q: XZ): XZ => {
-        const l = hypot(q[0] - b[0], q[1] - b[1]);
-        return [b[0] + ((q[0] - b[0]) * 0.26) / l, b[1] + ((q[1] - b[1]) * 0.26) / l];
-      },
-      [p, q] = [toward(a), toward(c)];
-    for (let k = 0; k <= 6; k++) {
-      const t = k / 6;
-      out.push([(1 - t) ** 2 * p[0] + 2 * t * (1 - t) * b[0] + t * t * q[0], (1 - t) ** 2 * p[1] + 2 * t * (1 - t) * b[1] + t * t * q[1]]);
-    }
-  }
-  out.push(L[L.length - 1]);
-  return out;
-}
-/** Its deck's height a share t of the way along it: level over the water, up to the square at its end. */
-const deckAt = (t: number) => C.CUY_BRIDGE.y + (C.SIERRA.lower + 0.03 - C.CUY_BRIDGE.y) * C.ease((t - 0.62) / 0.36);
-/** The floor drawn at any place of theirs: the meadow, the bridge, the square, the streets and the ramp between them. */
+/** The floor drawn at any place of theirs, by the plan's table (cuy-plan's FLOOR): the meadow, the bridge, the square, the streets and the ramp between them. */
 export function herdFloor(): (x: number, z: number) => number {
-  const F = HERD_FLOOR,
+  const F = C.FLOOR,
     S = C.SIERRA,
-    line = bridgeLine(),
+    { streets, ramp } = C.TOWN,
+    line = C.cuyLine,
     long = C.lengthOf(line),
     { half } = C.CUY_BRIDGE,
-    [rx, rz] = C.polar(C.TOWN.ramp.phi, S.r1),
-    ry = C.inward(C.TOWN.ramp.phi),
+    [rx, rz] = C.polar(ramp.phi, S.r1),
+    ry = C.inward(ramp.phi),
     [rs, rc] = [sin(ry), cos(ry)];
   return (x, z) => {
     // On the bridge, or a step before either end of it (first: the ground under its deck is not asked for).
@@ -92,19 +56,19 @@ export function herdFloor(): (x: number, z: number) => number {
       past += l;
     }
     const on = near < half + 0.05 ? smooth(at, -0.1, 0.04) * (1 - smooth(at, long - 0.04, long + 0.1)) : 0,
-      deck = on ? deckAt(min(1, max(0, at / long))) : 0;
+      deck = on ? C.cuyDeck(min(1, max(0, at / long))) : 0;
     if (on === 1) return deck;
     let y = groundAt(x, z);
     if (C.inSierra(x, z)) {
       const { phi, r } = C.toPolar(x, z);
       if (C.cuySquare(x, z) < 0) y += F.square;
-      else if (F.streets.some((s) => abs(r - s.r) < s.half && phi > s.from && phi < s.to)) y += F.street;
+      else if (streets.some((s) => abs(r - s.r) < s.half && phi > s.from && phi < s.to)) y += F.street;
       // On the ramp: `down` it from the terrace's wall, toward the plaza.
       const down = (x - rx) * rs + (z - rz) * rc;
-      if (down > -0.14 && down < F.ramp.run && abs((x - rx) * rc - (z - rz) * rs) < C.TOWN.ramp.w / 2) y = max(y * +(down > 0), mix(S.upper + F.ramp.head, S.lower + F.ramp.foot, max(0, down) / F.ramp.run));
+      if (down > -0.14 && down < ramp.run && abs((x - rx) * rc - (z - rz) * rs) < ramp.w / 2) y = max(y * +(down > 0), mix(S.upper + F.ramp, S.lower, max(0, down) / ramp.run));
     } else {
       const off = C.plaza(x, z);
-      y = off < 0 ? C.PLAZA.y + F.plaza : y - F.dip * (1 - smooth(off, -0.05, 0.25));
+      y = off < 0 ? C.PLAZA.y + F.ring : y - F.dip * (1 - smooth(off, -0.05, 0.25));
     }
     return on ? mix(y, deck, on) : y;
   };
@@ -361,13 +325,7 @@ const four = (s: Stand, size: number) => {
 const nodded = (s: Stand, nod: number, size: number, feet = four(s, size)): CuyMoment => ({ x: s.x, y: s.y - BODY.axle * size * sin(nod), z: s.z, heading: s.h, pitch: nod - Math.atan(s.climb), roll: 0, squash: 1, feet });
 
 /** The eight's day for the keeper's times, all at once. */
-export function herdDay(times: HerdTimes): HerdDay {
-  const steps = herdDaySteps(times);
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
-}
+export const herdDay = (times: HerdTimes): HerdDay => finish(herdDaySteps(times));
 /** The eight's day, worked out one way at a time. */
 export function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
   const { feed, play, period } = times,

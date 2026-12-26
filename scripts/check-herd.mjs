@@ -404,7 +404,7 @@ function nearest(p, far, top, alsoThem = false) {
   });
   off.sort((a, b) => a - b);
   // (The turf is soft at the plaza's kerb; and a paw on one of the ramp's battens, 0.044 thick, is in it.)
-  assert(most.over[0] <= 0.03 && (most.under?.[0] ?? 0) <= 0.048, `A cuy's paw is off the ground drawn under it: over it ${told(most, 'over')}, in it ${told(most, 'under')}. (HERD_FLOOR in cuy-herd.ts is what the island's ground and buildings lay where they go.)`);
+  assert(most.over[0] <= 0.03 && (most.under?.[0] ?? 0) <= 0.048, `A cuy's paw is off the ground drawn under it: over it ${told(most, 'over')}, in it ${told(most, 'under')}. (FLOOR in cuy-plan.ts is what the island's ground and buildings lay where they go.)`);
   assert(off[Math.floor(0.95 * off.length)] <= 0.012, `The floor the cuys walk on is not the one drawn: of their paws one in twenty is ${f3(off[Math.floor(0.95 * off.length)])} off it.`);
   assert((most.touch?.[0] ?? 0) <= 0.05, `Something stands in a cuy's way: it goes ${told(most, 'touch')} into it.`);
   said.push(`their paws on the ground drawn (95 in 100 to ${f3(off[Math.floor(0.95 * off.length)])}, the most ${f3(max(most.over[0], most.under?.[0] ?? 0))}), their coats touching what stands by their ways by ${f3(most.touch?.[0] ?? 0)} at the most`);

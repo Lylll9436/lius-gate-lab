@@ -1,9 +1,8 @@
 import * as T from 'three';
-import { hash, mix, sstep, type TownContext } from './town-shared';
+import { hash, mix, sstep, type Steps, type TownContext } from './town-shared';
 import type { SurfaceKind } from './city-materials';
 import { noise3 } from './town-nature';
 import * as C from './cuy-plan';
-import type { Spot } from './cuy-plan';
 import { cloud, crownOf, shadeOf, type Cloud, type LeafLook, type LeafRow } from './cuy-leafy';
 import { blade, blend, createSheet, joinRows, limb, skin, spike, toneOf, unit, type Row, type Sheet, type Tone, type V3 } from './cuy-shapes';
 
@@ -40,6 +39,8 @@ type Ground = (x: number, z: number) => number;
 /* ------------------------------------------------------------------ */
 /* The planting plan                                                    */
 /* ------------------------------------------------------------------ */
+/** Where a plant stands, how big it is, and its own seed. */
+type Spot = { x: number; z: number; s: number; seed: number };
 const at = (x: number, z: number, s: number, seed: number): Spot => ({ x, z, s, seed });
 const on = (phi: number, r: number, s: number, seed: number): Spot => at(...C.polar(phi, r), s, seed);
 const pool = (along: number, out: number, s: number, seed: number): Spot => at(...C.poolPoint(along, out), s, seed);
@@ -79,7 +80,7 @@ export const PLANTING = {
   lomas: { line: [[-5.0, 8.3], [-3.9, 8.6], [-2.8, 8.5], [-1.7, 8.1], [-0.9, 7.95]] as C.XZ[], wide: 0.46, count: 40 },
 };
 
-/** Where the forest's crowns keep the ground in shade: middle and reach (for whoever paints the ground under them). */
+/** Where the forest's crowns keep the ground in shade: middle and reach (cuy-land paints its floor deeper there). */
 export const FOREST_SHADE = [
   { x: PLANTING.giant.x + 0.35, z: PLANTING.giant.z + 0.1, r: 2.7 },
   ...PLANTING.canopy.map((s) => ({ x: s.x, z: s.z, r: 1.55 * s.s })),
@@ -99,7 +100,7 @@ const BIG: LeafRow[] = [
     { n: 6, from: 0.14, long: 0.58, wide: 0.17, lift: 0.4, droop: 0.8 },
   ];
 /** The forest's one giant, a ceiba (lupuna): a pale trunk on five plank buttresses, level limbs, a broad crown in tiers of leafy clouds. Stepped: its wood, then its crown a few clouds at a time. */
-export function* ceiba(wood: Sheet, leaf: Sheet, s: Spot, ground: Ground) {
+export function* ceiba(wood: Sheet, leaf: Sheet, s: Spot, ground: Ground): Steps {
   const h = (n: number) => hash(s.seed * 31.3 + n * 2.3),
     k = s.s,
     y = ground(s.x, s.z) - 0.02,
@@ -152,11 +153,11 @@ export function* ceiba(wood: Sheet, leaf: Sheet, s: Spot, ground: Ground) {
     clouds.push({ at: p, r: (0.84 + 0.14 * h(75 + i)) * k, h: 0.33 * k, tip: [Math.cos(a) * 0.09, Math.sin(a) * 0.09], seed: 120 + i, stretch: 1.12, turn: a });
   }
   clouds.push({ at: [cx - 0.15 * k, y + 5.62 * k, cz + 0.12 * k], r: 0.86 * k, h: 0.34 * k, seed: 140, stretch: 1.15, turn: 0.5 });
-  yield 'ceiba';
+  yield;
   const look: LeafLook = { body: P('ceibaLeaf'), body2: P('ceibaLeaf2'), under: P('ceibaUnder'), lit: P('ceibaTop') };
   for (const [i, q] of clouds.entries()) {
     cloud(leaf, q, BIG, look, { round: 1.25, shade: shadeOf(clouds, q) });
-    if (i % 4 === 3) yield 'ceiba';
+    if (i % 4 === 3) yield;
   }
 }
 /** A tree of the canopy under it: a slim trunk and a round, deeper crown of a few clouds. */
@@ -583,19 +584,19 @@ export function loma(S: Sheet, i: number, ground: Ground) {
 /* ------------------------------------------------------------------ */
 /* The planting, a few plants at a time                                 */
 /* ------------------------------------------------------------------ */
-/** Grows a list of plants, a step (its name) after every few of them. */
-function* grow<S>(name: string, list: readonly S[], every: number, one: (s: S, i: number) => void) {
+/** Grows a list of plants, a step after every few of them. */
+function* grow<S>(list: readonly S[], every: number, one: (s: S, i: number) => void): Steps {
   for (const [i, s] of list.entries()) {
     one(s, i);
-    if (i % every === every - 1) yield name;
+    if (i % every === every - 1) yield;
   }
 }
 /**
- * The whole planting into `g`, in steps of about a millisecond (each yields its name), so that it can be
- * built between two frames. `ground` is the ground's height at a place of the island, `pots` the places on
- * the house's terrace where an agave stands.
+ * The whole planting into `g`, in steps of about a millisecond, so that it can be built between two frames.
+ * `ground` is the ground's height at a place of the island, `pots` the places on the house's terrace where an
+ * agave stands.
  */
-export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground, pots: readonly { x: number; y: number; z: number }[]) {
+export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground, pots: readonly { x: number; y: number; z: number }[]): Steps {
   const wood = createSheet(),
     crowns = createSheet(),
     low = createSheet(),
@@ -603,19 +604,19 @@ export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground, pot
     N = PLANTING,
     y = (s: Spot) => ground(s.x, s.z);
   yield* ceiba(wood, crowns, N.giant, ground);
-  yield* grow('canopy', N.canopy, 1, (s) => canopyTree(wood, crowns, s, y(s) - 0.02));
-  yield* grow('cecropia', N.cecropia, 1, (s) => cecropia(wood, crowns, s, y(s) - 0.02));
-  yield* grow('quenua', N.quenua, 1, (s) => quenua(wood, crowns, s, y(s) - 0.02));
-  yield* grow('leaves', N.leaves, 10, (s) => bigLeaves(low, s, y(s)));
-  yield* grow('paddles', N.paddles, 4, (s) => paddles(low, s, y(s)));
-  yield* grow('ichu', N.ichu, 7, (s) => ichu(low, s, ground));
-  yield* grow('cushions', N.cushions, 3, (s) => cushion(low, bloom, s, y(s)));
-  yield* grow('cactus', N.cactus, 2, (s) => cactus(low, bloom, s, y(s) - 0.02));
-  yield* grow('agave', N.agave, 3, (s) => agave(low, s, y(s)));
-  yield* grow('pots', pots, 2, (p, i) => agave(low, { x: p.x, z: p.z, s: 0.72, seed: i + 40 }, p.y, 9));
-  yield* grow('totora', N.totora, 2, (s) => totora(low, s, Math.min(y(s), 0.05)));
+  yield* grow(N.canopy, 1, (s) => canopyTree(wood, crowns, s, y(s) - 0.02));
+  yield* grow(N.cecropia, 1, (s) => cecropia(wood, crowns, s, y(s) - 0.02));
+  yield* grow(N.quenua, 1, (s) => quenua(wood, crowns, s, y(s) - 0.02));
+  yield* grow(N.leaves, 10, (s) => bigLeaves(low, s, y(s)));
+  yield* grow(N.paddles, 4, (s) => paddles(low, s, y(s)));
+  yield* grow(N.ichu, 7, (s) => ichu(low, s, ground));
+  yield* grow(N.cushions, 3, (s) => cushion(low, bloom, s, y(s)));
+  yield* grow(N.cactus, 2, (s) => cactus(low, bloom, s, y(s) - 0.02));
+  yield* grow(N.agave, 3, (s) => agave(low, s, y(s)));
+  yield* grow(pots, 2, (p, i) => agave(low, { x: p.x, z: p.z, s: 0.72, seed: i + 40 }, p.y, 9));
+  yield* grow(N.totora, 2, (s) => totora(low, s, Math.min(y(s), 0.05)));
   lomaGround(bloom, ground);
-  yield* grow('lomas', Array.from({ length: N.lomas.count }), 14, (_, i) => loma(bloom, i, ground));
+  yield* grow(Array.from({ length: N.lomas.count }), 14, (_, i) => loma(bloom, i, ground));
   for (const [name, S, kind, shadow] of [['cuy-wood', wood, 'bark', true], ['cuy-crowns', crowns, 'foliage', true], ['cuy-low', low, 'foliage', true], ['cuy-bloom', bloom, 'foliage', false]] as [string, Sheet, SurfaceKind, boolean][]) {
     const m = new T.Mesh(S.geometry(), ctx.material('#ffffff', kind));
     m.name = name;
@@ -623,10 +624,6 @@ export function* plantSteps(ctx: TownContext, g: T.Object3D, ground: Ground, pot
     m.receiveShadow = true;
     if (!shadow) m.userData.noShadow = true;
     g.add(m);
-    yield name;
+    yield;
   }
-}
-/** The same in one go. */
-export function plantAll(...o: Parameters<typeof plantSteps>) {
-  for (const _ of plantSteps(...o));
 }

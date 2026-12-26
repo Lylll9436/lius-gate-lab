@@ -18,7 +18,7 @@ import * as T from 'three';
 //   stays there (a hundredth a step as a rule); his arms never straight;
 // - his soles: the lower one 0.008 off his floor wherever that is level, 0.025 over a layer's edge or a
 //   bridge's end; and that floor (matiasFloor) the one drawn, layer by layer (its table is printed when one
-//   is off: MATIAS_FLOOR is then what to change);
+//   is off: cuy-plan's FLOOR and BRIDGES hold what is laid where);
 // - his ways: 0.27 in plan from every solid but the bench he comes to and the wall before it, and all of him
 //   0.01 or more from everything, everywhere, his bench under him and his bass on it apart;
 // - his hands: on the greens and the stick, on the bass's neck and its strings all the while he plays, his
@@ -408,14 +408,14 @@ const soles = joints.knees.map((knee) => {
 /* ---- his floor against the one drawn ---- */
 {
   const layers = new Map(),
-    B = F.MATIAS_FLOOR,
+    B = C.BRIDGES,
     layerAt = (x, z) => {
       const { phi, r } = C.toPolar(x, z);
-      for (const [a, b] of B.bridges)
+      for (const { from: a, to: b } of B.spans)
         if (Math.abs(r - B.r) < B.half + 0.14 && phi > a - 0.05 && phi < b + 0.05) return phi > a + 0.02 && phi < b - 0.02 ? 'bridges' : 'their ends';
       if (C.inSierra(x, z)) return C.sierraWalk(x, z) < -0.03 ? 'setts' : 'their edge';
       const hub = Math.min(C.plaza(x, z), C.forecourt(x, z), C.arrival(x, z)),
-        boards = Math.max(C.selvaWalk(x, z), 0.12 - C.channels(x, z));
+        boards = C.boardwalk(x, z);
       if (hub < -0.05) return 'paving';
       if (hub < 0.3) return 'its edge';
       if (boards < -0.03) return 'boards';
@@ -443,7 +443,7 @@ const soles = joints.knees.map((knee) => {
       return { name, n: off.length, low: at(0.1), mid: at(0.5), high: at(0.9) };
     }),
     table = rows.map((r) => `  ${r.name.padEnd(11)} drawn ${r.mid >= 0 ? '+' : ''}${f3(r.mid)} over his floor (a tenth under ${f3(r.low)}, a tenth over ${f3(r.high)}; ${r.n} points)`).join('\n');
-  for (const r of rows) if (!/edge|ends/.test(r.name)) assert(Math.abs(r.mid) <= 0.0125 && r.high <= 0.03, `MATIAS_FLOOR is not the floor that is drawn (${r.name}):\n${table}`);
+  for (const r of rows) if (!/edge|ends/.test(r.name)) assert(Math.abs(r.mid) <= 0.0125 && r.high <= 0.03, `The keeper's floor (cuy-plan's FLOOR and BRIDGES) is not the one that is drawn (${r.name}):\n${table}`);
   // And his boots on the floor as it is drawn: none sinks into it as it swings past or stands, nor stands over it.
   const deep = [],
     over = [];

@@ -2,7 +2,8 @@ import * as T from 'three';
 import type { SurfaceKind } from './city-materials';
 import * as C from './cuy-plan';
 import type { Field, XZ } from './cuy-plan';
-import { palette, hash, noise2, WATER, type TownContext } from './town-shared';
+import { FOREST_SHADE } from './cuy-plants';
+import { finish, palette, hash, noise2, WATER, type Steps, type TownContext } from './town-shared';
 import { SHORE_PROFILE, addShallowsSteps, shoreHeight, type SeaRing } from './town-ground';
 import { hullRing, type TropicIsland } from './town-tropic';
 
@@ -51,16 +52,6 @@ const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
 /** A smooth step from a to b. */
 const step = (t: number, a: number, b: number) => ((t = clamp01((t - a) / (b - a))), t * t * (3 - 2 * t));
 
-/** Work done in steps: a generator that yields wherever it may be left off, a few milliseconds of work at most between two (the town's own Steps, where its islands are built after the opening). */
-export type Steps<R = void> = Generator<string | void, R, void>;
-/** Stepwise work, all of it at once. */
-export function finish<R>(steps: Steps<R>): R {
-  for (;;) {
-    const s = steps.next();
-    if (s.done) return s.value;
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* Colours                                                              */
 /* ------------------------------------------------------------------ */
@@ -79,15 +70,31 @@ const mottled = ([a, b]: string[]): Tone => {
   const [p, q] = [rgb(a), rgb(b)];
   return (x, z) => mix(p, q, step(noise2(x * 0.16 + 5, z * 0.16 + 3) * 0.6 + noise2(x * 0.43 + 11, z * 0.43 + 7) * 0.4, 0.3, 0.7));
 };
-/** The forest's floor: its green, a little deeper under the tall crowns. */
-const forestFloor = (): Tone => {
-  const base = mottled(L.forest),
-    deep = rgb(L.forestDeep);
-  return (x, z) => {
-    let shade = 0;
-    for (const t of C.PLANTS.canopy) shade = max(shade, 1 - step(hypot(x - t.x, z - t.z) / t.s, 0.6, 3));
-    return mix(base(x, z), deep, 0.45 * shade);
-  };
+const [lawn, meadow, forest] = [L.lawn, L.meadow, L.forest].map(mottled);
+/** The green across the moat from the Sierra, all of it one: the lawn about the house and the plaza, going over by degrees into the forest's floor, which is a little deeper under the crowns. */
+const green: Tone = (x, z) => {
+  const woods = step(C.hub(x, z), -0.5, 1.1);
+  if (!woods) return lawn(x, z);
+  let shade = 0;
+  for (const t of FOREST_SHADE) shade = max(shade, 1 - step(hypot(x - t.x, z - t.z) / t.r, 0.2, 1));
+  return mix(lawn(x, z), mix(forest(x, z), rgb(L.forestDeep), 0.45 * shade), woods);
+};
+/**
+ * The colours of its open grounds, place by place, as they are laid (the lamps' pools lay the same ground once more
+ * with their light on it: cuy-built). The cuys' day meadow is the richest green of all inside its low wall, which
+ * parts it from the lawn; where the wall is open it goes over softly into the green outside.
+ */
+export const CUY_GROUND = {
+  desert: mottled(L.desert),
+  puna: mottled(L.puna),
+  punaTop: mottled(L.punaTop),
+  green,
+  meadow: ((x, z) => {
+    const M = C.MEADOW,
+      d = hypot(x - M.x, z - M.z) || 1,
+      open = 1 - step(C.meadowWall(M.x + ((x - M.x) * M.r) / d, M.z + ((z - M.z) * M.r) / d), 0, 0.35);
+    return mix(meadow(x, z), green(x, z), open * step(d / M.r, 0.35, 1));
+  }) as Tone,
 };
 
 /* ------------------------------------------------------------------ */
@@ -598,9 +605,9 @@ export function createCuyLand(ctx: TownContext) {
     /** What the house and the stone floors cover (but the arrival's last steps, which are laid square). */
     covered: Field = (x, z) => min(C.house(x, z) + 0.15, max(C.paving(x, z) + 0.12, ahead(x, z) - 6.7)),
     /** The hub's, the Costa's and the Selva's ground: the plan's, a little lower along the stone floors (whose kerbs stand proud of it) and under the boardwalk, so that nothing of it stands up through them. */
-    earth: Field = (x, z) => C.dome(x, z) - 0.05 * (1 - step(C.paving(x, z), -0.05, 0.25)) - (x > 2 ? 0.07 * (1 - step(C.selvaWalk(x, z), -0.25, -0.05)) : 0);
+    earth: Field = (x, z) => C.dome(x, z) - C.FLOOR.dip * (1 - step(C.paving(x, z), -0.05, 0.25)) - (x > 2 ? 0.07 * (1 - step(C.selvaWalk(x, z), -0.25, -0.05)) : 0);
   function* costaGround(sand: Sheet): Steps {
-    yield* ground(sand, { box: [-13.2, -4.6, 5.0, 10.4], cell: 0.55, keep: [inland, desert, offWater(0.06), (x, z) => 0.98 - C.pool(x, z)], under: covered, drop: C.inSierra, zones: [{ tone: mottled(L.desert) }], height: earth });
+    yield* ground(sand, { box: [-13.2, -4.6, 5.0, 10.4], cell: 0.55, keep: [inland, desert, offWater(0.06), (x, z) => 0.98 - C.pool(x, z)], under: covered, drop: C.inSierra, zones: [{ tone: CUY_GROUND.desert }], height: earth });
   }
   function* greenGround(grass: Sheet): Steps {
     yield* ground(grass, {
@@ -609,7 +616,7 @@ export function createCuyLand(ctx: TownContext) {
       keep: [inland, (x, z) => -desert(x, z), offWater(0.06)],
       under: covered,
       drop: C.inSierra,
-      zones: [{ inside: C.disc(C.MEADOW.x, C.MEADOW.z, C.MEADOW.r + 0.03), tone: mottled(L.meadow) }, { inside: C.hub, tone: mottled(L.lawn) }, { tone: forestFloor() }],
+      zones: [{ inside: C.disc(C.MEADOW.x, C.MEADOW.z, C.MEADOW.r), tone: CUY_GROUND.meadow }, { tone: CUY_GROUND.green }],
       height: earth,
     });
   }
@@ -624,7 +631,7 @@ export function createCuyLand(ctx: TownContext) {
         return k.inland < 0 ? min(h, shoreHeight(max(0, C.shoreWidth(x, z))) - 0.04 - 0.25 * step(k.shore, 2.5, 3.1)) : h;
       },
       line = followBoth(C.pool, C.poolPoint(-0.45, -1.25), { stride: 0.55, bend: 0.24, stop: gone }),
-      desertTone = mottled(L.desert),
+      desertTone = CUY_GROUND.desert,
       [damp, wet] = [rgb('#d6ba86'), rgb(palette.sandWet)],
       depths = [1.1, 0.8, 0.52, 0.27, 0.07, -0.1, -0.45];
     yield;
@@ -694,14 +701,15 @@ export function createCuyLand(ctx: TownContext) {
         return s.at(x, below - 0.03, z, (f * (C.PLAZA.x - x)) / r, 1 - 0.4 * f, (f * (C.PLAZA.z - z)) / r, tone(x, z), 1 - 0.15 * f);
       });
     };
-    const puna = mottled(L.puna);
+    const { puna } = CUY_GROUND;
     level(grass, 0, [[4.84, 1], [5.4, 1], [6.02, 0.97], [6.24, 0.74], [6.42, 0.62]], 14, puna);
     level(grass, 1, [[6.34, 1], [6.95, 1], [7.44, 0.97], [7.66, 0.74], [7.84, 0.62]], 16, puna);
     yield;
 
     /* the crest walk: two rows of broad flags between flush kerbs, each flag a shade of its own */
-    const [sett, kerb] = [rgb(L.sett), rgb(L.settDark)],
-      flag = (r0: number, r1: number, n: number, shift: number, c: RGB, spread: number, up = 0.02) => {
+    const F = C.FLOOR,
+      [sett, kerb] = [rgb(L.sett), rgb(L.settDark)],
+      flag = (r0: number, r1: number, n: number, shift: number, c: RGB, spread: number, up: number) => {
         const lo = [bank(-1, r0), bank(-1, r1)],
           hi = [bank(1, r0), bank(1, r1)],
           at = (e: number, i: number) => lo[e] + ((hi[e] - lo[e]) * max(0, min(n, i + shift))) / n;
@@ -717,10 +725,10 @@ export function createCuyLand(ctx: TownContext) {
       };
     // (Under them one dark bed, so their joints are joints.)
     level(stone, 2, [[7.75, 1], [9.02, 1]], 24, () => mix(kerb, sett, 0.3));
-    flag(7.76, 7.95, 24, 0, kerb, 0.08, 0.025);
-    flag(7.93, 8.39, 22, 0, sett, 0.085, 0.017);
-    flag(8.37, 8.79, 22, 0.5, sett, 0.085, 0.021);
-    flag(8.77, 9.0, 24, 0, kerb, 0.08, 0.025);
+    flag(7.76, 7.95, 24, 0, kerb, 0.08, F.setts[1] + 0.004);
+    flag(7.93, 8.39, 22, 0, sett, 0.085, F.setts[0]);
+    flag(8.37, 8.79, 22, 0.5, sett, 0.085, F.setts[1]);
+    flag(8.77, 9.0, 24, 0, kerb, 0.08, F.setts[1] + 0.004);
     yield;
 
     /* the meadow */
@@ -741,7 +749,7 @@ export function createCuyLand(ctx: TownContext) {
       shares = [0, 0.12, 0.6, -1, -0.84, -0.67, -0.47, -0.22, 0],
       n = 25,
       across = (i: number) => i / n - 0.05 * sin((2 * PI * i) / n),
-      top = mottled(L.punaTop),
+      top = CUY_GROUND.punaTop,
       height: Field = (x, z) => C.terrace(3, x, z);
     yield;
     const rows = shares.map((share, k) =>
@@ -765,7 +773,7 @@ export function createCuyLand(ctx: TownContext) {
     yield;
 
     /* the cuys' streets: earth on both their terraces, and the square's pale stone */
-    const street = (k: number, r: number, h: number, a: number, b: number, n: number) => {
+    const street = (k: number, { r, half: h, from: a, to: b }: C.CuyStreet, n: number) => {
       const earth = rgb(L.earth),
         cap = h / r,
         ends = [0, 0.07, 0.29, 0.62, 1].map((t) => t * cap),
@@ -776,14 +784,14 @@ export function createCuyLand(ctx: TownContext) {
             w = h * sqrt(1 - (1 - e) ** 2) + 0.004;
           return [r - w, r + w].map((q) => {
             const [x, z] = C.polar(phi, q);
-            return sand.at(x, C.terrace(k, x, z) + 0.016, z, 0, 1, 0, earth);
+            return sand.at(x, C.terrace(k, x, z) + F.street, z, 0, 1, 0, earth);
           });
         }),
       );
     };
     const T0 = C.TOWN;
-    street(0, 5.19, 0.27, -0.46, 0.82, 12);
-    street(1, 6.64, 0.21, -0.3, 0.68, 10);
+    street(0, T0.streets[0], 12);
+    street(1, T0.streets[1], 10);
     // The square: one slab, its edge a soft step off the earth.
     const [sx, sz] = C.polar(T0.square.phi, T0.square.r),
       turn = C.inward(T0.square.phi),
@@ -797,7 +805,7 @@ export function createCuyLand(ctx: TownContext) {
           return [sx + lx * cos(turn) + lz * sin(turn), sz - lx * sin(turn) + lz * cos(turn)];
         }),
       pale = rgb(L.square),
-      y = S.lower + 0.03;
+      y = S.lower + F.square;
     stone.floor(outline(-0.03), () => y, pale);
     const rim = outline(0),
       face = outline(-0.03);
@@ -836,10 +844,10 @@ export function createCuyLand(ctx: TownContext) {
         return mix(profile[k - 1][1], profile[k][1], clamp01((w - profile[k - 1][0]) / (profile[k][0] - profile[k - 1][0])));
       },
       turfs: Record<C.Region, { ground: Tone; edge: RGB }> = {
-        costa: { ground: mottled(L.desert), edge: rgb('#e0c897') },
-        hub: { ground: mottled(L.lawn), edge: rgb('#66803f') },
-        selva: { ground: forestFloor(), edge: rgb('#66803f') },
-        sierra: { ground: mottled(L.punaTop), edge: rgb('#97995a') },
+        costa: { ground: CUY_GROUND.desert, edge: rgb('#e0c897') },
+        hub: { ground: CUY_GROUND.green, edge: rgb('#66803f') },
+        selva: { ground: CUY_GROUND.green, edge: rgb('#66803f') },
+        sierra: { ground: CUY_GROUND.punaTop, edge: rgb('#97995a') },
       },
       rows: number[][] = [];
     for (let j = 0; j < bearings.length; j++) {
@@ -935,7 +943,8 @@ export function createCuyLand(ctx: TownContext) {
   };
   function* walks(stone: Sheet, paving: Sheet, sand: Sheet): Steps {
     /* the hub's stone floor: the plaza, the forecourt and the arrival, in one kerb */
-    const level: Field = (x, z) => C.dome(x, z) + 0.03,
+    const F = C.FLOOR,
+      level: Field = (x, z) => C.dome(x, z) + F.ring - 0.004,
       end = C.ARRIVAL.deck0 + 0.02,
       edge = follow(C.paving, C.onAxis(end, C.WALK.main), { way: -1, stride: 0.75, bend: 0.2, stop: (x, z) => ahead(x, z) > end }),
       round = ahead(edge[1].x, edge[1].z) < end ? edge : follow(C.paving, C.onAxis(end, C.WALK.main), { way: 1, stride: 0.75, bend: 0.2, stop: (x, z) => ahead(x, z) > end }),
@@ -950,12 +959,12 @@ export function createCuyLand(ctx: TownContext) {
     const flat = 5.0,
       half = C.WALK.main - wide + 0.02,
       body: XZ[] = line.map((p): XZ => [p.x - p.nx * (wide - 0.02), p.z - p.nz * (wide - 0.02)]).filter(([x, z]) => ahead(x, z) < flat);
-    paving.floor([...body, ...[C.onAxis(flat, -half), C.onAxis(flat, half)].sort((a, b) => hypot(a[0] - body[body.length - 1][0], a[1] - body[body.length - 1][1]) - hypot(b[0] - body[body.length - 1][0], b[1] - body[body.length - 1][1]))], () => C.PLAZA.y + 0.022, rgb(L.plaza));
+    paving.floor([...body, ...[C.onAxis(flat, -half), C.onAxis(flat, half)].sort((a, b) => hypot(a[0] - body[body.length - 1][0], a[1] - body[body.length - 1][1]) - hypot(b[0] - body[body.length - 1][0], b[1] - body[body.length - 1][1]))], () => C.PLAZA.y + F.flags, rgb(L.plaza));
     paving.skin(
       [flat - 0.02, 5.4, 5.8, 6.2, 6.6, 6.9, end, end + 0.06].map((t) =>
         [-half, half].map((side) => {
           const [x, z] = C.onAxis(t, side);
-          return paving.at(x, level(...C.onAxis(min(t, end), side)) - (t > end ? 0.1 : 0.012), z, 0, 1, 0, rgb(L.plaza));
+          return paving.at(x, C.dome(...C.onAxis(min(t, end), side)) + F.flags - (t > end ? 0.092 : 0.004), z, 0, 1, 0, rgb(L.plaza));
         }),
       ),
     );
@@ -963,7 +972,7 @@ export function createCuyLand(ctx: TownContext) {
     stone.skin(
       Array.from({ length: 56 }, (_, i) => {
         const a = (i / 56) * 2 * PI;
-        return [1.94, 2.06].map((r) => stone.at(C.PLAZA.x + r * cos(a), C.PLAZA.y + 0.034, C.PLAZA.z + r * sin(a), 0, 1, 0, rgb(L.kerb)));
+        return [1.94, 2.06].map((r) => stone.at(C.PLAZA.x + r * cos(a), C.PLAZA.y + F.ring, C.PLAZA.z + r * sin(a), 0, 1, 0, rgb(L.kerb)));
       }),
       true,
     );
@@ -972,7 +981,7 @@ export function createCuyLand(ctx: TownContext) {
     /* the Costa's: crushed shell between light stone kerbs, wide where it looks over the pool */
     const shell = rgb(L.shell),
       kerbTone = rgb(L.shellKerb),
-      floorY: Field = (x, z) => C.low(x, z) + 0.012,
+      floorY: Field = (x, z) => C.low(x, z) + F.shell,
       way = toBridge(stopsOf(C.LOOP.costa, 0.42).filter((p) => p.x < -5.9)),
       reach = (p: Stop, side: 1 | -1) => {
         let d = C.WALK.half - 0.02;
@@ -1033,7 +1042,7 @@ export function createCuyLand(ctx: TownContext) {
           while (j < n && there(i, j + 1)) j++;
           const q = [[i - 0.5, j0 - 0.5], [i + 0.5, j0 - 0.5], [i + 0.5, j + 0.5], [i - 0.5, j + 0.5]].map(([a, b]) => {
             const [x, z] = C.axial(a * s, b * s);
-            return stone.at(x, C.PLAZA.y + 0.04, z, 0, 1, 0, c);
+            return stone.at(x, C.PLAZA.y + C.FLOOR.inlay, z, 0, 1, 0, c);
           });
           stone.quad(q[0], q[1], q[2], q[3]);
         }
@@ -1041,7 +1050,7 @@ export function createCuyLand(ctx: TownContext) {
   }
   /** Wind ripples on the desert: low crescents in a few drifts, their crests catching the light and their lee sides in the shade, dying out at their ends. */
   function* ripples(sand: Sheet): Steps {
-    const base = mottled(L.desert),
+    const base = CUY_GROUND.desert,
       [crest, lee] = [rgb(L.ripple[0]), rgb(L.ripple[1])],
       clear = (x: number, z: number) => C.coast(x, z).inland > 0.2 && C.pool(x, z) > 1.0 && C.costaWalk(x, z) > 0.12 && C.paving(x, z) > 0.12 && C.channels(x, z) > 0.4 && C.hub(x, z) > 0.05 && axisSide(x, z) < -0.85;
     // Each drift: its middle, how long its ripples run, how many, and their turn.
@@ -1084,7 +1093,7 @@ export function createCuyLand(ctx: TownContext) {
       onLand = (x: number, z: number) => C.coast(x, z).inland > LAND_END,
       BED = -0.36,
       // The ground a step behind the wall's line.
-      behind = (p: Stop) => max(0.05, groundAt(p.x - p.nx * 0.2, p.z - p.nz * 0.2) + 0.035);
+      behind = (p: Stop) => max(0.05, groundAt(p.x - p.nx * 0.2, p.z - p.nz * 0.2) + C.FLOOR.coping);
     // The moat's banks, from under the water to a coping flush with the ground; where the ground falls away to the beach their tops come down 1 in 3 at most, the Sierra's (which stands high over it) on a wing of wall that stands free.
     const crowned = (stops: Stop[]): Stop[] => {
         const list = even(stops, 0.2),
