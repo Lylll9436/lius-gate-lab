@@ -961,8 +961,8 @@ let stepReport;
   assert.deepEqual(panes(town), panes(phased), 'Built with its islands later, the town has panes that are lit at other times.');
   assert(bytes({ array: town.groundMasks.image.data })[0].equals(bytes({ array: phased.groundMasks.image.data })[0]), 'Built with its islands later, the town has other ground masks.');
   assert.deepEqual(
-    [town.animated.length, town.lamps.length, town.clocks.length, [...town.models.keys()].sort()],
-    [phased.animated.length, phased.lamps.length, phased.clocks.length, [...phased.models.keys()].sort()],
+    [town.animated.length, town.lamps.length, town.clocks.length, new Set(town.models.keys())],
+    [phased.animated.length, phased.lamps.length, phased.clocks.length, new Set(phased.models.keys())],
     'Built with its islands later, the town has other moving parts, lamps, clocks or models.',
   );
   stepReport = `or in ${steps.length} steps, the longest ${steps[slowest].paced.toFixed(1)} ms at the limits' pace, its neighbour islands after it, the same ${compared} meshes vertex by vertex`;

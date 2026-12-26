@@ -3837,6 +3837,8 @@ const laneD3 = {};
           const it = { style: {}, on: false, of: null, getContext: () => ({ drawImage: (from) => (it.of = from === sky.renderer.domElement && [sky.skyShown, sky.tropicShown]) }), remove: () => (it.on = false) };
           it.animate = ({ opacity }, ms) => {
             Object.assign(it, { opacity, ms });
+            // (Not a promise: what waits for the fade's end is told within the frame that ends it.)
+            // oxlint-disable-next-line unicorn/no-thenable
             return { finished: { then: (over) => (it.over = over) }, finish: () => it.over(), cancel: () => it.over() };
           };
           pictures.push(it);

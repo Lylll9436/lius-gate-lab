@@ -2,7 +2,7 @@
  * TEMPORARY, until the vertex-data lane's stepwise batch is merged: town-batch.ts's batch() as a
  * generator, the same work in the same order with places to leave off (town-shared's Steps), bit for
  * bit the same result. Then delete this file and take `batchSteps` from town-batch's createBatch
- * (town-build's import and its one call of createBatchSteps).
+ * (createBatchSteps is imported and called once in town-build, and once in city-opening's rehearse).
  */
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
