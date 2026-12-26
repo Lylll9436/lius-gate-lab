@@ -53,6 +53,8 @@ type SkinOptions = {
   lean?: (r: number, c: number, n: T.Vector3) => void;
   /** Colour cell by cell (a weave) instead of point by point. */
   cell?: (row: number, col: number, into: T.Color) => void;
+  /** Every other row stands half a column on: the diagonals go by the row, so every triangle is a round one. */
+  brick?: boolean;
 };
 const v0 = new T.Vector3(), v1 = new T.Vector3(), colour = new T.Color(), nm = new T.Matrix3();
 /**
@@ -92,7 +94,7 @@ function skin(out: Soup, m: T.Matrix4 | null, rows: number, cols: number, at: (r
     for (let c = 0; c < cols; c++) {
       if (o.skip?.(r, c)) continue;
       const a = r * across + c, b = r * across + ((c + 1) % across), d = a + across, e = b + across, cell = r * cols + c;
-      if (c % 2) {
+      if (o.brick ? r % 2 === 0 : c % 2) {
         add(a, d, b, cell);
         add(b, d, e, cell);
       } else {
@@ -664,48 +666,62 @@ function petal(out: Soup, m: T.Matrix4, rim: V3[], front: V3, back: V3, inside: 
  * back, or before, for a leg) and under its middle.
  */
 type Ring = [number, number, number, number, number, number];
-/** Fleece: soft curls `pitch` apart, standing out by `amp`. */
-type Wool = { pitch: number; amp: number; seed: number };
-/** A soft cell field: 1 in the middle of a curl of wool, falling to 0 in the valleys between curls about 1 apart. */
-function curlAt(x: number, y: number, z: number, seed: number) {
-  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
-  let best = 4;
-  for (let a = i - 1; a <= i + 1; a++)
-    for (let b = j - 1; b <= j + 1; b++)
-      for (let c = k - 1; c <= k + 1; c++) {
-        let v = Math.imul(a, 0x27d4eb2d) ^ Math.imul(b, 0x165667b1) ^ Math.imul(c, 0x9e3779b1) ^ Math.imul(seed, 0x85ebca6b);
-        v = Math.imul(v ^ (v >>> 15), 0x2c1b3c6d);
-        v = Math.imul(v ^ (v >>> 12), 0x297a2d39);
-        v ^= v >>> 15;
-        const dx = a + 0.22 + 0.56 * ((v & 1023) / 1023) - x, dy = b + 0.22 + 0.56 * (((v >>> 10) & 1023) / 1023) - y, dz = c + 0.22 + 0.56 * (((v >>> 20) & 1023) / 1023) - z;
-        best = Math.min(best, dx * dx + dy * dy + dz * dz);
-      }
-  return Math.max(0, 1 - best / 0.66);
-}
+/** Fleece over a body: `rows` rings of soft lumps along it, `round` of them to a ring, standing out by `amp`. */
+type Wool = { round: number; rows: number; amp: number; seed: number };
 /**
- * A body through rings, its surface swelling into the animal's own field of soft curls when it is
- * `wool` (so neighbouring parts read as one coat). `x` is its middle's place across. Closed at an end
- * whose ring has no width; open at one that has.
+ * A body through rings, closed at an end whose ring has no width and open at one that has; `x` is its
+ * middle's place across. With `wool` its corners swell into broad soft lumps, each lit as the round
+ * thing it is: no corner more than the body has, and none of its faces flat.
  */
 function through(out: Soup, m: T.Matrix4 | null, rings: Ring[], cols: number, tone: (r: number, c: number, into: T.Color) => unknown, o: { wool?: Wool; x?: number } = {}) {
-  const R = rings.length - 1, w = o.wool, curls: number[] = [],
-    shut = (r: number) => rings[r][3] === 0;
+  const R = rings.length - 1, w = o.wool,
+    shut = (r: number) => rings[r][3] === 0,
+    /** Column `u` of a ring: how far round it from its top (a woolly one's columns are closer there). */
+    angle = (u: number) => (TAU * u) / cols - (w ? 0.32 * Math.sin((TAU * u) / cols) : 0),
+    /** A place on the body (`r` rings along it, `u` columns round), `l` off its skin. */
+    spot = (r: number, u: number, l: number, v: T.Vector3) => {
+      const i = Math.min(R - 1, Math.floor(r)), [cy, cz, run, hw, over, under] = rings[i].map((n, k) => mix(n, rings[i + 1][k], r - i)), a = angle(u), n = Math.cos(a) * ((Math.cos(a) > 0 ? over : under) + l);
+      return v.set((o.x ?? 0) + Math.sin(a) * (hw + l), cy + n * Math.cos(run), cz - n * Math.sin(run));
+    },
+    // The lumps' middles, each ring of them between those before it, all a little strayed.
+    middles = Array.from({ length: w ? w.round * w.rows : 0 }, (_, i) => {
+      const j = Math.floor(i / w!.round), h = (n: number) => 0.4 * (hash(w!.seed * 3.7 + i * 5.3 + n) - 0.5);
+      return spot(((j + 0.5 + h(1)) * R) / w!.rows, ((i % w!.round + 0.5 * (j % 2) + h(2)) * cols) / w!.round, 0, new T.Vector3());
+    }),
+    /** Where a corner is on its lump: how high (1 in its middle, 0 in the crease to the next), and the way there from its middle, as far as its light leans. */
+    lumps: { high: number; away: T.Vector3 }[] = [];
   // Wound outward from its own middle line, ring by ring: a bent body's outside is not away from any one point.
   const part = soup();
   skin(part, null, R, cols, (r, c, v) => {
-    const [cy, cz, run, hw, over, under] = rings[r], even = (TAU * (c + (w ? 0.5 * (r % 2) : 0))) / cols, a = even - (w ? 0.32 * Math.sin(even) : 0), ca = Math.cos(a), sa = Math.sin(a),
-      set = (l: number) => {
-        const n = ca * ((ca > 0 ? over : under) + l);
-        return v.set((o.x ?? 0) + sa * (hw + l), cy + n * Math.cos(run), cz - n * Math.sin(run));
-      };
-    set(0);
-    const q = w && !shut(r) ? sstep(curlAt(v.x / w.pitch, v.y / w.pitch, v.z / w.pitch, w.seed), 0.3, 0.98) : 0.5;
-    curls[r * cols + c] = q;
-    if (w && !shut(r)) set(w.amp * (q - 0.5));
+    const u = c + (w ? 0.5 * (r % 2) : 0);
+    spot(r, u, 0, v);
+    if (!w || shut(r)) return;
+    // Its lump's middle, the nearest, and how far it is on the way from there (0) to the crease (1), halfway to the next.
+    let near = middles[0], d0 = Infinity, d1 = Infinity;
+    for (const q of middles) {
+      const d = q.distanceTo(v);
+      if (d < d0) [d1, d0, near] = [d0, d, q];
+      else if (d < d1) d1 = d;
+    }
+    const off = (2 * d0) / (d0 + d1);
+    lumps[r * cols + c] = { high: 1 - off * off, away: v.clone().sub(near).setLength(off * (1 - 0.6 * off ** 4)) };
+    spot(r, u, w.amp * (0.5 - off * off), v);
   }, (r, c, into) => {
     tone(r, c, into);
-    if (w) into.multiplyScalar(mix(0.62, 1.1, curls[r * cols + c]));
-  }, { wrap: true, weld: (r, c) => (shut(r) ? 0 : c) });
+    if (w) into.multiplyScalar(mix(0.88, 1.03, lumps[r * cols + c]?.high ?? 0.5));
+  }, {
+    wrap: true,
+    brick: !!w,
+    weld: (r, c) => (shut(r) ? 0 : c),
+    lean: (r, c, n) => {
+      const lump = lumps[r * cols + c];
+      if (!lump) return;
+      const run = rings[r][2], a = angle(c + 0.5 * (r % 2)),
+        // (It may still be wound the other way round, its normals inward.)
+        k = LUMP * Math.sign(n.x * Math.sin(a) + Math.cos(a) * (n.y * Math.cos(run) - n.z * Math.sin(run)));
+      n.addScaledVector(lump.away.addScaledVector(n, -lump.away.dot(n)), k);
+    },
+  });
   let facing = 0;
   for (let i = 0; i < part.p.length; i += 9) {
     // The nearest ring's middle.
@@ -732,6 +748,8 @@ function through(out: Soup, m: T.Matrix4 | null, rings: Ring[], cols: number, to
       out.c.push(part.c[q], part.c[q + 1], part.c[q + 2]);
     }
 }
+/** How round a lump of fleece is lit: how far the normals lean out from its middle by its edge. */
+const LUMP = 0.75;
 /** Fleece from `from` on in the soup, lit as fleece is: paler where it faces up, in soft shade beneath. */
 function fleeceLight(s: Soup, from: number, top: string) {
   for (let i = from; i < s.c.length; i += 3) {
@@ -740,64 +758,67 @@ function fleeceLight(s: Soup, from: number, top: string) {
   }
 }
 
-export type AlpacaTone = 'cream' | 'fawn';
-const ALPACA = {
-  cream: { wool: '#e6dac1', top: '#f6eedd', face: '#e9dcc3', leg: '#dccdb0', ear: '#d9c7a8' },
-  fawn: { wool: '#ab855f', top: '#cbab84', face: '#bd9670', leg: '#987353', ear: '#987353' },
+export type AlpacaTone = 'cream' | 'fawn' | 'brown';
+const ALPACA: Record<AlpacaTone, { wool: string; top: string; face: string; ear: string }> = {
+  cream: { wool: '#e6dac1', top: '#f6eedd', face: '#e9dcc3', ear: '#d9c7a8' },
+  fawn: { wool: '#ab855f', top: '#cbab84', face: '#bd9670', ear: '#987353' },
+  brown: { wool: '#6a4f3f', top: '#8b6b55', face: '#5b4539', ear: '#4f3c33' },
 };
-/** Where an alpaca's head sits on its neck, standing and grazing: the pivot its head turns about. */
-export const ALPACA_HEAD: Record<'standing' | 'grazing', { at: V3; pitch: number }> = { standing: { at: [0, 1.0, 0.345], pitch: 0.1 }, grazing: { at: [0, 0.2, 0.562], pitch: 1.02 } };
-/** The trunk, from the rump to the shoulders; and the neck, on from them up to the head: one coat. */
-const TRUNK: Ring[] = [[0.575, -0.425, 0, 0, 0, 0], [0.575, -0.385, 0, 0.1, 0.1, 0.11], [0.562, -0.32, 0, 0.158, 0.153, 0.157], [0.553, -0.235, 0, 0.186, 0.177, 0.18], [0.55, -0.14, 0, 0.194, 0.18, 0.19], [0.55, -0.045, 0, 0.192, 0.174, 0.195], [0.554, 0.035, 0.04, 0.193, 0.172, 0.202]],
+/** Where an alpaca's head sits on its neck, standing and grazing: the pivot its head turns about (at scale 1, on level ground). */
+export const ALPACA_HEAD: Record<'standing' | 'grazing', { at: V3; pitch: number }> = { standing: { at: [0, 1.0, 0.345], pitch: 0.1 }, grazing: { at: [0, 0.166, 0.575], pitch: 1.02 } };
+/** The trunk, from the rump to the shoulders; and the neck, on from them up to the head, thick with wool: one coat. */
+const TRUNK: Ring[] = [[0.575, -0.425, 0, 0, 0, 0], [0.575, -0.385, 0, 0.115, 0.115, 0.12], [0.565, -0.32, 0, 0.168, 0.162, 0.165], [0.556, -0.235, 0, 0.196, 0.185, 0.186], [0.552, -0.14, 0, 0.204, 0.188, 0.196], [0.552, -0.045, 0, 0.202, 0.182, 0.2], [0.556, 0.035, 0.04, 0.202, 0.178, 0.206]],
   NECK: Record<'standing' | 'grazing', Ring[]> = {
-    standing: [[0.566, 0.112, 0.18, 0.194, 0.17, 0.203], [0.612, 0.192, 0.6, 0.168, 0.143, 0.178], [0.685, 0.242, 1.02, 0.138, 0.119, 0.142], [0.765, 0.276, 1.2, 0.114, 0.102, 0.114], [0.845, 0.302, 1.28, 0.1, 0.092, 0.099], [0.925, 0.322, 1.34, 0.09, 0.084, 0.09], [1.0, 0.338, 1.36, 0.066, 0.06, 0.064]],
-    grazing: [[0.564, 0.112, 0.04, 0.192, 0.165, 0.2], [0.562, 0.19, -0.1, 0.17, 0.149, 0.177], [0.55, 0.285, -0.38, 0.138, 0.125, 0.14], [0.495, 0.375, -0.75, 0.113, 0.107, 0.112], [0.42, 0.45, -0.98, 0.099, 0.095, 0.098], [0.335, 0.505, -1.1, 0.09, 0.086, 0.089], [0.245, 0.545, -1.16, 0.066, 0.064, 0.066]],
+    standing: [[0.568, 0.112, 0.18, 0.2, 0.174, 0.208], [0.616, 0.194, 0.6, 0.178, 0.152, 0.186], [0.69, 0.246, 1.02, 0.154, 0.134, 0.156], [0.77, 0.279, 1.2, 0.137, 0.123, 0.134], [0.85, 0.304, 1.28, 0.127, 0.116, 0.122], [0.915, 0.321, 1.34, 0.111, 0.103, 0.104], [0.985, 0.336, 1.36, 0.08, 0.074, 0.074]],
+    grazing: [[0.565, 0.112, 0.04, 0.198, 0.17, 0.205], [0.562, 0.192, -0.1, 0.178, 0.156, 0.184], [0.546, 0.288, -0.38, 0.153, 0.138, 0.152], [0.484, 0.38, -0.75, 0.136, 0.126, 0.132], [0.4, 0.457, -0.98, 0.126, 0.118, 0.12], [0.315, 0.51, -1.1, 0.108, 0.102, 0.102], [0.231, 0.549, -1.16, 0.08, 0.075, 0.075]],
   };
-const LEGS = [[-0.094, 0.14], [0.094, 0.14], [-0.1, -0.25], [0.1, -0.25]] as const;
+const LEGS = [[-0.096, 0.14], [0.096, 0.14], [-0.102, -0.25], [0.102, -0.25]] as const;
 function alpacaBody(out: Soup, tone: AlpacaTone, grazing: boolean, seed: number) {
-  const A = ALPACA[tone], wool = lin(A.wool), W: Wool = { pitch: 0.17, amp: 0.036, seed: seed * 7 + 1 }, down = -Math.PI / 2,
+  const A = ALPACA[tone], wool = lin(A.wool), down = -Math.PI / 2,
     plain = (_r: number, _c: number, into: T.Color) => into.copy(wool);
-  through(out, null, [...TRUNK, ...NECK[grazing ? 'grazing' : 'standing']], 16, plain, { wool: { ...W, amp: 0.028 } });
-  through(out, null, [[0.61, -0.4, -1.1, 0.035, 0.03, 0.03], [0.55, -0.432, -1.35, 0.052, 0.045, 0.045], [0.475, -0.448, -1.5, 0.036, 0.034, 0.034], [0.445, -0.45, -1.5, 0, 0, 0]], 6, plain, { wool: { pitch: 0.09, amp: 0.02, seed: seed * 7 + 2 } });
-  // Legs: full woolly breeches to the knee, slim and clean below, on dark two-toed feet.
+  through(out, null, [...TRUNK, ...NECK[grazing ? 'grazing' : 'standing']], 16, plain, { wool: { round: 5, rows: 7, amp: 0.036, seed } });
+  through(out, null, [[0.62, -0.4, -1.1, 0.04, 0.034, 0.034], [0.555, -0.437, -1.35, 0.06, 0.05, 0.05], [0.47, -0.455, -1.5, 0.044, 0.04, 0.04], [0.43, -0.457, -1.5, 0, 0, 0]], 6, plain, { wool: { round: 2, rows: 2, amp: 0.02, seed: seed + 1 } });
+  // Legs in wool to just above the hoof: full at the thigh, a cuff over the foot.
   for (const [x, z] of LEGS) {
     const h = z < 0 ? 1 : 0;
-    through(out, null, [[0.52, z, down, 0.066, 0.08, 0.075], [0.385, z - 0.004 * h, down, 0.088, 0.092, 0.094 + 0.014 * h], [0.295, z - 0.006 * h, down, 0.086, 0.088, 0.09 + 0.008 * h], [0.215, z - 0.008 * h, down, 0.069, 0.069, 0.071], [0.172, z - 0.01 * h, down, 0.031, 0.033, 0.033]], 9, plain, { wool: { ...W, pitch: 0.14, amp: 0.016 }, x: x * 1.03 });
+    through(out, null, [[0.5, z, down, 0.068, 0.084, 0.078], [0.385, z - 0.004 * h, down, 0.09, 0.093, 0.095 + 0.016 * h], [0.275, z - 0.008 * h, down, 0.077, 0.077, 0.079 + 0.008 * h], [0.17, z - 0.01 * h, down, 0.061, 0.062, 0.063], [0.085, z - 0.004 * h, down, 0.062, 0.066, 0.064], [0.052, z, down, 0.034, 0.038, 0.034]], 8, plain, { wool: { round: 3, rows: 3, amp: 0.018, seed: seed + 9 * x + 5 * z }, x });
   }
   fleeceLight(out, 0, A.top);
-  for (const [x, z] of LEGS) {
-    const back = z < 0 ? 0.008 : 0;
-    through(out, null, [[0.24, z - back, down, 0.037, 0.039, 0.039], [0.12, z - back * 1.5, down, 0.031, 0.033, 0.033], [0.03, z + 0.004, down, 0.037, 0.043, 0.035]], 6, (r, _c, into) => into.copy(lin(A.leg)).multiplyScalar(mix(0.94, 0.8, r / 2)), { x });
-    for (const s of [-1, 1])
-      skin(out, null, 1, 5, (r, c, v) => {
-        const a = (TAU * c) / 5;
-        if (r) v.set(x + s * 0.018, 0.038, z + 0.02);
-        else v.set(x + s * 0.019 + Math.sin(a) * 0.021, 0.001, z + 0.026 + Math.cos(a) * 0.036);
-      }, '#3a302b', { wrap: true, from: [x + s * 0.018, 0.005, z + 0.02], weld: (r, c) => (r ? 0 : c) });
-  }
+  // Its feet, each with two dark toes: a dent between them before.
+  const TOES = [[0, 0.72], [0.21, 1.12], [0.62, 1], [1, 0.9], [1.38, 1], [1.79, 1.12]] as const;
+  for (const [x, z] of LEGS)
+    skin(out, null, 2, 6, (r, c, v) => {
+      const [a, k] = TOES[c], f = [0.7, 0.92, 1][r];
+      v.set(x + Math.sin(a * Math.PI) * k * 0.046 * f, [0.08, 0.036, 0.001][r], z + 0.012 * r * 0.5 + Math.cos(a * Math.PI) * k * 0.054 * f);
+    }, (r, _c, into) => into.copy(lin(r ? '#3a302b' : A.ear)), { wrap: true, from: [x, 0.03, z] });
 }
 /** An alpaca's head, in its own frame (the pivot on its neck at the origin, its nose along +z). */
 function alpacaHead(out: Soup, m: T.Matrix4 | null, tone: AlpacaTone, seed: number) {
   const A = ALPACA[tone], from = out.c.length, face = lin(A.face), up = Math.PI / 2;
-  // The woolly cap in one: the cheeks, a soft waist and the topknot over the brow.
-  through(out, m, [[-0.085, -0.012, up, 0, 0, 0], [-0.058, -0.012, up, 0.058, 0.056, 0.054], [0.0, -0.01, up, 0.084, 0.078, 0.076], [0.052, -0.002, up, 0.07, 0.066, 0.068], [0.096, 0.012, up, 0.074, 0.07, 0.074], [0.138, 0.016, up, 0.055, 0.052, 0.055], [0.158, 0.016, up, 0, 0, 0]], 10, (r, _c, into) => into.copy(lin(A.wool)).lerp(lin(A.top), r > 3 ? 0.7 : 0), { wool: { pitch: 0.085, amp: 0.016, seed: seed * 7 + 4 } });
+  // The woolly cap in one: the cheeks, a soft waist and the round topknot over the brow.
+  through(out, m, [[-0.094, -0.014, up, 0, 0, 0], [-0.062, -0.014, up, 0.086, 0.084, 0.07], [-0.004, -0.012, up, 0.104, 0.097, 0.081], [0.052, -0.006, up, 0.088, 0.085, 0.072], [0.1, 0.004, up, 0.094, 0.086, 0.09], [0.15, 0.01, up, 0.074, 0.07, 0.074], [0.182, 0.012, up, 0, 0, 0]], 10, (r, _c, into) => into.copy(lin(A.wool)).lerp(lin(A.top), r > 3 ? 0.7 : 0), { wool: { round: 5, rows: 2, amp: 0.02, seed: seed + 4 } });
   fleeceLight(out, from, A.top);
-  // The clean face: a short wedge with a soft muzzle, dark nostrils and a gentle mouth.
-  through(out, m, [[0.026, 0.03, 0, 0.06, 0.05, 0.062], [0.016, 0.092, 0, 0.051, 0.043, 0.05], [0.0, 0.142, 0, 0.0385, 0.033, 0.036], [-0.007, 0.176, 0, 0.034, 0.028, 0.03], [-0.006, 0.193, 0, 0, 0, 0]], 8, (r, c, into) => into.copy(face).multiplyScalar(r > 2 ? (c > 2 && c < 6 ? 0.78 : 1.03) : 1));
+  // The clean face: a short blunt wedge with a soft muzzle, dark nostrils and a gentle mouth.
+  through(out, m, [[0.02, 0.03, 0, 0.068, 0.054, 0.064], [0.012, 0.086, 0, 0.059, 0.049, 0.055], [0.0, 0.126, 0, 0.051, 0.043, 0.046], [-0.005, 0.152, 0, 0.044, 0.036, 0.038], [-0.005, 0.166, 0, 0, 0, 0]], 8, (r, c, into) => into.copy(face).multiplyScalar(r > 2 ? (c > 2 && c < 6 ? 0.78 : 1.03) : 1));
   skin(out, m, 1, 5, (r, c, v) => {
     const a = (TAU * c) / 5;
-    if (r) v.set(0, 0.003, 0.1965);
-    else v.set(Math.sin(a) * 0.021, 0.004 + Math.cos(a) * 0.012, 0.1875);
-  }, '#6d5449', { wrap: true, from: [0, 0, 0.1], weld: (r, c) => (r ? 0 : c) });
+    if (r) v.set(0, 0.008, 0.1715);
+    else v.set(Math.sin(a) * 0.025, 0.009 + Math.cos(a) * 0.014, 0.1605);
+  }, tone === 'brown' ? '#2f2420' : '#6d5449', { wrap: true, from: [0, 0, 0.1], weld: (r, c) => (r ? 0 : c) });
   for (const s of [-1, 1]) {
-    bead(out, m, [s * 0.0431, 0.0344, 0.0763], [s, 0.533, 0.24], 0.019, SKIN.eye);
-    // Spear-shaped ears, upright and a little apart.
-    const ear = place([s * 0.058, 0.075, -0.024], [-0.12, s * 0.35, s * -0.34]);
-    petal(out, m ? ear.premultiply(m) : ear, [[0, -0.01, 0], [0.021, 0.03, 0.004], [0.018, 0.074, 0.004], [0, 0.116, 0.0], [-0.018, 0.074, 0.004], [-0.021, 0.03, 0.004]], [0, 0.048, -0.002], [0, 0.048, -0.014], '#caa596', A.ear);
+    bead(out, m, [s * 0.0484, 0.0295, 0.0877], [s, 0.6, 0.3], 0.0185, SKIN.eye);
+    // Spear-shaped ears, upright and a little apart, the topknot between them.
+    const ear = place([s * 0.074, 0.078, -0.03], [-0.12, s * 0.35, s * -0.4]);
+    petal(out, m ? ear.premultiply(m) : ear, [[0, -0.01, 0], [0.024, 0.035, 0.004], [0.021, 0.088, 0.004], [0, 0.14, 0.0], [-0.021, 0.088, 0.004], [-0.024, 0.035, 0.004]], [0, 0.056, -0.002], [0, 0.056, -0.016], '#caa596', A.ear);
   }
 }
-/** An alpaca, 1.17 to its ears: whole, or its body alone, whose head (alpacaHead) turns by itself on ALPACA_HEAD. */
-function buildAlpaca(tone: AlpacaTone, grazing: boolean, seed: number, headless: boolean): Soup {
+/** The ground an alpaca stands on, in its own frame: how it climbs ahead, and to its left (+x). */
+export type Slope = readonly [ahead: number, across: number];
+/**
+ * An alpaca, 1.2 to its ears: whole, or its body alone, whose head (alpacaHead) turns by itself on
+ * ALPACA_HEAD. On a slope it stands along it, and its legs alone take up what is across it.
+ */
+function buildAlpaca(tone: AlpacaTone, grazing: boolean, seed: number, headless: boolean, [ahead, across]: Slope): Soup {
   const out = soup();
   alpacaBody(out, tone, grazing, seed);
   if (!headless) {
@@ -805,6 +826,7 @@ function buildAlpaca(tone: AlpacaTone, grazing: boolean, seed: number, headless:
     alpacaHead(out, place(H.at, [H.pitch, grazing ? 0 : 0.3 * (hash(seed) - 0.5), 0]), tone, seed);
   }
   footShade(out, 0.8, 0.22);
+  for (let i = 0; i < out.p.length; i += 3) out.p[i + 1] += ahead * out.p[i + 2] + across * out.p[i] * (1 - sstep(out.p[i + 1], 0.08, 0.4));
   return out;
 }
 
@@ -952,8 +974,9 @@ export function createCuyAnimals(ctx: TownContext) {
       const { geometry, legs } = onLegs(buildCuy(fur, 'stand', cloth || null, seed, 14), geometryOf);
       return { root: grouped('cuy', geometry, scale), legs };
     },
-    alpaca({ tone = 'cream', grazing = false, headless = false, seed = 1, scale = 1 }: { tone?: AlpacaTone; grazing?: boolean; headless?: boolean; seed?: number; scale?: number } = {}) {
-      return animal('alpaca', `alpaca|${tone}|${grazing}|${headless}|${seed}`, () => buildAlpaca(tone, grazing, seed, headless), scale);
+    /** An alpaca, its back 0.74 high at scale 1, on ground that climbs by `slope`. */
+    alpaca({ tone = 'cream', grazing = false, headless = false, seed = 1, scale = 1, slope = [0, 0] }: { tone?: AlpacaTone; grazing?: boolean; headless?: boolean; seed?: number; scale?: number; slope?: Slope } = {}) {
+      return animal('alpaca', `alpaca|${tone}|${grazing}|${headless}|${seed}|${slope}`, () => buildAlpaca(tone, grazing, seed, headless, slope), scale);
     },
     /** An alpaca's head by itself, its pivot on the neck at its origin (ALPACA_HEAD: where it goes on a `headless` one). */
     alpacaHead({ tone = 'cream', seed = 1, scale = 1 }: { tone?: AlpacaTone; seed?: number; scale?: number } = {}) {

@@ -19,7 +19,7 @@ import * as T from 'three';
 // - no two of them overlap, nor one of them and one of the ten that stay;
 // - on the island as it is drawn (its meshes, read back from the town): every paw on the ground, the bridge
 //   and the ramp included, and nothing in their way; those that stay on the ground too, and clear of what
-//   stands by them;
+//   stands by them; the alpacas of an alpaca's size, each hoof on the slope under it, no two coats alike;
 // - as the town batches them: a paw that is down stays where it is; no part of a cuy jumps; the four that
 //   move a little by themselves do;
 // - held (Pause) they are at rest within 0.8 s and never move until let go, raising the frame's `moved` while
@@ -479,6 +479,40 @@ function nearest(p, far, top, alsoThem = false) {
   assert(most.over[0] <= 0.02 && most.under[0] <= 0.05, `An animal that stays is off the ground drawn under it: over it ${told(most, 'over')}, in it ${told(most, 'under')}.`);
   assert((most.near?.[0] ?? 0) <= 0.025, `An animal that stays stands in something: ${most.near?.[1]}.`);
   said.push(`${standing.length} that stay on the ground (${f3(max(0, most.over[0]))} over it, ${f3(max(0, most.under[0]))} in it at the most) and clear of what is by them`);
+}
+/* ---- the alpacas: alpacas and no llamas, three coats, every hoof on the ground drawn under it ---- */
+{
+  const off = [],
+    coats = [],
+    withers = own.group.children
+      .filter((o) => o.name === 'alpaca')
+      .map((o, i) => {
+        const [mesh] = o.children,
+          { position, color } = mesh.geometry.attributes,
+          at = Array.from({ length: position.count }, (_, c) => new T.Vector3().fromBufferAttribute(position, c)),
+          on = at.map((p) => p.clone().applyMatrix4(mesh.matrixWorld)),
+          /** How far over the ground drawn there each of its corners is that `are` says. */
+          over = (are) => on.filter((_, c) => are(at[c])).map((p) => p.y - drawn(p.x, p.z, p.y + 0.1));
+        // A foot's sole: the lowest corners of each quarter of it.
+        for (const x of [-1, 1])
+          for (const z of [-1, 1]) {
+            const mine = (p) => p.x * x > 0 && (p.z + 0.055) * z > 0 && p.z < 0.3,
+              low = min(...at.filter(mine).map((p) => p.y));
+            for (const d of over((p) => mine(p) && p.y < low + 0.02)) off.push([abs(d), `alpaca ${i}'s ${z > 0 ? 'fore' : 'hind'} foot`]);
+          }
+        // The one that grazes has its mouth in the grass.
+        const head = over((p) => p.z > 0.5);
+        if (head.length && min(...head) < 0.2) assert(abs(min(...head)) <= 0.015, `The grazing alpaca's mouth is ${f3(min(...head))} over the grass.`);
+        coats.push(Array.from({ length: color.count }, (_, c) => 0.21 * color.getX(c) + 0.72 * color.getY(c) + 0.07 * color.getZ(c)).reduce((a, b) => a + b, 0) / color.count);
+        return max(...on.filter((_, c) => abs(at[c].x) < 0.06 && at[c].z > -0.15 && at[c].z < 0.05).map((p) => p.y)) - o.position.y;
+      }),
+    worst = off.reduce((a, b) => (b[0] > a[0] ? b : a));
+  // (An alpaca is 0.8 to 0.95 m at the withers, a llama 1.1 and more; the keeper is 1.0 here for 1.75 m, and the fleece stands 0.1 over the back.)
+  assert(withers.length === 3 && withers.every((h) => h >= 0.5 && h <= 0.62), `The alpacas are ${withers.map(f3).join(', ')} at the withers: 0.5 to 0.62 each, or they are llamas.`);
+  assert(worst[0] <= 0.01, `${worst[1]} is ${f3(worst[0])} off the ground drawn under it: 0.01 at the most.`);
+  coats.sort((a, b) => a - b);
+  assert(coats.every((c, i) => !i || c > 1.5 * coats[i - 1]), `Two of the alpacas have the same coat (${coats.map(f3).join(', ')} bright).`);
+  said.push(`three alpacas of three coats, ${withers.map(f3).join(', ')} at the withers, their hooves within ${f3(worst[0])} of the ground`);
 }
 
 /* ---- as the town batches them, frame by frame ---- */

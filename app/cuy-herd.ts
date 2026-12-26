@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { ALPACA_HEAD, createCuyAnimals, type AlpacaTone, type CuyCoat, type CuyLeg, type CuyPoncho, type CuyPose, type MacawKind, type PenguinPose } from './cuy-animals';
+import { ALPACA_HEAD, createCuyAnimals, type AlpacaTone, type CuyCoat, type CuyLeg, type CuyPoncho, type CuyPose, type MacawKind, type PenguinPose, type Slope } from './cuy-animals';
 import { groundAt } from './cuy-land';
 import * as C from './cuy-plan';
 import type { XZ } from './cuy-plan';
@@ -686,12 +686,14 @@ export const STAYING: readonly ({ coat: CuyCoat; pose: CuyPose; poncho?: CuyPonc
   { coat: 'cream', pose: 'sleep', seed: 63, scale: 0.62, near: [1.09, 1.42, -1.2] },
   { coat: 'silver', pose: 'nibble', seed: 66, near: [1.84, 1.14, 1.9] },
 ];
-/** Three alpacas on the crest's meadow (bearing, how far out, the way it faces); the first looks about. */
+/** Three alpacas on the crest's meadow, of three coats (bearing, how far out, the way it faces); the first looks about. */
 const ALPACAS: readonly { at: readonly [phi: number, r: number, turn: number]; tone: AlpacaTone; grazing?: boolean }[] = [
   { at: [0.03, 9.9, 0.9], tone: 'cream' },
-  { at: [0.375, 9.78, -0.5], tone: 'fawn', grazing: true },
-  { at: [-0.155, 9.6, 1.5], tone: 'fawn' },
+  { at: [0.335, 9.77, -0.6], tone: 'fawn', grazing: true },
+  { at: [-0.132, 9.6, 1.5], tone: 'brown' },
 ];
+/** Their size: an alpaca is 0.8 to 0.95 m at the withers under its fleece, and the keeper is 1.0 here for 1.75 m. */
+const ALPACA_SIZE = 0.76;
 /** Six penguins by their pool (along it and out, the plan's poolPoint; the way it faces), two and two, side by side as the island's file shows them: on its beach, clear of the water and the stones, and on the flat rock in it (`y`: its top there, cuy-land's); some shuffle round. */
 const PENGUINS: readonly { at: readonly [along: number, out: number, turn: number]; pose: PenguinPose; y?: number; moves?: boolean }[] = [
   { at: [-2.84, -1.42, -0.25], pose: 'stand' },
@@ -740,17 +742,23 @@ export function* animalsSteps(ctx: TownContext, g: T.Object3D, perch: readonly (
   }
   for (const [i, a] of ALPACAS.entries()) {
     const [x, z] = C.polar(a.at[0], a.at[1]),
-      y = groundAt(x, z) + 0.01,
+      turn = a.at[2],
       looks = i === 0,
       seed = 71 + i,
-      body = put(zoo.alpaca({ tone: a.tone, grazing: a.grazing, headless: looks, seed }), x, y, z, a.at[2]);
+      /** The ground `ahead` of its middle and `across` it, in its own size. */
+      under = (ahead: number, across: number) => groundAt(x + (ahead * sin(turn) + across * cos(turn)) * ALPACA_SIZE, z + (ahead * cos(turn) - across * sin(turn)) * ALPACA_SIZE),
+      // On the ground under its four feet, its back along it.
+      [fl, fr, hl, hr] = [under(0.14, 0.096), under(0.14, -0.096), under(-0.25, 0.102), under(-0.25, -0.102)],
+      slope: Slope = [(fl + fr - hl - hr) / (0.78 * ALPACA_SIZE), (fl + hl - fr - hr) / (0.396 * ALPACA_SIZE)],
+      y = (fl + fr + hl + hr) / 4 + 0.055 * slope[0] * ALPACA_SIZE + 0.003,
+      body = put(zoo.alpaca({ tone: a.tone, grazing: a.grazing, headless: looks, seed, scale: ALPACA_SIZE, slope }), x, y, z, turn);
     if (looks) {
       const { at, pitch } = ALPACA_HEAD.standing,
         neck = new T.Group();
       yield;
-      neck.position.set(...at).applyEuler(body.rotation).add(body.position);
-      neck.rotation.y = a.at[2];
-      const head = zoo.alpacaHead({ tone: a.tone, seed });
+      neck.position.set(at[0], at[1] + slope[0] * at[2], at[2]).multiplyScalar(ALPACA_SIZE).applyEuler(body.rotation).add(body.position);
+      neck.rotation.y = turn;
+      const head = zoo.alpacaHead({ tone: a.tone, seed, scale: ALPACA_SIZE });
       neck.add(head);
       neck.userData.keepSeparate = true;
       g.add(neck);
