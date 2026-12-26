@@ -40,7 +40,7 @@ const MATIAS_LOOK = {
   boots: '#70503b',
   sole: '#45352b',
   // The props: greens; the bass (a muted oxblood body, a cream guard, a maple neck, a dark board); the camera.
-  leaf: ['#6d8b45', '#7f9c4e', '#5c7a42', '#8ea756'],
+  leaf: ['#526933', '#60773a', '#455c30', '#6c7f40'],
   stem: '#93a964',
   twine: '#cbb284',
   bass: '#9b554a',
