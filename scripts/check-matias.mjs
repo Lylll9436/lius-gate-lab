@@ -903,7 +903,8 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
   // with a face's slope, and along a face that stands edge-on to the camera it has no end: such a face shows
   // through whoever is before it, however far. The cheeks of the house's base stones did, as gold bars in his
   // hair, and further round the chamfers of the porch's posts. This is that test on him, a pixel at a time, at
-  // the file's zoom and the closest: from the file's bearing, and a degree apart all the way the page sways by
+  // the file's zoom and the closest, and in the file on a phone, whose picture is coarser (as a weak machine's
+  // is) and lets more through: from the file's bearing, and a degree apart all the way the page sways by
   // itself. (It may stand anywhere there as he goes by: the sway slips against his day a little every round,
   // and holds where it is while the visitor touches the map.) A few from three stops on, where he is seen
   // before the front too.)
@@ -916,11 +917,13 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
     /** The camera's 380 units of depth, and where in a pixel it is asked for: its four samples and its middle. */
     RANGE = 380,
     ASKED = [[0.5, 0.5], [0.375, 0.125], [0.875, 0.375], [0.125, 0.625], [0.625, 0.875]],
-    /** From the island's frame to what is seen: pixels across and up (900 tall, two to one), units toward the eye. */
-    seenFrom = (bearing, zoom) => {
+    /** A pixel's side in the scene's units: at the file's zoom and at the closest on a sharp screen (900 tall, two to one), and in the file on a phone (30.5 units across its 390 points, three to two). */
+    PIXELS = [53 / 900 / 1.675 / 2, 53 / 900 / 4 / 2, 30.5 / 390 / 1.5],
+    NAMED = ["at the file's zoom", 'at the closest zoom', "in a phone's file"],
+    /** From the island's frame to what is seen: pixels across and up, units toward the eye. */
+    seenFrom = (bearing, px) => {
       const d = new T.Vector3(Math.sin(bearing) * 38, 35, Math.cos(bearing) * 38).normalize(),
-        r = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), d).normalize(),
-        px = 53 / 900 / zoom / 2;
+        r = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), d).normalize();
       return new T.Matrix4().makeBasis(r, new T.Vector3().crossVectors(d, r), d).transpose().premultiply(new T.Matrix4().makeScale(1 / px, 1 / px, 1));
     },
     /** A mesh's corners, three to a triangle. */
@@ -962,14 +965,14 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
     parent.updateMatrixWorld(true);
     him3.length = 0;
     for (const m of meshes) if (shows(m)) cornersOf(m, him3, v.set(0, 0, 0).clone());
-    const views = [[0, 1.675], [0, 4]];
+    const views = PIXELS.map((_, n) => [0, n]);
     // (Each moment a little on from the last, so that nothing falls between two bearings all the while.)
-    for (let j = 0, off = -SWAY + ((k * 0.382) % 1); off < SWAY; j++, off++) views.push([off, (j + k) % 2 ? 4 : 1.675]);
-    for (const j of [0, 1]) views.push([270 + SWAY * (((k * 0.382 + j / 2) % 1) * 2 - 1), j ? 4 : 1.675]);
-    for (const [off, zoom] of views) {
+    for (let j = 0, off = -SWAY + ((k * 0.382) % 1); off < SWAY; j++, off++) views.push([off, (j + k) % 3]);
+    for (const j of [0, 1]) views.push([270 + SWAY * (((k * 0.382 + j / 2) % 1) * 2 - 1), (j + k) % 3]);
+    for (const [off, n] of views) {
       looked++;
       const bearing = file + (off * Math.PI) / 180,
-        view = seenFrom(bearing, zoom),
+        view = seenFrom(bearing, PIXELS[n]),
         [x, y] = [[Infinity, -Infinity], [Infinity, -Infinity]];
       for (let i = 0; i < him3.length; i += 3) {
         v.fromArray(him3, i).applyMatrix4(view);
@@ -982,7 +985,7 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
       for (let i = 0; i < him3.length; i += 9) touched(him3, i, view, w, ASKED.slice(0, 1), null, (at, z) => (depth[at] = Math.max(depth[at], z)));
       // (Nothing of the house is nearer behind him than 0.15.)
       for (let i = 0; i < house.length; i += 9) touched(house, i, view, w, ASKED, (steep) => INK_SLOPE * steep < 0.15, (at, z, steep) => depth[at] > z && depth[at] - z <= RANGE * INK_BIAS + INK_SLOPE * steep && through.add(at));
-      if (through.size > worst.n) worst = { n: through.size, at: `${f3(t)} s, seen from ${off.toFixed(1)} degrees round from the file's bearing at zoom ${zoom}` };
+      if (through.size > worst.n) worst = { n: through.size, at: `${f3(t)} s, seen from ${off.toFixed(1)} degrees round from the file's bearing ${NAMED[n]}` };
     }
   }
   assert(worst.n <= 3, `The ring round the house shows through Matias as he walks past it: ${worst.n} pixels of it at ${worst.at}. A face of the house stands edge-on to the camera behind him.`);

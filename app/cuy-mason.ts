@@ -178,9 +178,10 @@ export class Pen {
  * each as one looks at it), and how much narrower on its right: all of a block's are turned a little one
  * way round. Cut evenly they looked half a right angle off its sides, a degree short of edge-on to the
  * camera where the page has swayed its furthest, from any stop; and along a face it sees edge-on the
- * ring round a place shows through whoever stands before it (city-ink).
+ * ring round a place shows through whoever stands before it (city-ink), the more the coarser the picture
+ * is. Cut so, they stay fifteen degrees off it, which holds on a phone too.
  */
-const ASKEW = 1.35;
+const ASKEW = 1.7;
 const SIDE: Record<string, [number, number]> = { l: [0, 0], r: [0, 1], d: [1, 0], u: [1, 1], b: [2, 0], f: [2, 1] };
 const AXES: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 /**
