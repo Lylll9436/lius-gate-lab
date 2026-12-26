@@ -198,7 +198,7 @@ function graphics(canvas) {
         if (gpu.tells !== 'never') asked.through = page.clock;
         return 0;
       },
-      getContextAttributes: () => ({ alpha: true, depth: true, premultipliedAlpha: false }),
+      getContextAttributes: () => (lost ? null : { alpha: true, depth: true, premultipliedAlpha: false }),
       getExtension: (name) => (lost || (name === 'KHR_parallel_shader_compile' && !gpu.parallel) || /multisampled|multi_draw/.test(name) ? null : { COMPLETION_STATUS_KHR: COMPLETION_STATUS }),
       getSupportedExtensions: () => [],
       getShaderPrecisionFormat: () => ({ precision: 23, rangeMin: 127, rangeMax: 127 }),
@@ -464,14 +464,16 @@ for (const night of [0, 1])
     return `${had} programs do for all`;
   });
 // A context lost and given back between two looks: what the old one was asked for means nothing to the new.
+// (And one lost for a while, in the very task it was made in: it can't even say what it is.)
 await check('a context lost and given back', async () => {
   const ats = [];
-  for (const ms of [0, 20, 40, 60, 100, 200, 400, 'a fence is out']) {
+  for (const when of ['at once', 0, 20, 40, 60, 100, 200, 400, 'a fence is out']) {
     const it = visit();
     await goOn(() => page.context, 1000);
-    if (ms >= 0) await pass(ms);
-    else await goOn(() => page.fence, 5000);
+    if (when >= 0) await pass(when);
+    else if (when !== 'at once') await goOn(() => page.fence, 5000);
     page.context.lose();
+    if (when === 'at once') await pass(300);
     page.context.restore();
     ats.push(await it.opens(3000));
     await it.stands(5000);

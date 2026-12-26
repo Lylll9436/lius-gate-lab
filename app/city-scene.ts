@@ -1076,18 +1076,16 @@ export async function createCity(
     tier === 'low' ? 1.5 : 2,
   );
   // The ink pass does its own multisampling; a multisampled default framebuffer would
-  // only add a second full-resolution resolve every frame. (The context is asked for by itself, as
-  // three would, in a task of its own: the GPU may take a while to answer. Refused, it is left to
-  // three, which says so. And the canvas has the stage's size from the start: a context given another
-  // one waits for the GPU again, with all it has to do by then.)
+  // only add a second full-resolution resolve every frame. (The canvas has the stage's size from the
+  // start: a context given another one waits for the GPU again, with all it has to do by then. And three
+  // makes the context itself, whatever that takes: one made in a task before could be lost until three
+  // has it. Such a one says nothing of itself, three gives up, and the visitor has no town.)
   const canvas = document.createElement('canvas'),
-    drawing: T.WebGLRendererParameters = { antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' },
     stage = [Math.max(1, container.clientWidth), Math.max(1, container.clientHeight)] as const;
   canvas.style.display = 'block';
   [canvas.width, canvas.height] = stage.map((side) => Math.floor(side * baseRatio));
-  const context = canvas.getContext('webgl2', { ...drawing, depth: true, stencil: false }) ?? undefined;
+  const renderer = new T.WebGLRenderer({ canvas, antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
   await nextTask();
-  const renderer = new T.WebGLRenderer({ ...drawing, canvas, context });
   // (Each shader's first use then asks the GPU for one thing instead of five, and waits for it as often.)
   renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
   renderer.setDrawingBufferSize(...stage, baseRatio);
