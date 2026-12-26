@@ -31,7 +31,7 @@ export function tone(hex: string, k = 1): RGB {
 }
 export const shade = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
 export const blend = (a: RGB, b: RGB, f: number): RGB => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
-const unit = (v: V3): V3 => {
+export const unit = (v: V3): V3 => {
   const l = hypot(v[0], v[1], v[2]) || 1;
   return [v[0] / l, v[1] / l, v[2] / l];
 };

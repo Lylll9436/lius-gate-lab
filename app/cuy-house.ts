@@ -2,7 +2,7 @@ import * as T from 'three';
 import { WASH_PEAK } from './city-materials';
 import { finish, hash, palette, type Steps, type TownContext } from './town-shared';
 import type { WindowRole } from './town-batch';
-import { Stock, block, cloth, cuts, frame, frustum, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
+import { Stock, blend, block, cloth, cuts, frame, frustum, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 
 /** The zoo's colours in masonry and joinery (the brief's: adobe, andesite, clay, blue joinery, timber, straw, the woven bands). */
@@ -527,30 +527,52 @@ export function createCuyHouse(ctx: TownContext) {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) ridge(q, [sx * a, t + 0.05, sz * b], [sx * r, peak, 0], 0.075, 5, W.clayDark, 7 + sx + 2 * sz, { sides: 4, caps: true });
     // Highland houses set a pair of clay bulls on the ridge for luck: here a pair of clay cuys, back to back round a little pot.
     turned(q.at(0, peak - 0.02, 0), [[0.13, 0], [0.1, 0.06], [0.045, 0.09], [0.075, 0.17], [0.05, 0.24], [0.062, 0.28, true], [0, 0.26]], 8, tone(W.clayDark, 0.95));
-    for (const s of [-1, 1]) clayCuy(q.at(s * 0.2, peak - 0.06, 0.02, (s * PI) / 2 - 0.25 * s), tone(W.clay, 0.96), 1.25);
+    for (const s of [-1, 1]) clayCuy(q.at(s * 0.21, peak - 0.07, 0.02, (s * PI) / 2 - 0.25 * s, 0.2), 1.3);
   }
-  /** A little clay cuy, nose along +z, its foot on the frame's floor, `k` its size: a loaf of a body, a blunt head, two petal ears. */
-  function clayCuy(p: Pen, c: RGB, k: number) {
-    const ring = (z: number, w: number, h: number, y: number): [V3, number, number] => [[0, y * k, z * k], w * k, h * k],
-      body: [V3, number, number][] = [ring(-0.13, 0.02, 0.02, 0.07), ring(-0.115, 0.06, 0.055, 0.075), ring(-0.04, 0.078, 0.078, 0.085), ring(0.045, 0.068, 0.072, 0.085), ring(0.1, 0.058, 0.066, 0.1), ring(0.15, 0.042, 0.05, 0.095), ring(0.175, 0.014, 0.018, 0.085)],
+  /**
+   * A little clay cuy, nose along +z, its belly on the frame's floor, `k` its size: a loaf of a body, highest over the back, hardly a neck,
+   * a blunt head with two petal ears; glazed pale, the saddle and the ears painted in the roof's own clay.
+   */
+  function clayCuy(p: Pen, k: number) {
+    const glaze = tone(W.cream, 0.92),
+      paint = tone(W.clay, 0.92),
+      sides = 8,
+      // Along it: where, half its width and height, how high its middle is, how much of the paint it wears.
+      body = [[-0.152, 0, 0, 0.07, 0], [-0.138, 0.05, 0.048, 0.074, 0], [-0.095, 0.08, 0.078, 0.086, 0.1], [-0.045, 0.088, 0.088, 0.092, 1], [0.02, 0.079, 0.08, 0.092, 1], [0.062, 0.064, 0.068, 0.095, 0], [0.108, 0.066, 0.067, 0.104, 0], [0.15, 0.05, 0.05, 0.1, 0], [0.172, 0.028, 0.03, 0.094, 0.6], [0.18, 0, 0, 0.092, 0.6]].map((r) => r.map((v, i) => (i < 4 ? v * k : v))),
       s = p.to,
-      first = s.count,
-      sides = 7;
-    body.forEach(([o, w, h], i) => {
-      const lean = i === 0 ? -1.4 : i === 1 ? -0.7 : i >= body.length - 1 ? 1.5 : i === body.length - 2 ? 0.8 : 0;
+      first = s.count;
+    body.forEach(([z, w, h, y, worn], i) => {
+      const a = body[Math.max(0, i - 1)],
+        b = body[Math.min(body.length - 1, i + 1)],
+        [dz, dw, dh, dy] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]];
       for (let j = 0; j <= sides; j++) {
         const t = (j / sides) * 2 * PI,
-          n: V3 = [sin(t), cos(t), lean],
+          [u, v] = [sin(t), cos(t)],
+          n: V3 = w ? [dz * h * u, dz * w * v, -dw * u * h * u - (dy + dh * v) * w * v] : [0, 0, i ? 1 : -1],
           l = hypot(...n);
-        p.put([o[0] + w * sin(t), o[1] + h * cos(t), o[2]], [n[0] / l, n[1] / l, n[2] / l], shade(c, 0.86 + 0.16 * cos(t)));
+        p.put([w * u, y + h * v, z], [n[0] / l, n[1] / l, n[2] / l], shade(blend(glaze, paint, v > 0.1 ? worn : 0), 0.86 + 0.16 * v));
       }
     });
     for (let i = 0; i + 1 < body.length; i++)
       for (let j = 0; j < sides; j++) {
-        const a = first + i * (sides + 1) + j;
-        s.index.push(a, a + sides + 1, a + 1, a + 1, a + sides + 1, a + sides + 2);
+        const a = first + i * (sides + 1) + j,
+          b = a + sides + 1;
+        if (i) s.index.push(a, b, a + 1);
+        if (i + 2 < body.length) s.index.push(a + 1, b, b + 1);
       }
-    for (const e of [-1, 1]) plate(p.at(e * 0.05 * k, 0.15 * k, 0.08 * k, e * 0.5, -0.5), [[-0.03, -0.01], [0.03, -0.01], [0.036, 0.04], [0, 0.07], [-0.036, 0.04]], -0.014, 0.014, c, { bevel: 0.007, back: true });
+    for (const e of [-1, 1]) {
+      const ear = p.at(e * 0.04 * k, 0.152 * k, 0.1 * k, e * (PI / 2 + 0.3), 0.42),
+        rim = [[0.012, 0], [0.028, 0.022], [0.024, 0.046], [0, 0.062], [-0.024, 0.046], [-0.028, 0.022], [-0.012, 0]].map(([x, z]): V3 => [x * k, 0, z * k]);
+      rim.forEach((q, i) => {
+        const r = rim[(i + 1) % rim.length];
+        ear.face([[0, 0.014 * k, 0.03 * k], q, r], [[0, 1, 0], unit([q[0] / k, 0.03, q[2] / k - 0.03]), unit([r[0] / k, 0.03, r[2] / k - 0.03])], [paint, shade(paint, 0.86), shade(paint, 0.86)]);
+      });
+      // An eye, a dark dab on the round of its cheek.
+      const eye = p.at(e * 0.0435 * k, 0.132 * k, 0.139 * k, e * 1.17, -0.57),
+        dab = [0, 1, 2, 3, 4, 5].map((i): V3 => [0.0125 * k * cos((i * PI) / 3), 0.0125 * k * sin((i * PI) / 3), 0.004 * k]);
+      eye.face([dab[0], dab[1], dab[2], dab[3]], [0, 0, 1], tone(W.charcoal, 0.5));
+      eye.face([dab[0], dab[3], dab[4], dab[5]], [0, 0, 1], tone(W.charcoal, 0.5));
+    }
   }
   return { buildCuyHouseSteps, buildCuyHouse: (shell: T.Object3D) => finish(buildCuyHouseSteps(shell)) };
 }
