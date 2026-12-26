@@ -12532,6 +12532,8 @@ let cuyReport = '';
     trianglesOf = (o) => (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3,
     stops = [0, 1, 2, 3].map((k) => Math.PI / 4 + (k * Math.PI) / 2),
     file = plan.chapterBearings['cuy-island'],
+    /** The four views Rotate gives of it, its file's first. */
+    turns = [0, 1, 2, 3].map((k) => file + (k * Math.PI) / 2),
     backOf = (bearing) => new T.Vector3(Math.sin(bearing) * 38, 35, Math.cos(bearing) * 38).normalize(),
     /** The points of a line (the island's frame) about `by` apart, each with its unit direction. */
     along = (line, by = 0.1) => {
@@ -12753,7 +12755,7 @@ let cuyReport = '';
       assert(q.y < -0.36, `The beach comes up through the moat's bed in its mouth at ${x.toFixed(2)}, ${z.toFixed(2)} (${q.y.toFixed(2)}).`);
     });
     const look = new T.Raycaster();
-    for (const bearing of stops)
+    for (const bearing of turns)
       for (let phi = -0.62; phi < 0.985; phi += phi < -0.45 || phi > 0.8 ? 0.01 : 0.2) {
         const [x, z] = C.polar(phi, C.SIERRA.r3 + 0.04),
           edge = new T.Vector3(x + P.x, C.hill(x, z), z + P.z),
@@ -13464,6 +13466,62 @@ let cuyReport = '';
         roofs = Math.max(...tile.piece.map(light));
       assert(Math.min(...tones) > 0.1 && pair.every((o) => o.piece.filter((q) => light(q) > 1.6 * roofs).length > 0.7 * o.piece.length), `The clay cuys are not one pale clay with a band, or have dark eyes (${Math.min(...tones).toFixed(2)} at the darkest, the tile ${roofs.toFixed(2)}).`);
       cuyReport += `; two clay cuys on its house's peak, ${(top - tile.box.min.y).toFixed(2)} of tile under them, and no beam's end on its walls`;
+      // Its west wall is seen from its end by the file's camera: the shutters lie flat on it (one stood off it a hair
+      // open, and past the corner it was a loose blue stick beside the balcony), short of its round corners.
+      const leaves = boxed('walls').filter((o) => size(o).x < 0.12 && size(o).y > 0.8 && size(o).y < 1.05 && size(o).z > 0.2 && size(o).z < 0.32 && Math.abs(mid(o).x + 2.1) < 0.1);
+      assert(leaves.length === 4 && leaves.every((o) => o.box.max.x > -2.061 && o.box.min.x > -2.125 && Math.abs(mid(o).z) + size(o).z / 2 < 1.445), `The shutters on the zoo's house's west wall do not lie flat on it: ${leaves.map((o) => `${(-2.06 - o.box.max.x).toFixed(3)} off it, to ${o.box.min.z.toFixed(2)} and ${o.box.max.z.toFixed(2)}`).join('; ')}.`);
+      // Under its tiles the boards reach out to the tiles' own edge: going out over an eave the shadow ends once (a
+      // hairline of sun ran round inside the tower roof's, between its boards and its tiles).
+      const { sunOffsetFor } = await load('city-atmosphere'),
+        toSun = sunOffsetFor(0.6, Math.PI).clone().normalize(),
+        sunlit = new T.Raycaster(),
+        tiled = ['roof', 'veranda'].map(part),
+        hairs = [];
+      sunlit.far = 3;
+      // Each eave: its name, how far it runs to either side, how far out it is, its turn, and the middle it is measured from.
+      for (const [eave, wide, out, turn, cx, y, cz] of [['south', 1.1, 1.23, 0, -1.17, 3.55, 0.72], ['east', 1.1, 1.21, Math.PI / 2, -1.17, 3.55, 0.72], ['north', 1.1, 1.23, Math.PI, -1.17, 3.55, 0.72], ['west', 1.1, 1.21, -Math.PI / 2, -1.17, 3.55, 0.72], ["veranda's", 1.4, 2.94, Math.PI / 2, 0, 1.6, 0]])
+        for (let u = -wide; u <= wide; u += wide / 6) {
+          const shaded = Array.from({ length: 80 }, (_, k) => {
+            const r = out - 0.06 + 0.002 * k,
+              at = tiled[0].localToWorld(new T.Vector3(cx + u * Math.cos(turn) + r * Math.sin(turn), y, cz - u * Math.sin(turn) + r * Math.cos(turn)));
+            sunlit.set(at.addScaledVector(toSun, -0.5), toSun);
+            return sunlit.intersectObjects(tiled).length > 0;
+          });
+          if (!shaded[0] || shaded.at(-1) || shaded.filter((on, k) => k && on !== shaded[k - 1]).length !== 1) hairs.push(eave);
+        }
+      assert(!hairs.length, `Inside the shadow of the zoo's house's roofs a hairline of sun runs along the eaves: ${[...new Set(hairs)].join(', ')}.`);
+      // From none of the four views does an agave of the desert stand on the tip of the tower's roof, as if it grew there.
+      const crown = new T.Box3().setFromObject(part('roof')),
+        tips = [crown.min.x, crown.max.x].flatMap((x) => [crown.min.z, crown.max.z].map((z) => new T.Vector3(x, alone.house.getObjectByName('cuy-house-roof').localToWorld(new T.Vector3(0, 3.5, 0)).y, z)));
+      for (const bearing of turns) {
+        const back = backOf(bearing),
+          up = new T.Vector3(0, 1, 0).addScaledVector(back, -back.y).normalize(),
+          tip = tips.sort((a, b) => b.dot(up) - a.dot(up))[0];
+        for (const s of PLANTING.agave) {
+          const off = new T.Vector3(s.x, groundAt(s.x, s.z) + 0.12, s.z).sub(tip),
+            [side, over] = [off.x * Math.cos(bearing) - off.z * Math.sin(bearing), off.dot(up)];
+          assert(Math.abs(side) > 0.3 || over < 0 || over > 0.55, `From one of its four views the agave at ${s.x}, ${s.z} grows out of the zoo's tower (${side.toFixed(2)} beside the tip of its roof and ${over.toFixed(2)} over it).`);
+        }
+      }
+    }
+    // The jetty is closed to the eye: from none of the four views does the sea shine through between its boards' ends
+    // (its two side beams had no top, and bright squares ran along the deck's edge).
+    {
+      const solid = alone.works.children.filter((o) => o.isMesh),
+        eye = new T.Raycaster();
+      let [met, through] = [0, 0];
+      for (const bearing of turns) {
+        const back = backOf(bearing);
+        for (const s of [-1, 1])
+          for (let t = C.ARRIVAL.deck0 + 0.5; t < C.ARRIVAL.deck1 - 0.1; t += 0.01)
+            for (const under of [0.05, 0.085]) {
+              const [x, z] = C.onAxis(t, s * (C.ARRIVAL.half - 0.02));
+              eye.set(new T.Vector3(x, 0.3 - under, z).addScaledVector(back, 4), back.clone().negate());
+              met++;
+              if (!eye.intersectObjects(solid).length) through++;
+            }
+      }
+      assert(met > 4000 && !through, `The sea shines through the zoo's jetty between its boards' ends in ${through} places of ${met}.`);
     }
     // What the cuys' stall sells beside its greens is a heap of small potatoes in Peru's colours, each a piece
     // of its own, not one round thing in a basket that might be a loaf, or a roast.

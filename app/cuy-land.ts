@@ -1246,13 +1246,13 @@ export function createCuyLand(ctx: TownContext) {
         }
     }
   }
-  /** Wind ripples on the desert: low crescents in a few drifts, their crests catching the light and their lee sides in the shade, dying out at their ends. */
+  /** Wind ripples on the desert: low crescents in a drift or two, their crests catching the light and their lee sides in the shade, dying out at their ends. (Little paler than the sand themselves, or they shine out of a cactus's shadow; and none west of the pool, where there was room for three or four short strokes only, which read as scratches.) */
   function* ripples(sand: Sheet): Steps {
     const base = CUY_GROUND.desert,
       [crest, lee] = [rgb(L.ripple[0]), rgb(L.ripple[1])],
       clear = (x: number, z: number) => C.coast(x, z).inland > 0.2 && C.pool(x, z) > 1.0 && C.costaWalk(x, z) > 0.12 && C.paving(x, z) > 0.12 && C.channels(x, z) > 0.4 && C.hub(x, z) > 0.05 && axisSide(x, z) < -0.85;
     // Each drift: its middle, how long its ripples run, how many, and their turn.
-    for (const [cx, cz, long, count, turn] of [[-2.7, 6.0, 2.5, 6, 0.3], [-5.0, 6.6, 1.5, 4, 0.55], [-10.35, -1.5, 1.6, 5, -0.95], [-10.1, 2.9, 1.3, 4, 0.7], [0.75, 6.75, 1.5, 4, 0.5]] as const) {
+    for (const [cx, cz, long, count, turn] of [[-2.7, 6.0, 2.5, 6, 0.3], [0.75, 6.75, 1.5, 4, 0.5]] as const) {
       for (let k = 0; k < count; k++) {
         const v0 = (k - (count - 1) / 2) * 0.33,
           half = (long / 2) * (1 - 0.32 * abs((k - (count - 1) / 2) / count) - 0.2 * hash(k * 3.1 + cx)),
@@ -1274,7 +1274,7 @@ export function createCuyLand(ctx: TownContext) {
             ([[-0.13, 0.004, -0.3, 0], [0, 0.036, 0, 1], [0.06, 0.022, 1.1, 2], [0.14, 0.004, 0.35, 3]] as const).map(([d, h, lean, part]) => {
               const [x, z] = at(d * swell),
                 ground = base(x, z),
-                c = part === 1 ? mix(ground, crest, 0.9 * swell) : part === 2 ? mix(ground, lee, swell) : ground;
+                c = part === 1 ? mix(ground, crest, 0.45 * swell) : part === 2 ? mix(ground, lee, 0.75 * swell) : ground;
               return sand.at(x, C.dome(x, z) + 0.004 + (h - 0.004) * swell, z, -sin(turn) * lean, 1, cos(turn) * lean, c);
             }),
           );

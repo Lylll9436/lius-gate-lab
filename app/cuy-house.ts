@@ -135,7 +135,7 @@ export function createCuyHouse(ctx: TownContext) {
     H = CUY_HOUSE;
 
   /** A window: its stone frame, sill and lintel, blue sashes, and a pair of panelled shutters standing open. */
-  function windowOn(g: T.Object3D, f: Pen, x: number, y: number, w: number, h: number, o: { shutters?: boolean; seed: number }) {
+  function windowOn(g: T.Object3D, f: Pen, x: number, y: number, w: number, h: number, o: { shutters?: 'open' | 'flat'; seed: number }) {
     const p = f.at(x, y, 0),
       hole = trapezoid(w, h),
       out = trapezoid(w, h, 0.1);
@@ -153,8 +153,8 @@ export function createCuyHouse(ctx: TownContext) {
     pane(g, material, p, hole, 0.028);
     if (!o.shutters) return;
     for (const s of [-1, 1]) {
-      // Hung on the frame and folded back to the wall, a hair open.
-      const leaf = p.at(s * (w / 2 + 0.13), -0.03, 0.05, s * 0.1),
+      // Hung on the frame and folded back to the wall, a hair open; flat on a wall that is seen from its end (a hair open there, it was a loose stick beside the corner).
+      const leaf = o.shutters === 'flat' ? p.at(s * (w / 2 + 0.13), -0.03, 0.02) : p.at(s * (w / 2 + 0.13), -0.03, 0.05, s * 0.1),
         [a, b] = s > 0 ? [0, 0.27] : [-0.27, 0];
       block(leaf, a, b, 0, h + 0.06, -0.025, 0.03, blue, { hide: 'bd', bevel: 0.015 });
       for (const [k0, k1] of [[0.07, 0.44], [0.52, 0.93]]) plate(leaf.at(0, 0, 0), [[a + 0.055, h * k0], [b - 0.055, h * k0], [b - 0.055, h * k1], [a + 0.055, h * k1]], 0.03, 0.045, tone(W.blue, 1.1), { bevel: 0.015, open: [0, 1, 2, 3] });
@@ -314,7 +314,7 @@ export function createCuyHouse(ctx: TownContext) {
     /* ---- the south front, on the walk ---- */
     doorOn(south, 0.42, 0.7, 1.3, m.lit((x) => [0.4, 0, WASH_PEAK + 0.67 * Math.max(0, x - DOOR_LAMP.x), -1]).at(0, 0, A.z));
     yield;
-    windowOn(g, south, -1.17, 0.79, 0.6, 0.86, { shutters: true, seed: 1 });
+    windowOn(g, south, -1.17, 0.79, 0.6, 0.86, { shutters: 'open', seed: 1 });
     windowOn(g, south, 1.55, 0.79, 0.54, 0.86, { seed: 2 });
     {
       // A lantern on a bracket by the door.
@@ -325,8 +325,9 @@ export function createCuyHouse(ctx: TownContext) {
     yield;
     /* ---- the west wall, over the pool ---- */
     const w = west.at(0, 0, A.x);
-    windowOn(g, w, 0.8, 0.79, 0.56, 0.86, { shutters: true, seed: 3 });
-    windowOn(g, w, -0.72, 0.79, 0.56, 0.86, { shutters: true, seed: 4 });
+    // (Their shutters end short of the wall's round corners.)
+    windowOn(g, w, 0.69, 0.79, 0.56, 0.86, { shutters: 'flat', seed: 3 });
+    windowOn(g, w, -0.75, 0.79, 0.56, 0.86, { shutters: 'flat', seed: 4 });
     yield;
 
     /* ---- the north side: the stair ---- */
@@ -549,7 +550,8 @@ export function createCuyHouse(ctx: TownContext) {
       r = 0.05,
       boards = tone(W.timberDark);
     block(q, -a + 0.05, a - 0.05, -0.02, t - 0.02, -b + 0.05, b - 0.05, boards, { bevel: 0.02, hide: 'u' });
-    underside(q, -a - 0.012, a + 0.012, t + 0.025, -b - 0.012, b + 0.012, boards);
+    // (Out to the tiles' own edge, or a hairline of sun runs round inside the roof's shadow.)
+    underside(q, -a - 0.02, a + 0.02, t + 0.0285, -b - 0.02, b + 0.02, boards);
     for (const [ry, wide, deep] of [[0, a, b], [PI / 2, b, a], [PI, a, b], [-PI / 2, b, a]] as const) {
       const pitch = atan2(R.rise, deep - (ry % PI ? r : 0));
       tiles(slope(q.at(0, 0, 0, ry), t, deep, pitch), { w0: 2 * wide, w1: ry % PI ? 0.02 : 2 * r, len: hypot(R.rise, deep - (ry % PI ? r : 0)), pitch: 0.26, rows: 4, soft: 2, rise: 0.07, step: 0.034, clay: W.clay, seed: 41 + ry * 3 });

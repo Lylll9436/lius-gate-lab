@@ -348,7 +348,8 @@ export function createCuyBuilt(ctx: TownContext) {
       m = masonry.at(...at),
       dark = tone(W.timberDark);
     for (const s of [-1, 1]) {
-      block(f.grain(2), s * (A.half - 0.1) - 0.06, s * (A.half - 0.1) + 0.06, 0.06, 0.2, -long / 2 + 0.3, long / 2 - 0.02, dark, { bevel: 0, hide: 'ub' });
+      // (With a top, or the sea shines up through it between the boards' ends; just under the boards' own underside.)
+      block(f.grain(2), s * (A.half - 0.1) - 0.06, s * (A.half - 0.1) + 0.06, 0.06, 0.185, -long / 2 + 0.3, long / 2 - 0.02, dark, { bevel: 0, hide: 'b' });
       for (const [z, top] of [[-0.55, 0.2], [0.75, 0.66], [1.93, 0.7]]) {
         const q = f.at(s * (A.half + 0.03), 0, z);
         turned(q.grain(1, z), [[0.1, -0.5], [0.088, top]], 8, [shade(dark, 0.7), dark]);
