@@ -234,7 +234,7 @@ export const ARRIVAL = { gate: 6.0, deck0: 7.0, deck1: 11.0, half: 0.62 };
 export const arrival = stroke([onAxis(1.8), onAxis(ARRIVAL.deck0 + 0.2)], WALK.main);
 export const LOOKOUTS = {
   /** Over the penguins' pool. */ pool: { at: [-7.0, 3.95] as XZ, r: 1.0 },
-  /** Before the macaws' pergola, where the boards widen, and the bench there. */ pergola: { at: [7.62, 0.92] as XZ, bench: [7.2, 1.95] as XZ },
+  /** Before the macaws' pergola, where the boards widen, and the bench there: on the outer half of the widening, along the walk, its face to the pergola, so the walk goes by behind it as wide as anywhere. */ pergola: { at: [7.62, 0.92] as XZ, bench: [8.0, 1.1] as XZ },
 };
 const half = WALK.half;
 export const costaWalk = union(0.5, stroke(LOOP.costa, half), disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r));

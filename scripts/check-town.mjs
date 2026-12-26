@@ -13253,6 +13253,24 @@ let cuyReport = '';
       assert(along > 0.28 && along < 0.42 && hang > 0.2 && hang < 0.6, `The climber covers ${along.toFixed(2)} of the pergola's beam, not about a third, and hangs ${hang.toFixed(2)} from it.`);
       for (const file of ['MAINTENANCE.md', ...(await fs.readdir(path.join(root, 'app'))).filter((f) => f.startsWith('cuy-')).map((f) => `app/${f}`)]) assert.doesNotMatch(await fs.readFile(path.join(root, file), 'utf8'), /aviar|\bcages?\b|鸟舍|鸟笼/i, `${file} calls the macaws' pergola a cage.`);
       cuyReport += `; the macaws' pergola open over its beam, a climber on ${along.toFixed(2)} of it`;
+      // The bench before it stands whole on the forest's boards, where they widen, and the walk goes by behind it
+      // as wide as anywhere (it stood across the walk, a leg on the last board's end, a quarter of it over grass).
+      const [bx, bz] = C.LOOKOUTS.pergola.bench,
+        ry = Math.atan2(x - bx, z - bz),
+        own = (px, pz) => [(px - bx) * Math.cos(ry) - (pz - bz) * Math.sin(ry), (px - bx) * Math.sin(ry) + (pz - bz) * Math.cos(ry)].map(Math.abs),
+        seat = piecesOf(alone.works.getObjectByName('cuy-timber')).filter((piece) => piece.every((q) => Math.hypot(q.x - bx, q.z - bz) < 0.7 && Math.abs(q.y - groundAt(bx, bz) - 0.42) < 0.12)).flat(),
+        half = [0, 1].map((k) => Math.max(...seat.map((q) => own(q.x, q.z)[k]))),
+        over = Math.max(...seat.map((q) => C.boardwalk(q.x, q.z))),
+        // From the bench to the boards' edge on the cuys' meadow's side.
+        free = Math.min(...C.LOOP.selva.flatMap(([px, pz], i, line) => {
+          if (!i || Math.hypot(px - bx, pz - bz) > 2.5) return [];
+          const [ox, oz] = line[i - 1],
+            k = C.boardHalf(px, pz) / Math.hypot(px - ox, pz - oz),
+            [u, v] = own(...[1, -1].map((s) => [px + s * k * (pz - oz), pz - s * k * (px - ox)]).sort((a, b) => Math.hypot(a[0] - C.MEADOW.x, a[1] - C.MEADOW.z) - Math.hypot(b[0] - C.MEADOW.x, b[1] - C.MEADOW.z))[0]);
+          return [Math.hypot(Math.max(0, u - half[0]), Math.max(0, v - half[1]))];
+        }));
+      assert(seat.length && half[0] > 0.5 && over < -0.05 && free >= 2 * C.WALK.half - 0.1, `The bench before the macaws' pergola ${over < -0.05 ? `leaves ${free.toFixed(2)} of the walk behind it` : `stands ${over.toFixed(2)} over the boards' edge`}.`);
+      cuyReport += `, the bench before it ${(-over).toFixed(2)} inside the boards' edge with ${free.toFixed(2)} of the walk free behind it`;
     }
     // The zoo's house: its adobe is plain up to a moulded course, no beam's round end stands out of it. On its peak,
     // as the highlands set a pair of clay bulls, two clay cuys nobody can take for live ones: side by side and level
