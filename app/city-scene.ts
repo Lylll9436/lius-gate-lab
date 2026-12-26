@@ -967,6 +967,8 @@ export function buildDistrictZones() {
         opacity,
         depthWrite: false,
         side: T.DoubleSide,
+        // (Flat, so one pass shows whichever side is up. In two, three asks for its shaders anew at every draw.)
+        forceSinglePass: true,
       });
     // The tint: the outline in the ground plane (shape y is -z, so it faces up once laid flat).
     const fill = new T.Mesh(
@@ -3301,9 +3303,15 @@ export async function createCity(
    * of every lit material, compiled on the spot in the frame they change: a freeze of 0.1-1 s
    * the first time (Night pressed, a real dusk, Day after a night start). Once the town is on
    * screen, each lighting state's shaders are compiled in the background instead: those of every
-   * material under `roots`, one a step.
+   * lit material under `roots`, one a step. And before them the one shader of each that takes no
+   * light and was hidden so far (the lighthouse's beam, the rain, Plan view's tints), whose first
+   * frame would wait for it in the same way.
    */
   function* lightings(roots: readonly T.Object3D[]): Steps {
+    const undrawn = warmUp.undrawn(roots);
+    yield* warmUp.materials(undrawn, true);
+    yield* programsReady(renderer, true);
+    yield* warmUp.buffers(undrawn, true);
     const states: [boolean, boolean][] =
       tier === 'low'
         ? [

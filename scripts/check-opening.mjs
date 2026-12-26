@@ -296,14 +296,15 @@ function* island(id, build) {
 }
 const { createCity } = await load('city-scene'),
   { WAITING } = await load('city-opening');
-const NOON = { night: 0, elevation: 40, azimuth: 180, hours: 12 };
+/** The sky as the page tells of it, at noon (`night` 0) or at midnight (1). */
+const skyAt = (night) => ({ night, elevation: 40 - 60 * night, azimuth: 180, hours: 12 + 12 * night });
 /**
- * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`).
- * `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what some do (no parallel
- * compile, no idle callback), `loads` when one that holds its timers back until the page has loaded lets
- * them go (ms), `islands` and `rehearse` what goes wrong with those.
+ * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`);
+ * by day or by `night` (1). `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what
+ * some do (no parallel compile, no idle callback), `loads` when one that holds its timers back until the
+ * page has loaded lets them go (ms), `islands` and `rehearse` what goes wrong with those.
  */
-function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0, islands = {}, rehearse } = {}) {
+function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false, loads = 0, islands = {}, rehearse } = {}) {
   Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
@@ -311,7 +312,7 @@ function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0,
     mount = new Part('div').appendChild(new Part('div')),
     it = { mount, city, api: null, failed: null, ready: 0, at: 0 };
   // (Whether the first view shows the islands is asked once the town itself is ready.)
-  createCity(mount, () => {}, () => {}, { night: () => 0, neighbours: () => ((it.ready ||= page.clock - began), it.city) }).then(
+  createCity(mount, () => {}, () => {}, { night: () => night, neighbours: () => ((it.ready ||= page.clock - began), it.city) }).then(
     (api) => Object.assign(it, { api, at: page.clock - began }),
     (error) => (it.failed = error),
   );
@@ -323,7 +324,7 @@ function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0,
       assert(it.api, `No town after ${ms / 1000} s.`);
       it.api.setDrift(false);
       it.api.setCityMode(it.city);
-      it.api.setSky(NOON);
+      it.api.setSky(skyAt(night));
       if (it.city) it.api.overview(true);
       else it.api.reset();
       it.api.setFrameShift(0);
@@ -438,6 +439,30 @@ await check('a GPU at work', async () => {
   }
   return ats.join(', ');
 });
+// Everything in, and a moment for the shaders of the lights the town may yet stand in: from then on no press
+// is the first to need one, which would hold its frame until the browser has linked it.
+for (const night of [0, 1])
+  await check(`the first of each view and light, ${night ? 'on a phone by night' : 'by day'}`, async () => {
+    const it = visit({ night, phone: !!night }),
+      programs = () => globalThis.__city.renderer.info.programs.length;
+    await it.opens(5000);
+    await it.stands(5000);
+    await pass(3000);
+    const had = programs();
+    for (const [press, call] of [
+      [night ? 'Day' : 'Night', () => it.api.setSky(skyAt(1 - night))],
+      ['Rain', () => it.api.setRain(true)],
+      ['City', () => (it.api.setCityMode(true), it.api.overview(true))],
+      ['Plan view', () => it.api.setPlan(true)],
+      [`${night ? 'Night' : 'Day'} in Plan view`, () => it.api.setSky(skyAt(night))],
+    ]) {
+      call();
+      await pass(1500);
+      assert(programs() === had && !page.held, `The first press of ${press} needs ${programs() - had} shaders of its own, and holds its frame ${page.held} ms for one.`);
+    }
+    await it.leaves();
+    return `${had} programs do for all`;
+  });
 // A context lost and given back between two looks: what the old one was asked for means nothing to the new.
 await check('a context lost and given back', async () => {
   const ats = [];
