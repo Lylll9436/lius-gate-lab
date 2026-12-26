@@ -38,6 +38,7 @@ Node.js ≥ 22.13，依赖版本以 `pnpm-lock.yaml` 为准。只预览 Pages �
 | `app/town-build.ts` | 程序化建模的装配：分阶段调用各部件模块，再按材质家族合批 |
 | `app/town-shared.ts` `app/town-kit.ts` `app/town-ground.ts` `app/town-streets.ts` `app/town-nature.ts` `app/town-props.ts` `app/town-harbour.ts` `app/town-homes.ts` `app/town-residence.ts` `app/town-airport.ts` `app/town-sky.ts` `app/town-sky-garden.ts` `app/town-sky-villa.ts` `app/town-tropic.ts` `app/town-sde4.ts` `app/town-tropic-garden.ts` `app/town-buildings.ts` `app/town-movers.ts` `app/town-country.ts` `app/town-batch.ts` | 小城的各类部件：配色与公用布局、建筑零件、地形与地面贴图、街道与广场、树木与花草、街具与红绿灯、自行车架与塔吊、码头、海滩小景与灯塔、成员住宅与小屋、访问博士公寓、机场小岛（堤道、跑道与出发大厅）、天空之岛（草坪、土石岩体、红砖别墅与花园：茶桌、望远镜、花境、园灯与夜里灯下的光斑、从岛缘缺口漫下的短瀑布与云团、浮云和浮石）、热带之岛（不规则的沙岸与岩岸、草坪与小路、卡通的 SDE4 楼，雨树、椰子树和鸡蛋花的花园，咖啡桌与书桌）、拱门与公共建筑、热气球、车船与自行车、高地牛、池中鸭子与苏格兰小景、合批（含每块玻璃自己的夜间窗灯） |
 | `app/city-scene.ts` | 渲染器、镜头、光照、昼夜 / 天气、悬停与点击、单栋建筑近看 |
+| `app/city-opening.ts` `app/next-task.ts` `app/opening-fonts.ts` `app/chapter-bearings.ts` | 打开网页时不卡：把建城、着色器和上传切成几毫秒一片，近邻的岛等小城出现后再建，提前要字体，首屏自己要用的镜头方位（见 MAINTENANCE.md「打开有多快」） |
 | `app/glasgow-sun.ts` | 格拉斯哥太阳位置、当地时间与季节，以及夜间窗灯随当地时间逐扇熄灭的时钟（`windowClock`）；首屏直接使用，不得引入 three（check-pages 会校验） |
 | `app/city-atmosphere.ts` | 雨、海鸥、主光方向（含晨昏的低角度日光） |
 | `app/city-water.ts` `app/city-ink.ts` | 水面着色器与天空之岛在海上的影子；最终合成（多重采样、接触阴影、选中光圈），深度方法参考 xi4u，MIT，见 THIRD_PARTY_NOTICES.md |
