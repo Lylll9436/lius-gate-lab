@@ -12406,7 +12406,8 @@ let tropicReport = '';
   // Its ground is the tropic island's: from the four Rotate stops and its file's bearing, a ray onto its
   // lawn, its walks or its beach finds it; the open sea 1.5 past its waterline does not.
   {
-    let found = 0;
+    let found = 0,
+      asked = 0;
     for (const bearing of [...stops, file]) {
       const back = backOf(bearing);
       for (const [k, bearingOn] of plan.tropicBearings.entries()) {
@@ -12424,13 +12425,15 @@ let tropicReport = '';
       }
       for (const p of plan.tropicOutline(1.5, 24)) {
         ray.set(new T.Vector3(p.x, WATER, p.z).addScaledVector(back, 80), back.clone().negate());
-        // Unless the island itself stands in front of that bit of sea on screen.
-        const first = ray.intersectObjects([hall.root, land], true)[0];
-        if (first) continue;
+        // Unless the island itself stands in front of that bit of sea on screen. (Its beach runs on under the
+        // water: there the sea is what one points at.)
+        const first = ray.intersectObjects([hall.root, land, model.tropicGarden], true)[0];
+        if (first && first.point.y > WATER + 0.02) continue;
         assert.notEqual(pickTarget(ray, models, model.parkHit), 'tropic-island', `Pointing at the sea at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} from bearing ${bearing.toFixed(2)} finds the tropic island.`);
+        asked++;
       }
     }
-    assert(found > 100, `The pointer found the tropic island at only ${found} points.`);
+    assert(found > 100 && asked > 100, `The pointer found the tropic island at only ${found} points, and was asked at ${asked} of the open sea.`);
   }
 
   /* ---------------- its building and its night ---------------- */
@@ -13901,9 +13904,23 @@ let cuyReport = '';
   /* ---------------- the pointer ---------------- */
   {
     // Its ground is the cuy island's: from the four Rotate stops and its file's bearing a ray onto its
-    // land or its beach finds it, and the open sea 1.5 past its waterline does not.
-    const root = models.get('cuy-island').root;
-    let found = 0;
+    // land or its beach finds it, and so does one onto its jetty, out to the last board, or onto the boat
+    // moored there; the open sea 1.5 past its waterline does not, but close by those two.
+    const root = models.get('cuy-island').root,
+      drawn = [root, land, model.cuyGarden],
+      { onAxis, offAxis, ARRIVAL, MOORED } = C,
+      // (Points past the waterline: along the jetty's middle and either edge, and along the boat's.)
+      afloat = [
+        ...[9.5, 9.85, 10.2, 10.55, 10.9].flatMap((t) => [-0.5, 0, 0.5].map((s) => ['jetty', ...onAxis(t, s)])),
+        ...[-0.9, -0.5, 0, 0.5, 0.9].map((ahead) => ['boat', MOORED.at[0] + ahead * Math.sin(MOORED.turn) + 0.13 * Math.cos(MOORED.turn), MOORED.at[1] + ahead * Math.cos(MOORED.turn) - 0.13 * Math.sin(MOORED.turn)]),
+      ].map(([name, x, z]) => {
+        const over = new T.Raycaster(new T.Vector3(x + P.x, 3, z + P.z), new T.Vector3(0, -1, 0)).intersectObjects(drawn, true)[0];
+        assert(over?.point.y > WATER + 0.05 && isle.at(x + P.x, z + P.z).shore > isle.datum.beach, `The ${name}'s point at ${x.toFixed(2)}, ${z.toFixed(2)} is not on it, or not past the waterline.`);
+        return [name, over.point];
+      });
+    let found = 0,
+      asked = 0;
+    const out = { jetty: 0, boat: 0 };
     for (const bearing of [...stops, file]) {
       const back = backOf(bearing);
       for (let k = 0; k < 20; k++)
@@ -13919,13 +13936,24 @@ let cuyReport = '';
           assert.equal(pickTarget(ray, models, model.parkHit), 'cuy-island', `Pointing at the cuy island at ${x.toFixed(2)}, ${z.toFixed(2)} from bearing ${bearing.toFixed(2)} finds no cuy island.`);
           found++;
         }
-      for (const p of isle.outline(1.5, 24)) {
+      for (const [name, p] of afloat) {
+        ray.set(p.clone().addScaledVector(back, 80), back.clone().negate());
+        if (ray.intersectObjects(drawn, true)[0]?.point.distanceTo(p) > 0.3) continue;
+        assert.equal(pickTarget(ray, models, model.parkHit), 'cuy-island', `Pointing at the ${name} at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} from bearing ${bearing.toFixed(2)} finds no cuy island.`);
+        out[name]++;
+      }
+      for (const p of isle.outline(1.5, 48)) {
+        const [t, s] = offAxis(p.x - P.x, p.z - P.z);
+        if (t > ARRIVAL.deck0 && Math.abs(s) < 2) continue;
         ray.set(new T.Vector3(p.x, WATER, p.z).addScaledVector(back, 80), back.clone().negate());
-        if (ray.intersectObjects([root, land, model.cuyGarden], true)[0]) continue;
+        // (Its beach runs on under the water: there the sea is what one points at.)
+        const first = ray.intersectObjects(drawn, true)[0];
+        if (first && first.point.y > WATER + 0.02) continue;
         assert.notEqual(pickTarget(ray, models, model.parkHit), 'cuy-island', `Pointing at the sea at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} from bearing ${bearing.toFixed(2)} finds the cuy island.`);
+        asked++;
       }
     }
-    assert(found > 80, `The pointer found the cuy island at only ${found} points.`);
+    assert(found > 80 && asked > 180 && out.jetty > 60 && out.boat > 18, `The pointer found the cuy island at only ${found} points, its jetty at ${out.jetty} and its boat at ${out.boat}, and was asked at ${asked} of the open sea.`);
   }
 
   /* ---------------- clearances: the town's shore and everything that moves ---------------- */

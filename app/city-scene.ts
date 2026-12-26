@@ -13,7 +13,7 @@ import {
 import * as plan from './town-plan';
 import { TROPIC_EXTENT, TROPIC_SEEN } from './town-tropic';
 import { CUY_EXTENT, CUY_SEEN } from './cuy-land';
-import { cuy } from './cuy-plan';
+import { AFLOAT, cuy } from './cuy-plan';
 import { createCityInk } from './city-ink';
 import { nextTask } from './next-task';
 import { arrival, breathe, countWaits, createWarmUp, gpuDone, gpuThrough, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
@@ -248,7 +248,8 @@ export const AIRPORT_EXTRAS = [
  * A sea neighbour's ground (SEA_NEIGHBOURS) is part of its island in the same way: a slab of its
  * waterline's own outline (seaSlab: `sides` points evenly along it), from just under the water to
  * its `top` over it, hung on its building's box; pointing at its lawn, its paths or its beach finds
- * it, the open sea beside it does not. See pickTarget.
+ * it, the open sea beside it does not. And so is what reaches out past its waterline (its `afloat`: the
+ * zoo's jetty and the boat moored at it), a box each. See pickTarget.
  */
 export const SEA_HIT = { below: 0.1, sides: 96 };
 /**
@@ -301,6 +302,13 @@ export function addHitBoxes(parent: T.Object3D, models: Map<BuildingId, Model>) 
       ground.position.set(-centre.x, -centre.y, -centre.z);
       ground.userData.buildingId = id;
       hit.add(ground);
+      for (const e of neighbour.afloat ?? []) {
+        const box = new T.Mesh(new T.BoxGeometry(e.w, e.top + SEA_HIT.below, e.d), hit.material);
+        box.position.set(neighbour.middle.x + e.at[0] - centre.x, (e.top - SEA_HIT.below) / 2 - centre.y, neighbour.middle.z + e.at[1] - centre.z);
+        box.rotation.y = e.turn;
+        box.userData.buildingId = id;
+        hit.add(box);
+      }
     }
     parent.add(hit);
     hit.updateMatrixWorld();
@@ -615,6 +623,8 @@ export type SeaNeighbour = {
   /** Its waterline, `n` points round, and how high over the water its ground answers the pointer (seaSlab). */
   outline: (n: number) => readonly { x: number; z: number }[];
   top: number;
+  /** What reaches out past that waterline, for the pointer: boxes from under the water up to `top`, `w` across and `d` along, each turned about its middle (`at`, from the island's). */
+  afloat?: readonly { at: readonly [number, number]; turn: number; w: number; d: number; top: number }[];
   /** How far round its middle the view may pan (PAN.sea): about 2 past its farthest waterline. */
   reach: number;
   /** The reading chapters' places whose frames would show a slice of it (islandHidden). */
@@ -644,6 +654,7 @@ export const SEA_NEIGHBOURS: readonly SeaNeighbour[] = [
     seen: CUY_SEEN,
     outline: (n) => cuy.outline(0, n),
     top: 0.56,
+    afloat: AFLOAT,
     reach: 16,
     hides: new Set(),
   },

@@ -233,6 +233,17 @@ export const LOOP: Record<'costa' | 'sierra' | 'selva', XZ[]> = {
 };
 /** The arrival: the jetty, the gate, the plaza. */
 export const ARRIVAL = { gate: 6.0, deck0: 7.0, deck1: 11.0, half: 0.62 };
+/** The reed boat moored at the jetty: its middle, and its heading. */
+export const MOORED = { at: onAxis(10.1, -1.14), turn: AXIS + 0.12 };
+/**
+ * What the pointer finds of the two past the waterline: a box each, up to `top` over the water, `w` across and `d`
+ * along its own way. (The jetty's to its posts and just over its boards, not to the posts' tops: a box is seen at a
+ * slant, and what stands over the boards would take in as much open sea behind. The boat's a little ahead, for its prow.)
+ */
+export const AFLOAT = [
+  { at: onAxis((ARRIVAL.deck0 + ARRIVAL.deck1) / 2), turn: AXIS, w: 1.5, d: 4.06, top: 0.42 },
+  { at: [MOORED.at[0] + 0.1 * sin(MOORED.turn), MOORED.at[1] + 0.1 * cos(MOORED.turn)] as XZ, turn: MOORED.turn, w: 0.62, d: 2.1, top: 0.34 },
+];
 export const arrival = stroke([onAxis(1.8), onAxis(ARRIVAL.deck0 + 0.2)], WALK.main);
 export const LOOKOUTS = {
   /** Over the penguins' pool. */ pool: { at: [-7.0, 3.95] as XZ, r: 1.0 },

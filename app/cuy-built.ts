@@ -422,8 +422,8 @@ export function createCuyBuilt(ctx: TownContext) {
       const [x, z] = C.onAxis(t, s);
       reedBoat(p.at(x, groundAt(x, z) + 0.86, z, ry, -PI / 2 + lean).grain(2), seed);
     }
-    const [x, z] = C.onAxis(10.1, -1.14);
-    reedBoat(p.at(x, 0.03, z, C.AXIS + 0.12).grain(2), 3);
+    const [x, z] = C.MOORED.at;
+    reedBoat(p.at(x, 0.03, z, C.MOORED.turn).grain(2), 3);
   }
 
   /* ---- the bridges and the boardwalk ---- */

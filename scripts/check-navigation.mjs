@@ -59,7 +59,7 @@ for (const name of [
 // ring a little past its waterline), which the scene's pieces below read as city-scene imports them.
 const { TROPIC_EXTENT, TROPIC_SEEN } = await import(pathToFileURL(path.join(output, 'town-tropic.mjs')).href),
   { CUY_EXTENT, CUY_SEEN } = await import(pathToFileURL(path.join(output, 'cuy-land.mjs')).href),
-  { cuy } = await import(pathToFileURL(path.join(output, 'cuy-plan.mjs')).href);
+  { AFLOAT, cuy } = await import(pathToFileURL(path.join(output, 'cuy-plan.mjs')).href);
 // What the sky island's framing checks found, for the summary; and the tropic island's.
 const skyNav = {},
   tropicNav = { fits: [] };
@@ -1110,6 +1110,7 @@ const laneD3 = {};
     TROPIC_SEEN,
     CUY_EXTENT,
     CUY_SEEN,
+    AFLOAT,
     cuy,
     WIDEST: WIDEST_ZOOM,
     camera: new T.OrthographicCamera(),
@@ -1265,7 +1266,7 @@ const laneD3 = {};
       vertical = Math.max(53, 76 / aspect),
       camera = new T.OrthographicCamera((-vertical * aspect) / 2, (vertical * aspect) / 2, vertical / 2, -vertical / 2, -200, 180),
       controls = new OrbitControls(camera, null),
-      held = { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN, CUY_EXTENT, CUY_SEEN, cuy, camera, controls, shiftApplied: new T.Vector3(), tween: false, panSlack: Infinity, pitch: 0, panPitch: 0 },
+      held = { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN, CUY_EXTENT, CUY_SEEN, AFLOAT, cuy, camera, controls, shiftApplied: new T.Vector3(), tween: false, panSlack: Infinity, pitch: 0, panPitch: 0 },
       pan = runInNewContext(panScript, held);
     controls.domElement = { clientWidth: w, clientHeight: h };
     Object.assign(controls, { enableRotate: false, enableDamping: true, dampingFactor: 0.09, screenSpacePanning: true });
@@ -2790,6 +2791,7 @@ const laneD3 = {};
             TROPIC_SEEN,
             CUY_EXTENT,
             CUY_SEEN,
+            AFLOAT,
             cuy,
             camera,
             controls,
@@ -3173,6 +3175,7 @@ const laneD3 = {};
               TROPIC_SEEN,
               CUY_EXTENT,
               CUY_SEEN,
+              AFLOAT,
               cuy,
               camera,
               controls,
@@ -3559,6 +3562,7 @@ const laneD3 = {};
               TROPIC_SEEN,
               CUY_EXTENT,
               CUY_SEEN,
+              AFLOAT,
               cuy,
               camera: new T.OrthographicCamera((-vertical * aspect) / 2, (vertical * aspect) / 2, vertical / 2, -vertical / 2, -200, 180),
               controls: { target: new T.Vector3(), minZoom: widestOf(w, h) },
@@ -3989,6 +3993,7 @@ const laneD3 = {};
           TROPIC_SEEN,
           CUY_EXTENT,
           CUY_SEEN,
+          AFLOAT,
           cuy,
           model: {
             // (The town's list of the islands on their way: (d5).)
@@ -5334,7 +5339,7 @@ const townShadowPieces = [];
 assert.equal(townShadowPieces.length, 4, 'The town shadow box check must find every piece it runs.');
 const { TOWN_SHADOW, SHADOW_FIT, enclosingCircle } = runInNewContext(
   `${ts.transpileModule(townShadowPieces.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};({ TOWN_SHADOW, SHADOW_FIT, enclosingCircle });`,
-  { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN, CUY_EXTENT, CUY_SEEN, cuy },
+  { T, Math, plan, TROPIC_EXTENT, TROPIC_SEEN, CUY_EXTENT, CUY_SEEN, AFLOAT, cuy },
 );
 const shadowSun = new T.DirectionalLight();
 Object.assign(shadowSun.shadow.camera, { left: -46, right: 46, top: 46, bottom: -46 });
