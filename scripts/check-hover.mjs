@@ -74,10 +74,16 @@ const models = new Map(
 // The neighbours' islands on the sea, each with its building: models of the town's, the tropic
 // island's out between and behind the two, the cuy island's out to the right before them (the scene
 // leaves one out of picking while its island is hidden: its root is hidden, which pickTarget skips).
+// Round each building lies the rest of its island (`extent`, as SEA_NEIGHBOURS has it): twice as wide.
 const seaIslands = [
   { id: 'tropic-island', name: 'tropic island', at: [0, 0, -5] },
   { id: 'cuy-island', name: 'cuy island', at: [6, 0, 2.6] },
-];
+].map((isle) => ({
+  ...isle,
+  extent: [0, 1.2].flatMap((y) =>
+    Array.from({ length: 8 }, (_, k) => new T.Vector3(isle.at[0] + 1.6 * Math.cos((k * Math.PI) / 4), y, isle.at[2] + 1.6 * Math.sin((k * Math.PI) / 4))),
+  ),
+}));
 for (const { id, at } of seaIslands) {
   const root = new T.Group();
   root.userData.buildingId = id;
@@ -133,6 +139,7 @@ const h = {
   subjectAt: new T.Vector3(),
   SKY_MARKS: [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => skyAt.clone().add(new T.Vector3(0.6 * x, 0.4 * y, 0.6 * z))))),
   plan: { SKY_CLOUDS: [], SKY_ROCKS: [] },
+  SEA_NEIGHBOURS: seaIslands,
   ray: new T.Raycaster(),
   mouse: new T.Vector2(),
   downX: 0,
@@ -507,10 +514,18 @@ assert(
         }
   // Through the scene's own hover (updateHover, subjectBox) on the toy town: in City mode no label lands
   // on its place, beside the file or not; on the reading page every label is where the pointer puts it.
+  // A sea island's place is the whole of it, measured here from its extent: kept off its building alone,
+  // the zoo's label lay on the zoo at 50 of 54 pointer positions with its file open.
   const placeOf = (id) => {
       const t = labels.find((l) => l.b.id === id).element.style.transform,
         [, x, y] = /translate\((-?\d+)px,(-?\d+)px\)/.exec(t);
       return { x: Number(x), y: Number(y) };
+    },
+    islandBox = (id) => {
+      const on = seaIslands.find((isle) => isle.id === id)?.extent.map((p) => p.clone().project(camera)),
+        xs = on?.map((v) => (v.x * 0.5 + 0.5) * 800),
+        ys = on?.map((v) => (-v.y * 0.5 + 0.5) * 500);
+      return on && { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
     },
     toy = { width: 240, height: 70 };
   let kept = 0;
@@ -528,7 +543,7 @@ assert(
         // island's label went in City mode's overview beside the file.
         foot = !cityMode ? 500 : frameDrop ? 500 * (1 + 2 * frameDrop) - 58 : 500 - 62,
         plainAt = api.labelPosition({ x: e.clientX - 42, y: e.clientY - 20 }, toy, { width: free, height: foot }),
-        s = f.subjectBox(id);
+        s = islandBox(id) ?? f.subjectBox(id);
       assert(s && s.right > s.left && s.bottom > s.top, `The scene finds no box on screen for ${id}.`);
       if (cityMode) {
         kept++;
@@ -550,7 +565,7 @@ assert(
       !/display:\s*none|visibility:\s*hidden|opacity:\s*0/.test(hidden),
     'In City mode the caption\'s chip for the place under the pointer still shows beside its label, or is no longer read out.',
   );
-  hoverPins.push(`labels beside their places (${swept} placements swept, ${kept} City mode hovers), one label a place in City mode`);
+  hoverPins.push(`labels beside their places, a sea island's beside the whole island (${swept} placements swept, ${kept} City mode hovers), one label a place in City mode`);
 }
 // Each hover mounts a new hover chip, and liquid glass gives every chip a refracting rim. The
 // chips that have left the page must be let go (no longer observed, their lens filters gone),
