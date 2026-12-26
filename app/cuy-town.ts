@@ -18,7 +18,7 @@ const { PI, atan2, cos, hypot } = Math;
 const STRAW: Straw = { root: tone(W.strawRoot), body: tone(W.straw), lit: tone(W.strawLit), tip: tone(W.strawTip) };
 
 /** The small houses' measures: their stone foot's top, the eaves of one storey and of two, how far the roof comes out over the street and over the back, the gables' overhang. */
-export const CUY_TOWN = { foot: 0.07, eaves: 0.5, tall: 0.61, front: 0.05, back: 0.09, verge: 0.07, door: [0.26, 0.32] as P2, top: 0.95 };
+const CUY_TOWN = { foot: 0.07, eaves: 0.5, tall: 0.61, front: 0.05, back: 0.09, verge: 0.07, door: [0.26, 0.32] as P2, top: 0.95 };
 
 export function createCuyTown(ctx: TownContext) {
   const { material } = ctx,

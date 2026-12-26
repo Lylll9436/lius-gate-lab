@@ -36,7 +36,7 @@ function onLine(line: XZ[], t: number) {
 /** Where the wash's up scallop has faded out (city-materials' WASH_SHAPE, as town-tropic's POOL_EDGE). */
 const POOL_EDGE = 0.85;
 /** The lamps' pools: the tropic island's (TROPIC_LAMPS.pool), a little wider on open ground; the cuys' own pair of lanterns light a smaller one. They lie `lift` over the ground: over all that is laid on it, the kerbs and the sand's ripples too. */
-export const ZOO_POOL = { r: 1.15, small: 0.72, strength: 0.42, lift: 0.045 };
+const ZOO_POOL = { r: 1.15, small: 0.72, strength: 0.42, lift: 0.045 };
 /** Every pool: where it lies and how far it reaches (cuy-plan's LAMPS, the house's front door, and the foot of the cuys' ramp, where cuy-town stands its two lanterns). */
 const lights = (): [number, number, number][] => [...C.LAMPS.map(([x, z]): [number, number, number] => [x, z, ZOO_POOL.r]), [DOOR_LIGHT.x, DOOR_LIGHT.z, ZOO_POOL.r], [...C.polar(C.TOWN.ramp.phi, C.SIERRA.r1 - 0.92), ZOO_POOL.small]];
 /** The nearest light's on a place of the ground, as batch()'s aWash has it. */

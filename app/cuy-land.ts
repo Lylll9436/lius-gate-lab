@@ -176,7 +176,7 @@ function slope(height: Field, x: number, z: number, h: number, soft = 1): [numbe
 /* Lines                                                                */
 /* ------------------------------------------------------------------ */
 /** A point of a line, and the way to one side of it (unit): out of the field whose edge it follows, or the way a wall on it looks; `y`, a height its line carries (a coping's). */
-export type Stop = { x: number; z: number; nx: number; nz: number; y?: number };
+type Stop = { x: number; z: number; nx: number; nz: number; y?: number };
 /** The point of a field's edge nearest (or nearly) to (x, z), and the way out of the field there. */
 function edgeAt(field: Field, x: number, z: number): Stop {
   const e = 1e-3;
@@ -344,7 +344,7 @@ function* ground(s: Sheet, o: { box: [number, number, number, number]; cell: num
 /* ------------------------------------------------------------------ */
 /* Fitted stone                                                         */
 /* ------------------------------------------------------------------ */
-export type Wall = {
+type Wall = {
   /** The top of its coping at a stop of its line, and the ground (or the bed) before it. */
   top: (p: Stop) => number;
   foot: (p: Stop) => number;
@@ -495,7 +495,7 @@ function fitted(s: Sheet, stops: Stop[], o: Wall) {
 /* Rocks                                                                */
 /* ------------------------------------------------------------------ */
 /** A worn block standing on (or let into) the ground at (x, z): its half sizes, its turn, its own shape by `seed`. */
-export type Rock = { x: number; z: number; r: [number, number, number]; seed: number; turn?: number; tones?: string[]; y?: number };
+type Rock = { x: number; z: number; r: [number, number, number]; seed: number; turn?: number; tones?: string[]; y?: number };
 /**
  * One boulder: a block of a dozen soft planes (the p-norm of its faces' distances, so its edges are worn
  * round and nothing on it is a facet), only what stands above the ground, its lowest row let into it. As many
@@ -573,7 +573,7 @@ function boulder(s: Sheet, o: Rock) {
 /* The island                                                           */
 /* ------------------------------------------------------------------ */
 /** The island in the town: what the scene shows and hides as one (as the tropic island's TropicIsland); `flood` bakes its shallows once its ground is laid. */
-export type CuyIsland = TropicIsland & { flood: () => Steps };
+type CuyIsland = TropicIsland & { flood: () => Steps };
 /** Its shallows on the sea (as town-ground's TROPIC_SHALLOWS): how strong at the waterline and how far out, on the sand and by the rocks. */
 export const CUY_SHALLOWS = { strength: 1, width: 3, rocky: { strength: 0.6, width: 1.8 } };
 
@@ -1186,7 +1186,7 @@ export function createCuyLand(ctx: TownContext) {
     for (const [a, o, s, seed, sq] of [
       [-3.05, 0.5, 1.15, 51, 0.86], [-2.5, 1.4, 0.82, 53, 0.62], [-3.5, -0.35, 0.62, 55, 0.62], [-1.86, 1.8, 0.46, 57, 0.6],
       [-0.95, 2.0, 1.12, 59, 0.7], [0.12, 1.96, 0.7, 61, 0.56], [1.14, 1.8, 1.04, 63, 0.74],
-      [2.86, 0.4, 1.05, 67, 0.78], [2.62, -0.52, 0.56, 69, 0.6], [2.86, 1.2, 0.66, 71, 0.56],
+      [2.86, 0.4, 1.05, 67, 0.78], [2.86, 1.2, 0.66, 71, 0.56],
       [-2.35, -1.45, 0.44, 76, 0.5], [1.5, -1.5, 0.52, 78, 0.55],
     ] as const) {
       const [x, z] = P(a, o);
@@ -1372,17 +1372,8 @@ export function createCuyLand(ctx: TownContext) {
     return island;
   }
 
-  /** A low free wall of the island's fitted stone along a line of the zoo's: from `low` to `high`, `thick` through, its middle `out` to the line's left. */
-  function wall(g: T.Object3D, line: XZ[], o: { low: Field; high: Field; thick: number; out: number; pitch?: number; course?: number; seed: number; keep?: (x: number, z: number) => boolean; tones?: string[] }) {
-    const sheet = new Sheet(),
-      half = o.thick / 2,
-      stops = stopsOf(line, 0.25).map((p): Stop => ({ x: p.x - p.nx * (o.out - half + 0.03), z: p.z - p.nz * (o.out - half + 0.03), nx: p.nx, nz: p.nz }));
-    fitted(sheet, stops, { top: (p) => o.high(p.x, p.z), foot: (p) => o.low(p.x, p.z) + 0.03, cope: 0.14, course: o.course ?? 0.2, pitch: o.pitch ?? 0.46, back: o.thick - 0.06, seed: o.seed, keep: o.keep, tones: o.tones, free: true });
-    return put(g, sheet, 'stone', 'cuy-wall', true);
-  }
-  return { cuyHandle, cuyGroundSteps, cuyGround, wall, rocks: rockList };
+  return { cuyHandle, cuyGroundSteps, cuyGround, rocks: rockList };
 }
-export type CuyLand = ReturnType<typeof createCuyLand>;
 
 /** The ground a thing stands on (the island's frame): the land, or the beach and the shelf off it; `off` samples a little inland of a bank. */
 export function groundAt(x: number, z: number, off = 0): number {

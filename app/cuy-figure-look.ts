@@ -22,7 +22,7 @@ import type { Steps } from './town-shared';
 /** How much taller than Alison he is: his root is scaled this much all over. */
 export const MATIAS_SCALE = 1.06;
 /** His colours (sRGB), each at or under the figures' HSV saturation 0.55. */
-export const MATIAS_LOOK = {
+const MATIAS_LOOK = {
   hair: '#3b2c25',
   beard: '#5a4336',
   brows: '#35281f',
@@ -306,7 +306,7 @@ function rounded(x: number, y: number, w: number, h: number, r: number, k = 1): 
  * chin's end; its lower half is a fuller curve (`full`, 2 an ellipse) and narrows across by `jaw` and in
  * depth by `tuck` while its middle comes forward by `chin`.
  */
-export const MATIAS_HEAD = { y: 0.754, z: 0.005, up: 0.15, down: 0.172, r: [0.141, 0.14] as [number, number], jaw: 0.15, tuck: 0.1, chin: 0.02, full: 2.35 };
+const MATIAS_HEAD = { y: 0.754, z: 0.005, up: 0.15, down: 0.172, r: [0.141, 0.14] as [number, number], jaw: 0.15, tuck: 0.1, chin: 0.02, full: 2.35 };
 const headS = (y: number) => T.MathUtils.clamp((y - MATIAS_HEAD.y) / (y < MATIAS_HEAD.y ? MATIAS_HEAD.down : MATIAS_HEAD.up), -1, 1);
 function headRing(y: number) {
   const H = MATIAS_HEAD,
@@ -316,7 +316,7 @@ function headRing(y: number) {
   return { s, p, mid: H.z + H.chin * low, X: H.r[0] * (1 - H.jaw * low), Z: H.r[1] * (1 - H.tuck * low), q: Math.max(0, 1 - Math.abs(s) ** p) ** (1 / p) };
 }
 /** How far out a point is on his head's own scale: 1 on its surface, less inside. */
-export function matiasHeadReach(x: number, y: number, z: number) {
+function matiasHeadReach(x: number, y: number, z: number) {
   const R = headRing(y),
     over = y > MATIAS_HEAD.y + MATIAS_HEAD.up || y < MATIAS_HEAD.y - MATIAS_HEAD.down ? 1 + Math.abs(y - MATIAS_HEAD.y) : 0;
   return over || (Math.hypot(x / R.X, (z - R.mid) / R.Z) ** R.p + Math.abs(R.s) ** R.p) ** (1 / R.p);
@@ -824,7 +824,7 @@ function* waistcoatSteps(): Steps<T.BufferGeometry[]> {
  * its strings' side +y up when he plays, its face +z), its strap (with his fingers on its neck and
  * strings, all in the bass's frame) and the camera on its stick (held where its origin is, long along +y).
  */
-export type MatiasProps = { greens: T.Group; bass: T.Group; strap: T.Group; camera: T.Group };
+type MatiasProps = { greens: T.Group; bass: T.Group; strap: T.Group; camera: T.Group };
 /**
  * A prop's mesh whose corners a pose moves on the mesh itself (movePieces), as Alison's water is: `piece`
  * says which of its pieces a corner belongs to, `along` (the strap's) which of its rows. The mesh keeps
@@ -1106,7 +1106,7 @@ export const PIECES = { greens: { fist: 0, leaves: 1 }, camera: { fist: 0, grip:
 /* ------------------------------------------------------------------ */
 /* His figure                                                           */
 /* ------------------------------------------------------------------ */
-export type MatiasJoints = FigureJoints;
+type MatiasJoints = FigureJoints;
 /** His figure: his root (scaled MATIAS_SCALE), the shared rig's joints in it, and his props. */
 export type MatiasFigure = { root: T.Group; joints: MatiasJoints; props: MatiasProps };
 /**

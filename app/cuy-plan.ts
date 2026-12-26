@@ -51,7 +51,7 @@ export const CUY_ROCKY = [{ bearing: -2.86, half: 0.62, ease: 0.3 }, { bearing: 
 export const cuy = seaIsland(CUY, CUY_COAST, CUY_ROCKY, 112);
 
 export type XZ = [number, number];
-const { sin, cos, hypot, PI, max, min, abs, atan2, sqrt } = Math;
+const { sin, cos, hypot, PI, max, min, abs, atan2 } = Math;
 const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
 export const ease = (t: number) => ((t = clamp01(t)), t * t * (3 - 2 * t));
 /** A ramp with soft ends, nowhere steeper than 1.1 times an even one. */
@@ -168,7 +168,7 @@ export function coast(x: number, z: number) {
 
 /* ---- water: the basin, its two channels, and the penguins' pool ---- */
 export const BASIN = { r0: 2.62, r1: 4.75, west: -0.62, east: 1.04 };
-export const CHANNEL = {
+const CHANNEL = {
   west: [polar(-0.6, 3.75), polar(-0.7, 5.4), polar(-0.7, 8.3), polar(-0.66, 11), polar(-0.6, 14)],
   east: [polar(1.02, 3.75), polar(1.1, 5.4), polar(1.09, 8.3), polar(1.04, 10.6), polar(0.98, 14)],
   half: [0.62, 0.62, 0.66, 0.95, 1.9],
@@ -206,7 +206,7 @@ export const water: Field = (x, z) => min(channels(x, z), pool(x, z));
  * past it the shelf) that the inland water's edge makes at a distance d from it: over about a unit the sand
  * falls to the water, wet by it, and from the edge a trough goes down to the beds, all of it within `side`.
  */
-export const bankWidth = (d: number, side = 0.5) => (d >= 0 ? 2.89 - 1.15 * d - 2 * max(0, d - 0.7) ** 2 : 2.89 + 3.3 * (1 - (1 - min(1, -d / side)) ** 2));
+const bankWidth = (d: number, side = 0.5) => (d >= 0 ? 2.89 - 1.15 * d - 2 * max(0, d - 0.7) ** 2 : 2.89 + 3.3 * (1 - (1 - min(1, -d / side)) ** 2));
 /**
  * The shore profile's width at a point of the beach or the shelf off it: the coast's own along its ray,
  * opened into a trough where the channels and the pool run out to sea, with a soft corner either side, so the
@@ -267,7 +267,7 @@ export const inSierra = (x: number, z: number) => {
   return r > 3.6 && phi > -0.7 && phi < 1.1;
 };
 /** The crest's height on a bearing from the plaza (the loop walk's, on every radius). */
-export const crestAt = (phi: number) => SIERRA.bank + (SIERRA.crest - SIERRA.bank) * (1 - ramp((abs(phi - SIERRA.mid) - SIERRA.level) / (phi < SIERRA.mid ? SIERRA.west : SIERRA.fall)));
+const crestAt = (phi: number) => SIERRA.bank + (SIERRA.crest - SIERRA.bank) * (1 - ramp((abs(phi - SIERRA.mid) - SIERRA.level) / (phi < SIERRA.mid ? SIERRA.west : SIERRA.fall)));
 export const hill = (x: number, z: number) => crestAt(toPolar(x, z).phi);
 /** How far the meadow's bank takes to come down to the turf's lip: most of a unit and a half, less where the crest walk runs near the coast. */
 const bankOver = (phi: number) => max(0.3, min(1.35, coast(...polar(phi, SIERRA.r3)).inland));
@@ -281,7 +281,7 @@ export function terrace(level: number, x: number, z: number) {
     inland = coast(x, z).inland;
   return (h + S.meadow * up + 0.12 * up * ease((r - 9.4) / 1.4)) * (inland > 1.35 ? 1 : ease(inland / bankOver(phi)));
 }
-export const levelAt = (r: number) => (r < SIERRA.r1 ? 0 : r < SIERRA.r2 ? 1 : r < SIERRA.r3 ? 2 : 3);
+const levelAt = (r: number) => (r < SIERRA.r1 ? 0 : r < SIERRA.r2 ? 1 : r < SIERRA.r3 ? 2 : 3);
 const bump = (x: number, z: number, cx: number, cz: number, r: number, h: number) => {
   const d = hypot(x - cx, z - cz) / r;
   return d < 1 ? h * (1 - ease(d)) : 0;
@@ -307,7 +307,7 @@ export function dome(x: number, z: number) {
   return h;
 }
 /** How wide the pool's own beach is, from the water to the desert; and a circle that holds the pool with it. */
-export const POOL_BANK = 1.0;
+const POOL_BANK = 1.0;
 const POOL_ROUND = { x: -7.6, z: 6.7, r: 5.6 };
 /** The pool's own beach: its height a distance d from the water (negative under it) where the desert would stand at h; it goes down as sand does, on under the water to the pool's bed. */
 export const poolShore = (d: number, h: number) => (d > 0 ? -0.024 + (h + 0.024) * ease((d - 0.05) / (POOL_BANK - 0.05)) : -0.024 - 0.316 * (1 - (1 - min(1, -d / 0.5)) ** 2));

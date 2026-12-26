@@ -33,7 +33,7 @@ const TAU = PI * 2;
 /* What they walk on                                                    */
 /* ------------------------------------------------------------------ */
 /** The floor drawn at any place of theirs, by the plan's table (cuy-plan's FLOOR): the meadow, the bridge, the square, the streets and the ramp between them. */
-export function herdFloor(): (x: number, z: number) => number {
+function herdFloor(): (x: number, z: number) => number {
   const F = C.FLOOR,
     S = C.SIERRA,
     { streets, ramp } = C.TOWN,
@@ -80,9 +80,9 @@ export function herdFloor(): (x: number, z: number) => number {
 /* Tracks                                                               */
 /* ------------------------------------------------------------------ */
 /** Where a cuy stands: its middle on the floor, the way it faces, and how the floor climbs that way. */
-export type Stand = { x: number; y: number; z: number; h: number; climb: number };
+type Stand = { x: number; y: number; z: number; h: number; climb: number };
 /** A way as it is walked: `n` even steps of `q` (how far its feet have to go, turning as well as walking), each its x, y, z, h, climb. */
-export type Track = { q: number; n: number; at: Float32Array };
+type Track = { q: number; n: number; at: Float32Array };
 /** Its axles' distance from its middle (at scale 1), and how far a turn counts as going (so that it slows as it turns: a quarter round costs it a quarter of its length). */
 const BODY = { axle: 0.11, reach: 0.16 };
 /** The step a way is worked out in, and the step its track is kept in. */
@@ -184,7 +184,7 @@ function roundOf(from: Stand, by: number, size: number, floorAt: (x: number, z: 
   return trackOf(hs.map((h) => from.x + a * (sin(h) - sin(from.h))), hs.map((h) => from.z + a * (cos(h) - cos(from.h))), hs, size, floorAt);
 }
 /** Where a track has it after `s`. */
-export function onTrack({ q, n, at }: Track, s: number): Stand {
+function onTrack({ q, n, at }: Track, s: number): Stand {
   const f = (min(q, max(0, s)) / q) * n,
     i = min(n - 1, floor(f)) * 5,
     u = f - i / 5,
@@ -244,7 +244,7 @@ export const HERD: readonly Cuy[] = [
 const GREENS: Near = [0.2, 0];
 
 /** How they go: about the meadow, and over the bridge in a line, one `apart` seconds behind another. */
-export const HERD_GAIT: { amble: DayGait; trot: DayGait; apart: number } = {
+const HERD_GAIT: { amble: DayGait; trot: DayGait; apart: number } = {
   amble: { speed: 0.36, stride: 0.23, ease: 0.45, turn: 0.5, minTurn: 0.4 },
   trot: { speed: 0.66, stride: 0.3, ease: 0.5, turn: 0.5, minTurn: 0.4 },
   apart: 0.97,
@@ -294,7 +294,7 @@ const TOWN_DAY: readonly Doing[] = [
 /* Their day                                                            */
 /* ------------------------------------------------------------------ */
 /** The keeper's day as the herd needs it: when he feeds them and when he plays to them, and his day's length (seconds). */
-export type HerdTimes = { readonly feed: readonly [number, number]; readonly play: readonly [number, number]; readonly period: number };
+type HerdTimes = { readonly feed: readonly [number, number]; readonly play: readonly [number, number]; readonly period: number };
 /**
  * How the herd fits his day: `up`, how long after he sits down to play they set off for home. They come back in two
  * parties: the `first` so many of them are in their places `ahead` seconds before he kneels to feed them, waiting for
@@ -302,12 +302,12 @@ export type HerdTimes = { readonly feed: readonly [number, number]; readonly pla
  * None keeps quite in step: a cuy is up to `loose` seconds before its turn or behind it, and as they come over the
  * boards each strays up to `stray` from side to side.
  */
-export const HERD_FIT = { up: 1.0, first: 3, ahead: 4.4, loose: 0.09, stray: 0.03 };
+const HERD_FIT = { up: 1.0, first: 3, ahead: 4.4, loose: 0.09, stray: 0.03 };
 type Mood = 'feed' | 'graze' | 'home' | 'wait';
 type Act = { t0: number; t1: number } & ({ kind: 'stay'; at: Stand; mood: Mood } | { kind: 'go'; track: Track; gait: DayGait; strides: number } | { kind: 'hop'; at: Stand; to: number });
 /** A cuy at a moment: its middle (`y` its height, a hop's lift in it), the way it faces, how its body is pitched, rolled and squashed, and its four paws' places on the island. */
-export type CuyMoment = { x: number; y: number; z: number; heading: number; pitch: number; roll: number; squash: number; feet: number[] };
-export type HerdDay = {
+type CuyMoment = { x: number; y: number; z: number; heading: number; pitch: number; roll: number; squash: number; feet: number[] };
+type HerdDay = {
   period: number;
   /** Each cuy's acts, one after another round the day, from when it comes to its place by him until it does again; their times from the start of his feeding (the first may have begun before it). */
   acts: Act[][];
@@ -337,9 +337,9 @@ const nodded = (s: Stand, nod: number, size: number, feet = four(s, size)): CuyM
 /** The eight's day for the keeper's times, all at once. */
 export const herdDay = (times: HerdTimes): HerdDay => finish(herdDaySteps(times));
 /** The eight's day, worked out one way at a time. */
-export function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
+function* herdDaySteps(times: HerdTimes): Steps<HerdDay> {
   const { feed, play, period } = times,
-    [fed, plays, played] = [feed[1] - feed[0], play[0] - feed[0], play[1] - feed[0]],
+    [fed, plays] = [feed[1] - feed[0], play[0] - feed[0]],
     floorAt = herdFloor(),
     K = C.KEEPER.feed,
     near = ([ahead, left]: Near | Via): XZ => [K.at[0] + ahead * sin(K.ry) + left * cos(K.ry), K.at[1] + ahead * cos(K.ry) - left * sin(K.ry)],
@@ -546,7 +546,7 @@ function hopping(s: Stand, to: number, u: number, size: number): CuyMoment {
   return m;
 }
 /** Part of the way `e` from one moment to another: a paw off its place steps to it. */
-export function blendCuy(a: CuyMoment, b: CuyMoment, e: number): CuyMoment {
+function blendCuy(a: CuyMoment, b: CuyMoment, e: number): CuyMoment {
   const of = (k: Exclude<keyof CuyMoment, 'feet'>) => mix(a[k], b[k], e),
     lift = [0, 1, 2, 3].map((f) => 0.02 * sin(PI * e) * smooth(hypot(a.feet[f * 3] - b.feet[f * 3], a.feet[f * 3 + 2] - b.feet[f * 3 + 2]), 0, 0.03));
   return { x: of('x'), y: of('y'), z: of('z'), heading: a.heading + angleDiff(b.heading, a.heading) * e, pitch: of('pitch'), roll: of('roll'), squash: of('squash'), feet: a.feet.map((v, i) => mix(v, b.feet[i], e) + (i % 3 === 1 ? lift[(i - 1) / 3] : 0)) };
@@ -556,7 +556,7 @@ export function blendCuy(a: CuyMoment, b: CuyMoment, e: number): CuyMoment {
 /* On the island                                                        */
 /* ------------------------------------------------------------------ */
 /** Held (Pause; reduced motion) they settle as the figures do, in the same time as their keeper, so that they are never out of step with him. */
-export const HERD_HOLD = { settle: 0.8, reduced: 0.15 };
+const HERD_HOLD = { settle: 0.8, reduced: 0.15 };
 /** Turns by a step of a look-about: new every `every` seconds, taken over the last `over` of them, from -1 to 1; and how far through the turn it is. */
 function looks(t: number, every: number, over: number, seed: number) {
   const i = floor(t / every),
@@ -621,7 +621,7 @@ function cuyClock(day: HerdDay, k: number, root: T.Group, legs: CuyLeg[], size: 
   });
 }
 /** The eight on the island, in `parent` (its group: its origin its middle, unturned), going about their day: each a mesh on a pivot of its own and one entry in the town's animated list, posed at time 0 as built. */
-export function* placeHerdSteps(ctx: { animated: TownContext['animated'] }, zoo: Zoo, parent: T.Object3D, times: HerdTimes): Steps<HerdDay> {
+function* placeHerdSteps(ctx: { animated: TownContext['animated'] }, zoo: Zoo, parent: T.Object3D, times: HerdTimes): Steps<HerdDay> {
   const day = yield* herdDaySteps(times);
   for (const [k, c] of HERD.entries()) {
     const { root, legs } = zoo.walker({ coat: c.coat, poncho: c.poncho, seed: c.seed, scale: c.scale }),
@@ -636,20 +636,20 @@ export function* placeHerdSteps(ctx: { animated: TownContext['animated'] }, zoo:
   return day;
 }
 /** Something small an animal that stays does by itself: `pose` at a time of its own, which stops while the town is held. */
-export function idles(ctx: { animated: TownContext['animated'] }, object: T.Object3D, pose: (t: number) => void) {
+function idles(ctx: { animated: TownContext['animated'] }, object: T.Object3D, pose: (t: number) => void) {
   object.userData.keepSeparate = true;
   const update = figureClock<number>({ day: (t) => t, still: (t) => t, blend: (a) => a, settle: () => HERD_HOLD.reduced, pose });
   update(0);
   ctx.animated.push({ object, update });
 }
 /** An alpaca looking about: its head turned on its neck. */
-export const lookingAbout = (head: T.Object3D, pitch: number, seed: number) => (t: number) => {
+const lookingAbout = (head: T.Object3D, pitch: number, seed: number) => (t: number) => {
   const a = looks(t, 5.2, 1.5, seed),
     b = looks(t + 1.7, 7.3, 1.8, seed + 3);
   head.rotation.set(pitch + 0.09 * b.to, 0.5 * a.to, 0.05 * a.to, 'YXZ');
 };
 /** A penguin shuffling round on the spot, rocking from foot to foot as it goes. */
-export const shuffling = (bird: T.Object3D, heading: number, seed: number) => {
+const shuffling = (bird: T.Object3D, heading: number, seed: number) => {
   const y = bird.position.y;
   return (t: number) => {
     const { to, going, by } = looks(t, 6.1, 1.6, seed),
@@ -659,7 +659,7 @@ export const shuffling = (bird: T.Object3D, heading: number, seed: number) => {
   };
 };
 /** A macaw on its perch, bobbing with its whole body and leaning to look down now and then. */
-export const bobbing = (bird: T.Object3D, heading: number, seed: number) => (t: number) => {
+const bobbing = (bird: T.Object3D, heading: number, seed: number) => (t: number) => {
   const { to, going } = looks(t, 5.6, 1.3, seed),
     u = (t / 9.4) % 1,
     bob = smooth(u, 0.1, 0.16) * (1 - smooth(u, 0.4, 0.46));

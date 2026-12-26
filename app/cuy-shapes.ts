@@ -120,7 +120,7 @@ export function joinRows(S: Sheet, a: number[], b: number[], twoSided = false) {
   }
 }
 /** Joins two level rings of corners of whatever counts, each corner to the nearest one round: a fluted foot into a plain round trunk. */
-export function joinRings(S: Sheet, a: readonly number[], b: readonly number[]) {
+function joinRings(S: Sheet, a: readonly number[], b: readonly number[]) {
   const [p, q] = [a, b].map((ring) => {
     const x = ring.reduce((s, i) => s + S.at[i * 3], 0) / ring.length,
       z = ring.reduce((s, i) => s + S.at[i * 3 + 2], 0) / ring.length;

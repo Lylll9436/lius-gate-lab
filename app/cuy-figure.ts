@@ -56,7 +56,7 @@ const STEP = 0.26;
  * arrival's paving, the Costa's shell, the Sierra's setts, the Selva's boards, and the loop's two bridges, which he
  * goes on to and off as he steps on to a layer and off it. check-matias.mjs holds it to the floor that is drawn.
  */
-export function matiasFloor(x: number, z: number) {
+function matiasFloor(x: number, z: number) {
   const F = C.FLOOR,
     B = C.BRIDGES,
     ground = groundAt(x, z),
@@ -86,7 +86,7 @@ export function matiasFloor(x: number, z: number) {
  * on, from `back` behind his seated root to `front` ahead of it. It must be at least `long` long about him
  * (his bass lies along it), with nothing on it or before it.
  */
-export const MATIAS_SEAT = { height: 0.46, back: -0.205, front: 0.135, long: 1.1 };
+const MATIAS_SEAT = { height: 0.46, back: -0.205, front: 0.135, long: 1.1 };
 /**
  * What stands on or by the loop's own line, over what the plan holds of it: the house's veranda (how far its
  * posts' feet come out from its east wall) and its doorstep (out from its south wall); the bench before the
@@ -95,7 +95,7 @@ export const MATIAS_SEAT = { height: 0.46, back: -0.205, front: 0.135, long: 1.1
  * `rail` either side of the walk's middle, so that he goes on to a bridge and off it between them. He goes round
  * them all, `clear` off, and nearer the doorstep, which is low (`step`: the walk is narrow there).
  */
-export const MATIAS_ROUND = { veranda: 0.76, doorstep: 0.47, bench: { long: 1.2, deep: 0.36 }, lamp: 0.265, rail: 0.52, post: 0.1, clear: 0.36, step: 0.28 };
+const MATIAS_ROUND = { veranda: 0.76, doorstep: 0.47, bench: { long: 1.2, deep: 0.36 }, lamp: 0.265, rail: 0.52, post: 0.1, clear: 0.36, step: 0.28 };
 /**
  * How he goes round, each measure off the plan's own lines:
  * - `film`: his lane along the crest as he films, off the crest's inner wall (SIERRA.r2), and `bench` past the
@@ -104,10 +104,10 @@ export const MATIAS_ROUND = { veranda: 0.76, doorstep: 0.47, bench: { long: 1.2,
  * - `from`: the bearing where he starts to film (his side of the west bridge, up on the crest walk);
  * - `smooth`: how far either side of a point his way is eased (so he turns as a walk does).
  */
-export const MATIAS_WAY = { film: 0.4, bench: 0.3, join: 0.12, from: -0.44, smooth: 0.36 };
+const MATIAS_WAY = { film: 0.4, bench: 0.3, join: 0.12, from: -0.44, smooth: 0.36 };
 /** A way he walks: its points evenly spaced, and the heading at each (running on, never wrapped). */
-export type Way = { points: XZ[]; heading: number[]; length: number };
-export type MatiasSite = {
+type Way = { points: XZ[]; heading: number[]; length: number };
+type MatiasSite = {
   /** What his soles stand on. */
   floor: (x: number, z: number) => number;
   /** Where he kneels, and the way he faces. */
@@ -333,7 +333,7 @@ function legTo(z: number, tall: number, g = 0, left = 0) {
  * his arms swing against his legs, `lean` how far he leans into it. Read by how many steps he has walked, never
  * by the time, so his feet keep to the ground as he sets off and as he stops.
  */
-export const MATIAS_WALK = { step: 0.29, knee: 1.38, arms: 0.42, lean: 0.045, hips: 0.307 };
+const MATIAS_WALK = { step: 0.29, knee: 1.38, arms: 0.42, lean: 0.045, hips: 0.307 };
 /**
  * The steps of a walk, or of a turn on the spot: how many (`n`) and how long each is (`step`, the rig's units;
  * none, turning). He stands on print 0 (his left boot's: the even ones; his right's are the odd) and stops on
@@ -388,7 +388,7 @@ function holds(i: number, [a, k, yaw]: Leg, [h, left, ahead]: Ground) {
  * boot steps out in front (`left` ahead of him kneeling) and stands flat. `toe` the boot's pitch and `thigh`
  * his thigh's turn once he is down.
  */
-export const KNEEL = (() => {
+const KNEEL = (() => {
   const toe = 2.005,
     thigh = 0.06,
     // The boot rolls over its toe without slipping: its middle goes ahead by its height over the ground at each turn.
@@ -547,7 +547,7 @@ const closing = (p: T.Vector3, palm: T.Vector3, closed: number) => (closed < 1 ?
  * - `bass` (from lying on the bench, 0, to in his hands, 1), `strap` how far it is over his shoulder and round
  *   him, `beat` where he is in his tune and `play` how much he plays.
  */
-export type MatiasMoment = {
+type MatiasMoment = {
   station: MatiasStation;
   x: number;
   z: number;
@@ -573,11 +573,11 @@ export type MatiasMoment = {
   play: number;
 };
 /** Where he is in his day: at one of his three activities, or walking between. */
-export type MatiasStation = 'feed' | 'film' | 'play' | 'walk';
+type MatiasStation = 'feed' | 'film' | 'play' | 'walk';
 const MOVING = ['x', 'z', 'swing', 'tip', 'pace', 'slope', 'kneel', 'sit', 'greens', 'offer', 'leaves', 'turn', 'nudge', 'film', 'pan', 'bass', 'strap', 'beat', 'play'] as const;
 
 /** His tune: its `tempo` (beats a minute), the places his left hand goes up the neck (one a bar of four beats: how far from NECK.from to NECK.to), how far the strings go under his fingers, his foot's tap (his left; the right half as far, off the beat), and his shoulders' nod and sway. */
-export const MATIAS_TUNE = { tempo: 100, bars: [0.75, 0.75, 0.2, 0.45, 0.75, 1, 0.2, 0.5], pluck: 0.013, foot: 0.3, nod: 0.04, sway: 0.05 };
+const MATIAS_TUNE = { tempo: 100, bars: [0.75, 0.75, 0.2, 0.45, 0.75, 1, 0.2, 0.5], pluck: 0.013, foot: 0.3, nod: 0.04, sway: 0.05 };
 /** A tap at each beat: down on it, and up between. */
 const tapping = (beat: number) => {
   const u = beat - whole(beat);
@@ -596,12 +596,12 @@ function fretting(beat: number) {
  * rig's units); and the bass on the bench, in the island (`bassAt`) and as he sees it, standing before the
  * bench and facing east (`lying`, the rig's units).
  */
-export type MatiasPlaces = { knees: [number, number]; stood: number; seated: number; bassAt: Place; lying: Place };
+type MatiasPlaces = { knees: [number, number]; stood: number; seated: number; bassAt: Place; lying: Place };
 /**
  * Pose him for a moment `m`, from nothing else: every joint and prop any pose moves is set on each call.
  * Returns his root's height in the island: his soles say how high it is.
  */
-export function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places: MatiasPlaces): number {
+function poseMatias({ joints: j, props }: MatiasFigure, m: MatiasMoment, places: MatiasPlaces): number {
   atEase(j);
   props.greens.visible = props.camera.visible = props.strap.visible = false;
   let y: number,
@@ -743,15 +743,15 @@ function takeBass({ joints: j, props }: MatiasFigure, m: MatiasMoment, lying: Pl
  * `ease` seconds, turning a quarter on the spot in `turn` seconds, stepping round (`minTurn` at the least);
  * filming he goes slowly (MATIAS_PACE).
  */
-export const MATIAS_GAIT: DayGait = { speed: 0.8, stride: 2 * MATIAS_WALK.step * S, ease: 1.0, turn: 1.15, minTurn: 0.55 };
-export const MATIAS_PACE: DayGait = { ...MATIAS_GAIT, speed: 0.22, stride: 2 * 0.155 * S, ease: 0.9 };
+const MATIAS_GAIT: DayGait = { speed: 0.8, stride: 2 * MATIAS_WALK.step * S, ease: 1.0, turn: 1.15, minTurn: 0.55 };
+const MATIAS_PACE: DayGait = { ...MATIAS_GAIT, speed: 0.22, stride: 2 * 0.155 * S, ease: 0.9 };
 /**
  * His acts' seconds. `feed` kneeling with the greens, `kneel` down or up; `out` the greens or the camera from his
  * pocket (as he walks) and `away` back into it; `stop` standing over the square, filming; `take` his bass from
  * the bench (turning to sit) or back onto it; `sit` up onto the bench or down; `play` his tune, `ease` how
  * long he takes into it and out.
  */
-export const MATIAS_TIMES = { feed: 34, kneel: 1.7, out: 2.6, away: 1.9, stop: 7, take: 2.4, sit: 1.4, play: 41, ease: 1.2 };
+const MATIAS_TIMES = { feed: 34, kneel: 1.7, out: 2.6, away: 1.9, stop: 7, take: 2.4, sit: 1.4, play: 41, ease: 1.2 };
 /** Where he puts a boot down: its middle, the way it points (its heading, and its sine and cosine), and the floor there: its height and its slope along the boot. */
 type Print = { x: number; z: number; to: number; s: number; c: number; h: number; g: number };
 /** One stretch of his day, from `t0` to `t1` seconds into it, at a station. */
@@ -773,7 +773,7 @@ const span = (t: number, a: number, b: number, ease: number) => smoothstep((t - 
  * plays to them: the herd's day is set by them); where his bass lies; and his moment at a time (`day`), the still
  * pose he settles into if held then (`still`) and the blend between them (`blend`).
  */
-export function matiasDayOf(site: MatiasSite) {
+function matiasDayOf(site: MatiasSite) {
   const G = MATIAS_GAIT,
     M = MATIAS_TIMES,
     { feed, seat, before, ways, up, floor } = site,
@@ -1045,17 +1045,17 @@ function seenFrom(p: Place, x: number, y: number, z: number, heading: number): P
   const q = new T.Quaternion().setFromAxisAngle(Y, -heading);
   return { p: new T.Vector3(p.p.x - x, p.p.y - y, p.p.z - z).applyQuaternion(q).multiplyScalar(1 / S), q: q.multiply(p.q) };
 }
-export type MatiasPlan = ReturnType<typeof matiasDayOf>;
+type MatiasPlan = ReturnType<typeof matiasDayOf>;
 let plan: MatiasPlan | null = null;
 /** His day on the island, worked out once, in steps: whoever comes first (his own build, or the cuys', who live by it) steps through it. */
-export function* matiasPlanSteps(): Steps<MatiasPlan> {
+function* matiasPlanSteps(): Steps<MatiasPlan> {
   if (plan) return plan;
   const site = yield* siteSteps();
   yield;
   return (plan ??= matiasDayOf(site));
 }
 /** The same at once, where no one has stepped through it yet (10 to 20 ms). */
-export const matiasPlan = () => plan ?? finish(matiasPlanSteps());
+const matiasPlan = () => plan ?? finish(matiasPlanSteps());
 /**
  * His day's times, in seconds from its start, for whoever lives by them (the cuys: with him on their meadow while
  * he feeds them, home over their bridge while he plays): `feed`, `film` and `play` from when to when, and its
@@ -1080,9 +1080,9 @@ export const MATIAS_DAY: { readonly feed: [number, number]; readonly film: [numb
 /* On the island                                                        */
 /* ------------------------------------------------------------------ */
 /** Held (Pause; reduced motion) he settles into his day's still pose over `settle` seconds of the frame's own time (`reduced` under reduced motion, nearly a cut), and comes back as smoothly. */
-export const MATIAS_HOLD = { settle: 0.8, reduced: 0.15 };
+const MATIAS_HOLD = { settle: 0.8, reduced: 0.15 };
 /** His update for the town's animated list (figure-rig's clock): his day posed, his root on the floor, his bass on its bench or in his hands. */
-export function matiasClock(him: MatiasFigure, plan: MatiasPlan) {
+function matiasClock(him: MatiasFigure, plan: MatiasPlan) {
   const H = MATIAS_HOLD,
     { places } = plan,
     { root, props } = him;

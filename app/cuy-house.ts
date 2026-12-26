@@ -2,7 +2,6 @@ import * as T from 'three';
 import { WASH_PEAK } from './city-materials';
 import { finish, hash, palette, type Steps, type TownContext } from './town-shared';
 import type { WindowRole } from './town-batch';
-import type { Kit } from './town-kit';
 import { Stock, block, cloth, cuts, frame, frustum, plate, ridge, shade, slope, stone, tiles, tone, trapezoid, tube, turned, underside, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 
@@ -35,8 +34,8 @@ const { PI, atan2, cos, hypot, sin } = Math;
 /** The woven bands' order, as the terrace's awning and the gate's banners wear them. */
 export const WOVEN = [W.crimson, W.cream, W.mustard, W.cream, W.teal, W.cream, W.crimson];
 /** Every window of the zoo is a room lit warm in the evening, half of them going out one by one late (town-batch's 'villa' mix, the sky villa's); a lantern burns all night ('entrance'). */
-export const ZOO_WINDOWS: WindowRole = 'villa',
-  ZOO_LANTERNS: WindowRole = 'entrance';
+const ZOO_WINDOWS: WindowRole = 'villa';
+export const ZOO_LANTERNS: WindowRole = 'entrance';
 
 /**
  * A pane of glass in an opening (its outline in the pen's frame, at z), a mesh of its own, so that
@@ -96,7 +95,7 @@ export function bench(timber: Pen, masonry: Pen, long: number, h: number, seed: 
  * - `stair`: up the north wall from the loop walk's side to the terrace: from x0 (its foot, west) to x1
  *   in `n` risers, then its landing to x2; `tread` its width and `flank` the stepped parapet's.
  */
-export const CUY_HOUSE = {
+const CUY_HOUSE = {
   wall: { x: 2.06, z: 1.51 },
   base: { x: 2.09, z: 1.54, top: 0.46, swell: 0.045 },
   floor: 2.12,
@@ -131,7 +130,7 @@ export const TERRACE_POTS = POTS.map(([x, z]) => ({ x: HOUSE_AT[0] + x, z: HOUSE
  * head, as the highlands' old ones are; and up its north wall, from the loop walk's side, an outside
  * stair behind a parapet that climbs in steps, three niches in it.
  */
-export function createCuyHouse(ctx: TownContext, _kit?: Kit) {
+export function createCuyHouse(ctx: TownContext) {
   const { material } = ctx,
     H = CUY_HOUSE;
 

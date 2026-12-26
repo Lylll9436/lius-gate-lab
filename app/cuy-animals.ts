@@ -1,6 +1,5 @@
 import * as T from 'three';
 import { hash, sstep, mix, type TownContext } from './town-shared';
-import type { Kit } from './town-kit';
 
 /* ------------------------------------------------------------------ */
 /* The CUY zoo's animals: cuys, alpacas, Humboldt penguins, macaws     */
@@ -22,9 +21,7 @@ export type CuyCoat = 'caramel' | 'chocolate' | 'cream' | 'silver' | 'tricolour'
 /** The poses of a cuy that stays where it is (the ones that move stand, and app/cuy-herd.ts moves them). */
 export type CuyPose = 'stand' | 'nibble' | 'upright' | 'sleep';
 export type CuyPoncho = 'crimson' | 'teal' | 'mustard' | 'charcoal';
-export type CuyOptions = { coat?: CuyCoat; pose?: CuyPose; poncho?: CuyPoncho | false; seed?: number; scale?: number };
-export const CUY_COATS: CuyCoat[] = ['caramel', 'chocolate', 'cream', 'silver', 'tricolour'];
-export const CUY_POSES: CuyPose[] = ['stand', 'nibble', 'upright', 'sleep'];
+type CuyOptions = { coat?: CuyCoat; pose?: CuyPose; poncho?: CuyPoncho | false; seed?: number; scale?: number };
 
 /* ------------------------------------------------------------------ */
 /* One mesh out of skins                                               */
@@ -911,9 +908,8 @@ function buildMacaw(kind: MacawKind, seed: number): Soup {
 /* ------------------------------------------------------------------ */
 /* The builders                                                        */
 /* ------------------------------------------------------------------ */
-export function createCuyAnimals(ctx: TownContext, _kit?: Kit) {
+export function createCuyAnimals(ctx: TownContext) {
   const { material } = ctx;
-  void _kit;
   const built = new Map<string, T.BufferGeometry>();
   function geometryOf(s: Soup) {
     const geometry = new T.BufferGeometry();

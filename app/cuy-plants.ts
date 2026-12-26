@@ -17,7 +17,7 @@ import { blade, blend, createSheet, joinRows, limb, skin, spike, toneOf, unit, t
  * where the island's file and Inspect see them: leaves are shingled over a dome of shade that is closed
  * below only for its shadow, and what lies on the ground or stands behind a crown is left open.
  */
-export const PLANT_LOOK = {
+const PLANT_LOOK = {
   cactus: '#7c9e69', cactusLit: '#adc48e', cactusDark: '#587a52', cactusFlower: '#f3e8d2', cactusHeart: '#d9a857',
   agave: '#6d8f80', agaveLit: '#a8c0a6', agaveFoot: '#42625a', agaveEdge: '#cfd3a2',
   ichu: '#cf9f42', ichuTip: '#f2d88f', ichuFoot: '#a0843a',
