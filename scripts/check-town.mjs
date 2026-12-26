@@ -13168,6 +13168,26 @@ let cuyReport = '';
       }),
       potted = alone.house.getObjectByName('cuy-house-agaves');
     assert(garden.length > 8 && !upon.length && potted && piecesOf(potted).length >= 2, `On the zoo's house stands something that is not its own: ${upon.map((o) => o.name).join(', ') || 'its pots are empty'}.`);
+    // A shadow is drawn from the undersides. So nothing that is built has a face drawn both ways in one place:
+    // it lies in its own shadow by half, in a hatch that walks as the view turns (the terrace's awning did).
+    const casting = [];
+    for (const g of [alone.house, alone.works, alone.town]) g.traverse((o) => o.isMesh && o.castShadow && casting.push(o));
+    assert(casting.length > 5, 'The zoo\'s house, works and cuys\' town cast no shadow.');
+    for (const o of casting) {
+      const { index, attributes: { position } } = o.geometry,
+        [a, b, c, n, m] = Array.from({ length: 5 }, () => new T.Vector3()),
+        ways = new Map();
+      let both = 0;
+      for (let i = 0; i < (index?.count ?? position.count); i += 3) {
+        const at = [a, b, c].map((q, k) => q.fromBufferAttribute(position, index?.getX(i + k) ?? i + k)),
+          key = at.map((q) => q.toArray().map((x) => Math.round(x * 2000)).join()).sort().join(' '),
+          way = n.subVectors(b, a).cross(m.subVectors(c, a)).toArray();
+        if (n.lengthSq() < 1e-12) continue;
+        if (ways.get(key)?.some((w) => n.dot(m.fromArray(w)) < 0)) both++;
+        ways.set(key, [...(ways.get(key) ?? []), way]);
+      }
+      assert.equal(both, 0, `${both} faces of ${o.name} on the zoo are drawn both ways in one place: their own shadow hatches them.`);
+    }
     cuyReport += `; its cacti clumps of ${clumps.map((c) => c.length).join(', ')} columns, every foot in the sand`;
     // The totora by the pool carries its seed as the plant does: on about every fifth stem one small brown tuft,
     // which nods from just under the stem's point (they were flat rust shards at two thirds of its height).

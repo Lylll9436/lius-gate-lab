@@ -463,27 +463,23 @@ export function loaf(pen: Pen, sides: number, rows: readonly (readonly [number, 
       if (rows[i + 1][1]) s.index.push(a + 1, b, b + 1);
     }
 }
-/** A cloth: a grid of points (u, v from 0 to 1) in smooth light, `back` its underside too, that much darker. */
-export function cloth(pen: Pen, nu: number, nv: number, at: (u: number, v: number) => V3, c: (u: number, v: number) => RGB, back = 0) {
+/** A cloth: a grid of points (u, v from 0 to 1) in smooth light, its upper side only. What is to throw its shadow wants an underside, well below it (0.05): the shadow is drawn from that, and one in the cloth's own place hatches the cloth. */
+export function cloth(pen: Pen, nu: number, nv: number, at: (u: number, v: number) => V3, c: (u: number, v: number) => RGB) {
   const s = pen.to,
-    e = 1e-3;
-  for (const way of back ? [1, -1] : [1]) {
-    const first = s.count;
-    for (let i = 0; i <= nu; i++)
-      for (let j = 0; j <= nv; j++) {
-        const [u, v] = [i / nu, j / nv],
-          [a, b, p, q] = [at(max(0, u - e), v), at(min(1, u + e), v), at(u, max(0, v - e)), at(u, min(1, v + e))],
-          n = unit(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [q[0] - p[0], q[1] - p[1], q[2] - p[2]]));
-        pen.put(at(u, v), way > 0 ? n : [-n[0], -n[1], -n[2]], way > 0 ? c(u, v) : shade(c(u, v), back));
-      }
-    const w = nv + 1;
-    for (let i = 0; i < nu; i++)
-      for (let j = 0; j < nv; j++) {
-        const a = first + i * w + j;
-        if (way > 0) s.index.push(a, a + w, a + w + 1, a, a + w + 1, a + 1);
-        else s.index.push(a, a + w + 1, a + w, a, a + 1, a + w + 1);
-      }
-  }
+    e = 1e-3,
+    first = s.count,
+    w = nv + 1;
+  for (let i = 0; i <= nu; i++)
+    for (let j = 0; j <= nv; j++) {
+      const [u, v] = [i / nu, j / nv],
+        [a, b, p, q] = [at(max(0, u - e), v), at(min(1, u + e), v), at(u, max(0, v - e)), at(u, min(1, v + e))];
+      pen.put(at(u, v), unit(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [q[0] - p[0], q[1] - p[1], q[2] - p[2]])), c(u, v));
+    }
+  for (let i = 0; i < nu; i++)
+    for (let j = 0; j < nv; j++) {
+      const a = first + i * w + j;
+      s.index.push(a, a + w, a + w + 1, a, a + w + 1, a + 1);
+    }
 }
 
 /** A long leaf with a body: from its foot through its stations (a place, its half width) to its tip, a broad face over a keel, soft across; `c` its colour, deeper at the foot. */
