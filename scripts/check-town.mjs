@@ -13674,6 +13674,16 @@ let cuyReport = '';
       assert(Math.min(...piers) > 0.15 && Math.max(...piers) < 1.3 * Math.min(...piers) && boards > 0.06 && Math.min(...flags) > 0.015, `The zoo's way in lies dark at night: ${piers.map((v) => v.toFixed(2)).join(' and ')} on the gate's piers, ${boards.toFixed(2)} on the jetty's first boards, ${Math.min(...flags).toFixed(3)} on the darkest of the flags between.`);
       assert(pair < 0.65 * others && Math.max(...piers) < 0.3, `The lamps at the zoo's gate outshine its house at night: their pools ${pair.toFixed(2)} against ${others.toFixed(2)}, ${Math.max(...piers).toFixed(2)} on the piers.`);
       cuyReport += `; its gate lit at night from the jetty's head (${piers.map((v) => v.toFixed(2)).join(' and ')} on its piers)`;
+      // The low wall round the cuys' meadow keeps a lamp's light on the lamp's side of it: the grass is lit up to the
+      // stones' foot by the lantern on the barrow, and dark behind them; by the boardwalk's lamp the other way round.
+      const M = C.MEADOW;
+      for (const [from, to, lit, dark] of [[110, 195, -1, 1], [36, 60, 1, -1]])
+        for (let a = from; a <= to; a += 5) {
+          const at = (off) => fall(pools, [M.x + (M.r + 0.02 + off) * Math.sin((a * Math.PI) / 180), M.z + (M.r + 0.02 + off) * Math.cos((a * Math.PI) / 180)]).length,
+            [near, ...past] = [at(lit * 0.14), ...[0.13, 0.3, 0.5].map((off) => at(dark * off))];
+          assert(near === 1, `The grass at the foot of the meadow's wall, ${a} degrees round, lies in ${near} pools of light on the lamp's side of it, not in one.`);
+          assert(!past.some(Boolean), `A lamp's light goes through the meadow's wall ${a} degrees round it.`);
+        }
     }
     // What the cuys' stall sells beside its greens is a heap of small potatoes in Peru's colours, each a piece
     // of its own, not one round thing in a basket that might be a loaf, or a roast.

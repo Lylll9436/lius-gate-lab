@@ -33,6 +33,19 @@ function onLine(line: XZ[], t: number) {
   }
   throw new Error('A line of no length.');
 }
+/** How far off from (x, z) along (dx, dz) a line is met; Infinity where it is not. */
+function meets(line: XZ[], x: number, z: number, dx: number, dz: number) {
+  let near = Infinity;
+  for (let k = 0; k + 1 < line.length; k++) {
+    const [[ax, az], [bx, bz]] = [line[k], line[k + 1]],
+      [ex, ez, wx, wz] = [bx - ax, bz - az, ax - x, az - z],
+      over = dx * ez - dz * ex,
+      off = (wx * ez - wz * ex) / over,
+      on = (wx * dz - wz * dx) / over;
+    if (off > 0 && on >= 0 && on <= 1) near = min(near, off);
+  }
+  return near;
+}
 
 /* ------------------------------------------------------------------ */
 /* Lamps                                                                */
@@ -73,7 +86,7 @@ const flames = (): V3[] => [
   ...C.LAMPS.map(([x, z]): V3 => [x, groundAt(x, z) + FLAME.up, z]),
   ...HIS_LANTERNS.map(({ at, lantern: [x, z], up }): V3 => [x, groundAt(...at) + up + 0.09, z]),
 ];
-/** Their light on what stands by them (the gate's piers, his bench's boards and his barrow): by how near a flame is, and how far a face is turned to it. */
+/** Their light on what stands by them (the gate's piers and low walls, the wall round the meadow, his bench's boards and his barrow): by how near a flame is, and how far a face is turned to it. */
 const flameLight = (all = flames()) => (x: number, y: number, z: number, [a, b, c]: V3) => {
   let [s, u] = [0, POOL_EDGE];
   for (const [lx, ly, lz] of all) {
@@ -527,6 +540,18 @@ export function createCuyBuilt(ctx: TownContext) {
   }
 
   /* ---- walls people lean on, rails, seats ---- */
+  /** The lines the low wall round the cuys' meadow stands along: open to the water, to the plaza and at the bridge's foot. */
+  function meadowWalls() {
+    const { x, z, r } = C.MEADOW,
+      runs: XZ[][] = [[]];
+    for (let k = 0; k <= 72; k++) {
+      const a = (k / 72) * 2 * PI,
+        q: XZ = [x + (r + 0.02) * sin(a), z + (r + 0.02) * cos(a)];
+      if (C.meadowWall(...q) > 0) runs[0].push(q);
+      else if (runs[0].length) runs.unshift([]);
+    }
+    return runs.filter((q) => q.length > 3).reverse();
+  }
   function* edges(p: Pen, timber: Pen): Steps {
     // The plaza's sitting wall along the basin, visitors' front row for the cuys' walk home: fitted stones under one course of pale copes.
     {
@@ -550,19 +575,8 @@ export function createCuyBuilt(ctx: TownContext) {
         stone(q, [[-0.12, -0.05, 0], [0.12, -0.05, 0], [0.12, 0.3, 0], [-0.12, 0.3, 0]], [0, 0, 1], 0.03, 0.03, tone(W.stone[1]), [0.62, 1, 0.7, 1]);
       }
     }
-    // The cuys' meadow: one course of round stones, open to the water, to the plaza and at the bridge's foot.
-    {
-      const M = C.MEADOW,
-        ring = Array.from({ length: 73 }, (_, k): XZ => [M.x + (M.r + 0.02) * sin((k / 72) * 2 * PI), M.z + (M.r + 0.02) * cos((k / 72) * 2 * PI)]),
-        runs: XZ[][] = [],
-        run: XZ[] = [];
-      for (const q of ring) {
-        if (C.meadowWall(...q) > 0) run.push(q);
-        else if (run.length) runs.push(run.splice(0));
-      }
-      if (run.length) runs.push(run);
-      runs.filter((q) => q.length > 3).forEach((q, k) => lowWall(p, q, { pitch: 0.37, low: -0.08, high: 0.225, half: 0.11, seed: 71 + k, under: 0.05 }));
-    }
+    // The cuys' meadow: one course of round stones.
+    meadowWalls().forEach((q, k) => lowWall(p.lit(flameLight()), q, { pitch: 0.37, low: -0.08, high: 0.225, half: 0.11, seed: 71 + k, under: 0.05 }));
     yield;
     // The pool's lookout: a timber rail on the water's side.
     {
@@ -706,6 +720,7 @@ export function createCuyBuilt(ctx: TownContext) {
   /**
    * The lamps' pools on the ground at night: round each lamp a fan, from its stone foot out, on into the foot of a wall that stands in it and as far as the edge of a terrace, that lights what is on it. By day it is not drawn at all.
    * The pair at the gate stand among things that have the lamps' light on themselves: their fans end at the piers and the low walls, and at the walk's kerb. The walk between them has a strip of its own from each, as even as its flags, up to the jetty's boards.
+   * So does the low wall round the meadow, hardly lower than the lantern on the barrow hangs: a fan that comes to it lights the grass up to its face, dives in under its stones, and goes on past its end.
    */
   function* pools(g: T.Object3D): Steps {
     const [pos, uv, strengths, n]: [number[], number[], number[], number] = [[], [], [], 16],
@@ -717,18 +732,37 @@ export function createCuyBuilt(ctx: TownContext) {
         const [t, s] = C.offAxis(x, z),
           out = abs(s);
         return out < kerb || t < (out < end ? front : wingAt(s, out) + 0.165);
-      };
+      },
+      // The meadow's wall, all round it: its inner face, its outer one and its two ends.
+      M = C.MEADOW,
+      walls = meadowWalls().map((q) => {
+        const [inner, outer] = [-0.1, 0.1].map((off) => q.map(([x, z]): XZ => [M.x + (x - M.x) * (1 + off / M.r), M.z + (z - M.z) * (1 + off / M.r)]));
+        return [...inner, ...outer.reverse(), inner[0]];
+      });
     for (const [k, [lx, lz, reach, strength]] of lights().entries()) {
       const lamp = k < C.LAMPS.length,
         atGate = C.byTheGate(k),
         under = atGate ? 0 : 0.025,
         turn = lamp ? C.lampTurn(k) : 0,
         ways = Array.from({ length: n }, (_, i) => turn + (i / n) * 2 * PI),
-        face = (...corners: V3[]) => {
-          for (const [x, y, z] of corners) {
+        /** How far off along a way the wall is, if it is in the lamp's reach, and where along the ways it begins and ends to be so. */
+        wall = (way: number) => ((off) => (off < 0.98 * reach ? off : 0))(min(...walls.map((q) => meets(q, lx, lz, sin(way), cos(way))))),
+        turns = Array.from({ length: 48 }, (_, i) => (i / 24) * PI).flatMap((a) => {
+          let [on, by] = [a, a + PI / 24];
+          if (!wall(on) === !wall(by)) return [];
+          for (let i = 0; i < 12; i++) {
+            const mid = (on + by) / 2;
+            if (!wall(mid) === !wall(a)) on = mid;
+            else by = mid;
+          }
+          return by;
+        }),
+        // (Each corner with its share of the lamp's strength, all of it if none is given.)
+        face = (...corners: [...V3, number?][]) => {
+          for (const [x, y, z, share = 1] of corners) {
             pos.push(x, y, z);
             uv.push((x - lx) / reach, (z - lz) / reach);
-            strengths.push(strength);
+            strengths.push(strength * share);
           }
         };
       if (atGate)
@@ -736,6 +770,18 @@ export function createCuyBuilt(ctx: TownContext) {
           const [x, z] = C.onAxis(t, k ? out : -out);
           ways.push(atan2(x - lx, z - lz));
         }
+      // (By the wall its spokes are dealt out anew: two side by side at either end of what the wall shuts off, the others evenly along the light's edge.)
+      if (turns.length)
+        ways.splice(0, n, ...turns.flatMap((a, i) => {
+          const b = turns[i + 1] ?? turns[0] + 2 * PI,
+            all = max(2, Math.round(((b - a) / (2 * PI)) * n)),
+            edge = Array.from({ length: 65 }, (_, j): XZ => {
+              const way = a + 0.003 + ((b - a - 0.006) * j) / 64,
+                off = wall(way) || reach;
+              return [off * sin(way), off * cos(way)];
+            });
+          return Array.from({ length: all }, (_, j) => ((q) => atan2(q.x, q.z))(onLine(edge, j / (all - 1))));
+        }));
       const spokes = ways.map((way) => (way + 4 * PI) % (2 * PI)).sort((a, b) => a - b).map((way) => {
         const [dx, dz] = [sin(way), cos(way)],
           foot = lamp ? 0.131 / max(abs(cos(way - turn)), abs(sin(way - turn))) : 0,
@@ -748,13 +794,18 @@ export function createCuyBuilt(ctx: TownContext) {
         }
         let last = min(0.1 * (level.length - 1), wide * reach);
         if (atGate) for (let r = foot; r < last; r += 0.002) if (shut(lx + dx * r, lz + dz * r)) last = r;
-        return [foot, foot + 0.4 * (last - foot), last].map((r): V3 => {
+        // (Past the wall's end the shadow's edge is the softer the farther off it is. The two spokes by it do not dive: the sliver between them would be seen from the side.)
+        const [left, at, right] = [-0.006, 0, 0.006].map((by) => ((off) => (off < last ? off : 0))(wall(way + by))),
+          soft = at || (left || right) > 0.9 * reach ? 0 : left || right,
+          dives = at && left && right ? 0.08 : 0;
+        if (at) last = min(last, at + 0.1);
+        return [foot, at || soft || foot + 0.4 * (last - foot), last].map((r, i): [...V3, number] => {
           const [x, z] = [lx + dx * r, lz + dz * r],
             [h, even] = [groundAt(x, z), level[Math.round(r / 0.1)]],
             [t, s] = C.offAxis(x, z),
             // (Beside the walk the ground is laid lower than the walk is.)
             dip = atGate ? 0.05 * max(0, 1 - max(0, abs(s) - kerb, t - deck0) / 0.4) : 0;
-          return [x, (abs(h - even) < 0.1 ? h : even) - under - dip, z];
+          return [x, (abs(h - even) < 0.1 ? h : even) - under - (i === 2 ? dives : 0) - dip, z, soft && i === 2 ? 0 : 1];
         });
       });
       spokes.forEach(([a, b, c], i) => {
