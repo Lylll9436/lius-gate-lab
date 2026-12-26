@@ -3946,6 +3946,8 @@ const laneD3 = {};
           skyKnown: true,
           document: { hidden: false, createElement: picture },
           console: { error: (error) => reported.push(error) },
+          // (City mode's gestures, which don't wait: check-opening.)
+          setHands() {},
           inViewport: true,
           // The view as the last frame left it.
           shownZoom: 1,
@@ -5290,13 +5292,14 @@ assert.deepEqual(reports, [false, true, false], 'Its return is reported too.');
 // takes every touch gesture for the map: the scene gives the page its share back, or no finger on the
 // map could scroll the page.
 {
-  let given, share;
+  let given,
+    share = '';
   (function find(node) {
     if (ts.isExpressionStatement(node) && node.getText(syntax) === 'controls.connect(renderer.domElement);') {
       const { statements } = node.parent;
       given = statements.slice(statements.indexOf(node), statements.indexOf(node) + 2).map((s) => s.getText(syntax)).join('\n');
     }
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'setCityMode') share = node.getText(syntax);
+    if (ts.isFunctionDeclaration(node) && ['setCityMode', 'setHands'].includes(node.name?.text)) share += `${node.getText(syntax)}\n`;
     ts.forEachChild(node, find);
   })(syntax);
   assert(given && share, 'The touch check must find where OrbitControls takes the canvas.');

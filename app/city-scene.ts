@@ -1485,9 +1485,16 @@ export async function createCity(
   // every gesture: the plain wheel zooms, one finger pans, and zooms close in on the pointer.
   // There every mouse button pans: OrbitControls' middle-button zoom anchors itself to the
   // pointer only once (and wrongly), then drifts the subject away from beside the file.
-  let cityMode = false;
+  // The gestures change over the moment the mode is asked for; its view may still wait for the
+  // neighbour islands (patient).
+  let cityMode = false,
+    cityHands = false;
   function setCityMode(on: boolean) {
     cityMode = on;
+    setHands(on);
+  }
+  function setHands(on: boolean) {
+    cityHands = on;
     controls.mouseButtons.MIDDLE = on ? T.MOUSE.PAN : T.MOUSE.DOLLY;
     controls.touches.ONE = on ? T.TOUCH.PAN : null;
     controls.zoomToCursor = on;
@@ -1495,9 +1502,9 @@ export async function createCity(
   }
   function wheelIntent(e: WheelEvent) {
     const modified = e.ctrlKey || e.metaKey;
-    controls.enableZoom = cityMode || modified;
+    controls.enableZoom = cityHands || modified;
     // A trackpad pinch arrives as Ctrl + wheel, which OrbitControls already scales up.
-    controls.zoomSpeed = cityMode && !modified ? 1.5 : 1;
+    controls.zoomSpeed = cityHands && !modified ? 1.5 : 1;
   }
   function touchIntent(e: PointerEvent) {
     if (e.pointerType !== 'touch') return;
@@ -3513,7 +3520,8 @@ export async function createCity(
    * island is still going up. The town and its camera stay as they are until then, and set off as if the
    * call had only just come, so a visitor who is faster than the build never flies out over a sea without
    * the islands, nor sees one of them pop up (admitIslands). (The page itself answers at once, and the
-   * visitor's own hand on the map never waits: OrbitControls' 'start' releases them.)
+   * visitor's own hand on the map never waits: City mode's gestures are there from the start (setHands),
+   * and the first of them, OrbitControls' 'start', releases the calls.)
    */
   function patient(calls: CityAPI): CityAPI {
     const waiting = { ...calls };
@@ -3522,6 +3530,7 @@ export async function createCity(
       Object.assign(waiting, {
         [name]: (...args: unknown[]) => {
           const mode = name === 'setCityMode' ? !!args[0] : cityMode;
+          if (name === 'setCityMode') setHands(mode);
           if (awaited.size && (kept.length || mode)) kept.push({ name, call: () => call(...args) });
           else {
             // (Any that still wait for the islands to fade in go first.)

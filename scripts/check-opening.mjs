@@ -505,5 +505,42 @@ await check('Inspect in the wait', async () => {
   await it.leaves();
   return `${drawn} of the building's meshes`;
 });
+// Their hand on the map never waits, whatever it does there: the wheel and one finger are the map's as soon
+// as City mode is asked for. The first gesture has the calls that wait made, and the view is the hand's.
+const hand = {
+  wheel(canvas) {
+    for (let i = 0; i < 4; i++) canvas.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -100, ctrlKey: false, metaKey: false, clientX: 700, clientY: 400 }));
+  },
+  'one finger'(canvas) {
+    const at = (type, x) => Object.assign(new Event(type), { pointerType: 'touch', pointerId: 1, button: 0, clientX: x, clientY: 300, pageX: x, pageY: 300 });
+    canvas.dispatchEvent(at('pointerdown', 300));
+    for (const x of [270, 230, 180]) canvas.dispatchEvent(at('pointermove', x));
+    canvas.dispatchEvent(at('pointerup', 180));
+  },
+};
+for (const [name, moves] of Object.entries(hand))
+  await check(`${name} in the wait`, async () => {
+    const it = visit({ phone: name === 'one finger' });
+    await it.opens(5000);
+    await pass(100);
+    const [canvas] = it.mount.children,
+      { camera } = globalThis.__city,
+      from = camera.position.clone();
+    assert.equal(canvas.style.touchAction, 'pan-y', 'On the reading page a finger on the town no longer scrolls the page.');
+    it.api.setCityMode(true);
+    it.api.overview(true);
+    assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
+    assert.equal(canvas.style.touchAction, 'none', 'In City mode a finger on the map scrolls the page while the view waits for the islands.');
+    moves(canvas);
+    assert(!it.state().kept, 'The first gesture does not have the calls that wait made.');
+    await pass(100);
+    const by = camera.position.distanceTo(from);
+    assert(by > 0.3, `The map does not move (by ${by.toFixed(2)}).`);
+    await it.stands(5000);
+    await pass(1000);
+    assert(camera.zoom >= 1, `The view flies out to the overview after all (zoom ${camera.zoom.toFixed(2)}).`);
+    await it.leaves();
+    return `the map is the hand's (zoom ${camera.zoom.toFixed(2)}, ${by.toFixed(1)} away)`;
+  });
 
 log(`Opening checks passed. ${found.join('; ')}.`);
