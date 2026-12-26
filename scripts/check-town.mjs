@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 import * as T from 'three';
+import { YARDSTICK, atPace, fastestOf, yardstick } from './pace.mjs';
 
 // Build the town in Node and check what a visitor relies on: twelve places (eight on the island, the airport on its own, the sky island over the sea, the tropic island and the cuy island on it off the south and east shores), finite geometry, a sane triangle budget, hover targets, water, the lighthouse beam and night.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
@@ -985,38 +986,7 @@ assert(/\.\.\.homeTagPins\(root\)/.test(await fs.readFile(path.join(root, 'app/c
   assert(whole.windows.length > 10, 'The archive and the home have no panes to light.');
   for (const { windows: panes } of [one, two]) assert.deepEqual(panes.map((p) => p.light), whole.windows.map((p) => p.light), 'Batched in steps, the panes take other lights.');
 }
-// Timed builds. Timed once by the wall clock, a build fails on a busy machine (or a slower one, as a
-// CI runner may be) with no change in its code. So a build timed here runs three times, and each
-// run is timed against a yardstick run just before and just after it (fixed three.js work of the
-// kind the builds do: cylinders turned and merged, their normals and box worked out). The machine's
-// pace for the run is the faster of those two yardsticks over YARDSTICK (a fixed 12 ms, about the
-// yardstick's time in this check, on an Apple M5 Pro under the other lanes' load, when the limits
-// were first set), and the run's ms over that pace is its time at the limits' pace. The fastest run
-// at that pace is held to the build's limit. A busy or slower machine is slower at both alike, and
-// passes; each limit is about three times what its build takes at that pace (MAINTENANCE.md's
-// airport ground entry has the calibration), so a build five times slower fails. The faster
-// yardstick, not the two's mean: a pause (the collector clearing up after a phase, the machine busy
-// elsewhere) only ever slows a yardstick, and the one after a heavy phase often pays for it; paced
-// by the mean, such a run looked up to twice as fast as it ran, and the fastest of three was most
-// often that run.
-const YARDSTICK = 12,
-  { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
-/** The yardstick's time, in ms. */
-const yardstick = () => {
-  const begin = performance.now(),
-    turn = new T.Matrix4(),
-    merged = mergeGeometries(Array.from({ length: 240 }, (_, i) => new T.CylinderGeometry(0.3, 0.4, 1, 18, 3).applyMatrix4(turn.makeRotationY(i * 0.7).setPosition(i % 13, i % 7, i % 11))));
-  merged.computeVertexNormals();
-  merged.computeBoundingBox();
-  return performance.now() - begin;
-};
-/** A run's time (ms) between yardsticks of `before` and `after` ms: { paced: its ms at the limits' pace, ms, pace, before, after }. */
-const atPace = (ms, before, after) => {
-  const pace = Math.min(before, after) / YARDSTICK;
-  return { paced: ms / pace, ms, pace, before, after };
-};
-/** The fastest of a build's runs (each atPace's) at the limits' pace, with all of them (`runs`). */
-const fastestOf = (runs) => ({ ...runs.reduce((a, b) => (b.paced < a.paced ? b : a)), runs });
+// Timed builds: scripts/pace.mjs has how, and why each is timed between two runs of a yardstick.
 /**
  * A build timed three times over: each run builds (timed) from what `setup` gives it (untimed).
  * Its fastest run at the limits' pace (fastestOf) and what the first run built.
