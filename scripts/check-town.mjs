@@ -13272,6 +13272,28 @@ let cuyReport = '';
       assert(seat.length && half[0] > 0.5 && over < -0.05 && free >= 2 * C.WALK.half - 0.1, `The bench before the macaws' pergola ${over < -0.05 ? `leaves ${free.toFixed(2)} of the walk behind it` : `stands ${over.toFixed(2)} over the boards' edge`}.`);
       cuyReport += `, the bench before it ${(-over).toFixed(2)} inside the boards' edge with ${free.toFixed(2)} of the walk free behind it`;
     }
+    // The forest's boards end along the plaza's kerb, cut to its curve: none lies on the flags, none stops short of the
+    // kerb (the first of them lay straight across it, a corner on the flags).
+    {
+      const timber = alone.works.getObjectByName('cuy-timber'),
+        wood = (x, z) => {
+          down.set(new T.Vector3(x, 6, z), new T.Vector3(0, -1, 0));
+          return down.intersectObject(timber)[0]?.point.y ?? -9;
+        };
+      let met = 0;
+      for (let a = -0.4; a < 1.2; a += 0.03) {
+        const at = (off) => {
+            let [r, far] = [1.5, 4];
+            for (let k = 0; k < 30; k++) C.paving(C.PLAZA.x + ((r + far) / 2) * Math.cos(a), C.PLAZA.z + ((r + far) / 2) * Math.sin(a)) < off ? (r = (r + far) / 2) : (far = (r + far) / 2);
+            return [C.PLAZA.x + r * Math.cos(a), C.PLAZA.z + r * Math.sin(a)];
+          },
+          [before, on] = [at(0.02), at(-0.07)];
+        if (C.selvaWalk(...before) > -0.05) continue;
+        met++;
+        assert(Math.abs(wood(...before) - groundAt(...before) - C.FLOOR.boards) < 0.01 && wood(...on) < 0, `The forest's boards do not end along the plaza's kerb: at ${before.map((n) => n.toFixed(2)).join(', ')} ${wood(...on) < 0 ? 'they stop short of it' : 'one lies on its flags'}.`);
+      }
+      assert(met > 8, 'The forest\'s boards do not come to the plaza.');
+    }
     // The zoo's house: its adobe is plain up to a moulded course, no beam's round end stands out of it. On its peak,
     // as the highlands set a pair of clay bulls, two clay cuys nobody can take for live ones: side by side and level
     // on a flat tile over the hips' own, alike and turned the same way, of one pale clay with one painted band, and

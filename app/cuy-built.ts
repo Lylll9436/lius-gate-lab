@@ -5,7 +5,7 @@ import { groundAt } from './cuy-land';
 import { CUY_WALLS, DOOR_LIGHT, bench, lantern } from './cuy-house';
 import { climber } from './cuy-plants';
 import { createSheet, type Sheet } from './cuy-shapes';
-import { Stock, blade, blend, block, cloth, cuts, frustum, plate, shade, stone, tone, tube, turned, under, underside, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
+import { Stock, blade, blend, block, cloth, cuts, frustum, plate, shade, stone, tone, tube, turned, under, underside, unit, type P2, type Pen, type RGB, type V3 } from './cuy-mason';
 import * as C from './cuy-plan';
 import type { XZ } from './cuy-plan';
 
@@ -84,8 +84,40 @@ export function createCuyBuilt(ctx: TownContext) {
     for (const [s, [l, r]] of [[-1, near], [1, far]] as const) q.face([[-half, 0, l - s * e], [half, 0, r - s * e], [half, -e * 1.4, r], [-half, -e * 1.4, l]], [[0, 1, 0], [0, 1, 0], [0, 0.3, s], [0, 0.3, s]], [c, c, side, side]);
     for (const [s, k] of [[-1, 0], [1, 1]] as const) q.face([[s * half, 0, near[k] + e], [s * half, 0, far[k] - e], [s * half, -thick, far[k] - e], [s * half, -thick, near[k] + e]], [s, 0, 0], [shade(c, 1.04), shade(c, 1.04), side, side]);
   }
-  /** Boards laid across a line (or a stretch of it, `span`), `pitch` apart, `half` wide either side (or as the place says), their walk at `y` (by the share of the way and the place), where `keep` lets them; over open water in so many lengths (`lids`) their underside, and close under the walk a dark bed: what shows between two of them in place of thin lines of bright water, or of the bank they come down to. */
-  function boards(p: Pen, line: XZ[], half: number | ((x: number, z: number) => number), y: (t: number, x: number, z: number) => number, o: { pitch: number; thick?: number; tones: string[]; seed: number; span?: P2; lids?: number[]; lip?: number; keep?: (x: number, z: number) => boolean }) {
+  /** The last board of a way that ends along a curve (`end`, negative on the way's side of it): its far edge follows the curve, with a face under it. */
+  function lastBoard(p: Pen, half: number, thick: number, near: P2, end: C.Field, c: RGB, cut: number) {
+    const q = p.grain(0, cut * 7.3),
+      [e, n, side] = [0.013, 6, shade(c, 0.72)],
+      row = Array.from({ length: n + 1 }, (_, k) => {
+        const f = k / n,
+          x = half * (2 * f - 1),
+          z0 = near[0] + (near[1] - near[0]) * f;
+        let [z1, over] = [z0, z0 + 0.6];
+        for (let i = 0; i < 20; i++) {
+          const z = (z1 + over) / 2,
+            [X, , Z] = q.place([x, 0, z]);
+          if (end(X, Z) < 0) z1 = z;
+          else over = z;
+        }
+        return [x, z0, z1];
+      }),
+      out = row.map((_, k): V3 => {
+        const [a, b] = [row[max(0, k - 1)], row[min(n, k + 1)]];
+        return unit([a[2] - b[2], 0, b[0] - a[0]]);
+      });
+    for (let k = 0; k < n; k++) {
+      const [[xa, a0, a1], [xb, b0, b1]] = [row[k], row[k + 1]],
+        [u, v] = [out[k], out[k + 1]],
+        tip = (w: V3): V3 => [w[0], 0.3, w[2]];
+      q.face([[xa, 0, a1 - e], [xb, 0, b1 - e], [xb, 0, b0 + e], [xa, 0, a0 + e]], [0, 1, 0], c);
+      q.face([[xa, 0, a1 - e], [xb, 0, b1 - e], [xb, -e * 1.4, b1], [xa, -e * 1.4, a1]], [[0, 1, 0], [0, 1, 0], tip(v), tip(u)], [c, c, side, side]);
+      q.face([[xa, -e * 1.4, a1], [xb, -e * 1.4, b1], [xb, -thick, b1], [xa, -thick, a1]], [u, v, v, u], side);
+    }
+    q.face([[-half, 0, near[0] + e], [half, 0, near[1] + e], [half, -e * 1.4, near[1]], [-half, -e * 1.4, near[0]]], [[0, 1, 0], [0, 1, 0], [0, 0.3, -1], [0, 0.3, -1]], [c, c, side, side]);
+    for (const [s, [x, z0, z1]] of [[-1, row[0]], [1, row[n]]] as const) q.face([[x, 0, z0 + e], [x, 0, z1 - e], [x, -thick, z1 - e], [x, -thick, z0 + e]], [s, 0, 0], [shade(c, 1.04), shade(c, 1.04), side, side]);
+  }
+  /** Boards laid across a line (or a stretch of it, `span`), `pitch` apart, `half` wide either side (or as the place says), their walk at `y` (by the share of the way and the place), where `keep` lets them, the last one cut to where they `end` if that is said; over open water in so many lengths (`lids`) their underside, and close under the walk a dark bed: what shows between two of them in place of thin lines of bright water, or of the bank they come down to. */
+  function boards(p: Pen, line: XZ[], half: number | ((x: number, z: number) => number), y: (t: number, x: number, z: number) => number, o: { pitch: number; thick?: number; tones: string[]; seed: number; span?: P2; end?: C.Field; lids?: number[]; lip?: number; keep?: (x: number, z: number) => boolean }) {
     const L = C.lengthOf(line),
       [from, to] = o.span ?? [0, 1],
       n = max(2, Math.round(((to - from) * L) / o.pitch)),
@@ -112,7 +144,9 @@ export function createCuyBuilt(ctx: TownContext) {
         [near, far] = [joint(i, 0.006), joint(i + 1, -0.006)];
       // (Round a corner tighter than the way is wide the inner ends stay a thumb wide.)
       for (const k of [0, 1]) if (far[k] - near[k] < 0.035) [near[k], far[k]] = [(near[k] + far[k]) / 2 - 0.0175, (near[k] + far[k]) / 2 + 0.0175];
-      board(p.at(x, y(t, x, z), z, ry, typeof half === 'number' ? -climb : 0), h, o.thick ?? 0.08, near, far, c, o.seed + i);
+      const q = p.at(x, y(t, x, z), z, ry, typeof half === 'number' ? -climb : 0);
+      if (o.end && i === n - 1) lastBoard(q, h, o.thick ?? 0.08, near, o.end, c, o.seed + i);
+      else board(q, h, o.thick ?? 0.08, near, far, c, o.seed + i);
     }
     const edge = (o.lids ?? []).map((t) => {
       const { x, z } = onLine(line, t),
@@ -429,13 +463,18 @@ export function createCuyBuilt(ctx: TownContext) {
       }
     }
   }
-  /** The forest's boardwalk, from the last board of the bridge to the plaza's kerb, its boards fanning round the bend, swelling before the pergola; the lamps light it. */
+  /** The forest's boardwalk, from the last board of the bridge to the plaza's kerb, whose curve its last board is cut to, its boards fanning round the bend, swelling before the pergola; the lamps light it. */
   function boardwalk(p: Pen) {
     const line = C.LOOP.selva,
       on = (t: number) => ((q) => C.boardwalk(q.x, q.z) < 0)(onLine(line, t));
-    let from = 0;
+    let [from, to] = [0, 1];
     while (!on(from)) from += 0.0005;
-    boards(p.lit(lampLight()), line, C.boardHalf, (_t, x, z) => groundAt(x, z) + C.FLOOR.boards, { pitch: 0.265, thick: 0.08, tones: ['#a27a55', '#af8660', '#96704c'], seed: 17, span: [from, 1], lids: Array.from({ length: 27 }, (_, k) => from + ((1 - from) * k) / 26), lip: -0.006 });
+    while (!on(to)) to -= 0.0005;
+    // (The kerb crosses the walk at a slant: the last board reaches past the middle's end by as much as it goes on at the nearer side, and the bed stops short of the farther.)
+    const L = C.lengthOf(line),
+      bed = to - 0.05 / L;
+    to += 0.1 / L;
+    boards(p.lit(lampLight()), line, C.boardHalf, (_t, x, z) => groundAt(x, z) + C.FLOOR.boards, { pitch: 0.265, thick: 0.08, tones: ['#a27a55', '#af8660', '#96704c'], seed: 17, span: [from, to], end: C.boardEnd, lids: Array.from({ length: 27 }, (_, k) => from + ((bed - from) * k) / 26), lip: -0.006 });
   }
 
   /* ---- walls people lean on, rails, seats ---- */

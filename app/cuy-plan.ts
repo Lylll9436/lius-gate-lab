@@ -455,9 +455,10 @@ export function bridgeDeck({ from, to, up }: (typeof BRIDGES.spans)[number], t: 
 }
 /**
  * Where the forest's boards lie (negative on them): the walk, from the east bridge's end, whose deck they go on from,
- * to a hand's breadth over the plaza's kerb.
+ * to the plaza's kerb, a hair over its outer edge (`boardEnd`): they are cut to its curve, and the kerb goes on unbroken.
  */
-export const boardwalk: Field = (x, z) => max(selvaWalk(x, z), -0.16 - plaza(x, z), (BRIDGES.spans[1].to - toPolar(x, z).phi) * BRIDGES.r);
+export const boardEnd: Field = (x, z) => -0.04 - paving(x, z);
+export const boardwalk: Field = (x, z) => max(selvaWalk(x, z), boardEnd(x, z), (BRIDGES.spans[1].to - toPolar(x, z).phi) * BRIDGES.r);
 /** Where the low wall round the cuys' day meadow stands, as a point on its ring sees it (positive there): it is open to the water, to the plaza, to the boardwalk and at the foot of their bridge. */
 export const meadowWall: Field = (x, z) => min(channels(x, z) - 0.34, plaza(x, z) - 0.12, selvaWalk(x, z) - 0.1, hypot(x - cuyBridge[0][0], z - cuyBridge[0][1]) - 0.85);
 
