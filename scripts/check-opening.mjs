@@ -285,7 +285,7 @@ globalThis.stand = {
     models.clear();
     for (const [id, model] of alone.models) models.set(id, model);
     animated.splice(0, Infinity, ...alone.animated);
-    return { ...town, later: town.later.map(({ id, build }) => ({ id, build: () => island(id, build) })) };
+    return { ...town, later: town.later.map((place) => ({ ...place, build: () => island(place.id, place.build) })) };
   },
   rehearse: (own, ...given) => (page.rehearse ?? own)(...given),
 };
