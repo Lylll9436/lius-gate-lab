@@ -3322,7 +3322,7 @@ export async function createCity(
   async function warmLighting() {
     const steps = (function* (): Steps {
       // (The islands come first: they are on their way to being seen.)
-      while (awaited.size > landed.size && !overdue) yield WAITING;
+      while (awaited.size > landed.size) yield WAITING;
       yield* lightings([scene]);
     })();
     await inSlices(steps, { pause: () => breathe(() => false), stop: () => disposed, spent: lend });
@@ -3527,7 +3527,8 @@ export async function createCity(
     if (!awaited.size || overdue) return false;
     waitTimer ||= window.setTimeout(() => {
       overdue = true;
-      release();
+      // (All in by now, the last may still fade in, and the calls are made after that: dissolve.)
+      if (awaited.size) release();
     }, ISLANDS_WAIT_MS);
     return true;
   }
@@ -3632,7 +3633,7 @@ export async function createCity(
       if (!m) return;
       exitInspection();
       inspect = m.root.clone(true);
-      // (A building on an island that came with this very frame is still hidden: followIslands.)
+      // (A building on an island that is only just coming in is still hidden: followIslands.)
       inspect.visible = true;
       inspectParts = pairMovingParts(m.root, inspect, movingParts);
       m.root.getWorldPosition(inspect.position);
