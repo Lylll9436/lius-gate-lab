@@ -237,7 +237,9 @@ export const LOOKOUTS = {
   /** Before the macaws' pergola, where the boards widen, and the bench there: on the outer half of the widening, along the walk, its face to the pergola, so the walk goes by behind it as wide as anywhere. */ pergola: { at: [7.62, 0.92] as XZ, bench: [8.0, 1.1] as XZ },
 };
 const half = WALK.half;
-export const costaWalk = union(0.5, stroke(LOOP.costa, half), disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r));
+/** The pool lookout's round: the walk's shell widens to it, the wall and the rail stand on it, the forecourt ends on it. */
+export const poolRound = disc(...LOOKOUTS.pool.at, LOOKOUTS.pool.r);
+export const costaWalk = union(0.5, stroke(LOOP.costa, half), poolRound);
 export const sierraWalk = stroke(LOOP.sierra, half);
 /** The boardwalk swells before the macaws' pergola: its half-width at a point of its line. */
 export const boardHalf = (x: number, z: number) => half + 0.42 * Math.exp(-((hypot(x - LOOKOUTS.pergola.at[0], z - LOOKOUTS.pergola.at[1]) / 0.95) ** 2));
@@ -247,10 +249,10 @@ export const plaza = disc(PLAZA.x, PLAZA.z, PLAZA.r);
 /* ---- the zoo's house ---- */
 export const HOUSE = { x: -4.5, z: 1.7, w: 4.2, d: 3.1 };
 export const house = box(HOUSE.x, HOUSE.z, HOUSE.w, HOUSE.d);
-/** Its front: paving before it that turns in one easy bend to the plaza, and ends square across the walk at the house's west corner. */
-const front = stroke([[-8, 3.84], [-4.4, 3.84], [-3.2, 3.73], [-2, 3.3], [-0.6, 2.5]], 0.6);
-/** Its forecourt: that, and the floor under its porch. */
-export const forecourt = union(0.3, (x, z) => max(front(x, z), -6.7 - x), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
+/** Its front: paving before it that turns in one easy bend to the plaza. */
+const front = stroke([[-7, 3.84], [-4.4, 3.84], [-3.2, 3.73], [-2, 3.3], [-0.6, 2.5]], 0.6);
+/** Its forecourt: that, up to the pool lookout's round, whose line its kerb carries on between flags and shell; and the floor under its porch. */
+export const forecourt = union(0.3, (x, z) => max(front(x, z), -0.1 - poolRound(x, z)), box(-1.85, 1.7, 1.3, 3.0, 0, 0.1));
 /** The hub's stone floor: the plaza, the forecourt and the arrival, one outline with soft corners. */
 export const paving = union(0.8, plaza, forecourt, arrival);
 

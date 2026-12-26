@@ -723,11 +723,14 @@ export function createCuyLand(ctx: TownContext) {
         const d = full > 0 ? min(full, room * (1 - k * 0.16)) : full,
           x = p.x + p.nx * d,
           z = p.z + p.nz * d,
-          h = under(x, z, C.poolShore(d, C.dome(x, z)) - (k ? 0 : 0.005)),
+          // (It comes up to the desert as that is laid: lower along the forecourt's kerb, and turned to it.)
+          top = earth(x, z),
+          h = under(x, z, C.poolShore(d, top) - (k ? 0 : 0.005)),
           e = 0.05,
-          rise = d > 0 ? (C.poolShore(d + e, C.dome(x, z)) - C.poolShore(d - e, C.dome(x, z))) / (2 * e) : d > -0.2 ? 0.4 : 0,
+          rise = d > 0 ? (C.poolShore(d + e, top) - C.poolShore(d - e, top)) / (2 * e) : d > -0.2 ? 0.4 : 0,
+          [gx, gz] = d > 0.7 && C.paving(x, z) < 0.3 ? [(earth(x + e, z) - top) / e, (earth(x, z + e) - top) / e] : [0, 0],
           tone = d > 0.5 ? desertTone(x, z) : d > 0 ? mix(mix(wet, damp, step(d, 0.05, 0.3)), desertTone(x, z), step(d, 0.3, 0.75)) : poolTone(d);
-        return sand.at(x, h, z, -p.nx * rise, 1, -p.nz * rise, tone, 1, d > 0 ? max(0, 2.89 - 1.6 * d) : 3);
+        return sand.at(x, h, z, -p.nx * rise - gx, 1, -p.nz * rise - gz, tone, 1, d > 0 ? max(0, 2.89 - 1.6 * d) : 3);
       });
     });
     sand.skin(rows);
@@ -1023,6 +1026,35 @@ export function createCuyLand(ctx: TownContext) {
       }),
     );
   }
+  /**
+   * A kerb's line, its sharp corners mitred: the stops whose inner end lies nearer to the line past the corner than to
+   * their own go (the band would fold there and its ends stick out), and one stands at the corner, its inner end where
+   * the two inner lines meet.
+   */
+  const mitred = (line: Stop[], wide: number): Stop[] => {
+    const folds = line.map((p, i) => line.some((q, j) => abs(j - i) < 16 && hypot(q.x - p.x + p.nx * wide, q.z - p.z + p.nz * wide) < wide - 0.004)),
+      out: Stop[] = [];
+    for (let i = 0; i < line.length; i++) {
+      if (!folds[i]) {
+        out.push(line[i]);
+        continue;
+      }
+      const from = i;
+      while (folds[i + 1]) i++;
+      const [a, b] = [line[from - 1], line[i + 1]],
+        /** Where the two lines meet, `off` in from the edge. */
+        meet = (off: number): XZ => {
+          const [ax, az] = [a.x - a.nx * off, a.z - a.nz * off],
+            s = ((b.x - b.nx * off - ax) * b.nx + (b.z - b.nz * off - az) * b.nz) / (a.nx * b.nz - a.nz * b.nx);
+          return [ax - a.nz * s, az + a.nx * s];
+        },
+        [x, z] = meet(0),
+        [u, v] = meet(wide),
+        tip = line.slice(from, i + 1).reduce((p, q) => (hypot(q.x - x, q.z - z) < hypot(p.x - x, p.z - z) ? q : p));
+      out.push({ x: tip.x, z: tip.z, nx: (tip.x - u) / wide, nz: (tip.z - v) / wide });
+    }
+    return out;
+  };
   /** A walk's stops up to a bridge: the last of them on the land. */
   const toBridge = (line: Stop[]) => line.filter((p) => C.channels(p.x, p.z) > 0.3);
   /** A corner of a walk's last stop, on along it to the wall of the bank (whose coping lies over its end, whatever its angle). */
@@ -1038,6 +1070,8 @@ export function createCuyLand(ctx: TownContext) {
     }
     return { ...q, x, z };
   };
+  /** The Costa's walk as its shell lies: to the forecourt the lookout's round alone. (The fillet between the two would come out past the forecourt's kerb there.) */
+  const shellEdge: Field = (x, z) => (x > C.LOOKOUTS.pool.at[0] && z > C.LOOKOUTS.pool.at[1] ? C.poolRound : C.costaWalk)(x, z);
   function* walks(stone: Sheet, paving: Sheet, sand: Sheet): Steps {
     /* the hub's stone floor: the plaza, the forecourt and the arrival, in one kerb */
     const F = C.FLOOR,
@@ -1046,12 +1080,13 @@ export function createCuyLand(ctx: TownContext) {
       fine = { stride: 0.75, bend: 0.13, stop: (x: number, z: number) => ahead(x, z) > end },
       edge = follow(C.paving, C.onAxis(end, C.WALK.main), { way: -1, ...fine }),
       round = ahead(edge[1].x, edge[1].z) < end ? edge : follow(C.paving, C.onAxis(end, C.WALK.main), { way: 1, ...fine }),
+      wide = 0.1,
+      outline = mitred(round, wide),
       // (Its last lengths are straight, but the ground turns down to the jetty there: two stops more in each.)
-      line = round.flatMap((p, i) => {
-        const q = round[i + 1];
+      line = outline.flatMap((p, i) => {
+        const q = outline[i + 1];
         return q && min(ahead(p.x, p.z), ahead(q.x, q.z)) > 5.9 ? [0, 0.6, 0.85].map((f) => (ahead(p.x, p.z) < ahead(q.x, q.z) ? f : f && 1 - (f === 0.6 ? 0.85 : 0.6))).map((f): Stop => ({ x: p.x + (q.x - p.x) * f, z: p.z + (q.z - p.z) * f, nx: p.nx + (q.nx - p.nx) * f, nz: p.nz + (q.nz - p.nz) * f })) : [p];
-      }),
-      wide = 0.1;
+      });
     kerb(stone, line, level, wide, rgb(L.kerb), 0.14);
     yield;
     const flat = 5.0,
@@ -1084,7 +1119,7 @@ export function createCuyLand(ctx: TownContext) {
       reach = (p: Stop, side: 1 | -1) => {
         let d = C.WALK.half - 0.02;
         for (let k = 0; k < 10; k++) {
-          const f = C.costaWalk(p.x + p.nx * side * d, p.z + p.nz * side * d);
+          const f = shellEdge(p.x + p.nx * side * d, p.z + p.nz * side * d);
           if (f > -0.006) break;
           d -= f;
         }
@@ -1258,7 +1293,13 @@ export function createCuyLand(ctx: TownContext) {
     // The lookout's: a low round wall on the walk's own edge where it stands over the pool's beach, from the forecourt's kerb to the boulder that ends it.
     const [ax, az] = C.LOOKOUTS.pool.at,
       over = (x: number, z: number) => C.dome(x, z) - C.poolShore(C.pool(x, z), C.dome(x, z)),
-      round = followBoth((x, z) => C.costaWalk(x, z) - 0.02, [ax, az + C.LOOKOUTS.pool.r], { stride: 0.12, stop: (x, z) => C.paving(x, z) < 0.03 || (x < ax - 0.9 && over(x, z) < 0.12) }).filter((p) => C.paving(p.x, p.z) > 0.01);
+      edge: Field = (x, z) => shellEdge(x, z) - 0.02,
+      round = followBoth(edge, [ax, az + C.LOOKOUTS.pool.r], { stride: 0.12, stop: (x, z) => C.paving(x, z) < -0.015 || (x < ax - 0.9 && over(x, z) < 0.12) }),
+      // (Its last stone ends on the forecourt's kerb, over its corner: the kerb goes on in the wall's own round.)
+      [last, before] = round,
+      [out, on] = [C.paving(before.x, before.z), C.paving(last.x, last.z)],
+      f = (out + 0.015) / (out - on);
+    round[0] = edgeAt(edge, before.x + (last.x - before.x) * f, before.z + (last.z - before.z) * f);
     fitted(stone, round, { top: (p) => C.dome(p.x, p.z) + 0.045, foot: (p) => C.poolShore(C.pool(p.x + p.nx * 0.1, p.z + p.nz * 0.1), C.dome(p.x, p.z)), cope: 0.12, course: 0.16, pitch: 0.4, back: 0.14, seed: 29, tones: L.warm });
   }
   // Two kinds of rock come up on the island, and each lies one way, falling to its own sea: the Sierra's grey one and the Costa's warm one.

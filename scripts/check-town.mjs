@@ -12843,6 +12843,26 @@ let cuyReport = '';
     assert(Object.values(floors).every((f) => f.n > 500), `A floor of the cuy island's was hardly looked at: ${Object.entries(floors).map(([n, f]) => `${n} ${f.n}`).join(', ')}.`);
     assert.equal(wrong.length, 0, `Something other than their floors lies on the cuy island's walks, or the floors lie off the ground, at ${wrong.length} cells: ${wrong.slice(0, 4).join('; ')}.`);
     assert(kindAt(4, 5.2) === 'grass' && kindAt(-4, 6.2) === 'sand' && kindAt(...C.polar(0.2, 10)) === 'grass', 'The floors\' rule cannot tell the ground from a floor.');
+    // The pool's lookout is one round: stone all along its rim, the wall's coping and then the forecourt's kerb in one
+    // line, from the rock at the wall's end to the house's foot, crushed shell inside it and the forecourt's flags behind
+    // the kerb. (The forecourt ran in square, a corner in the shell, and the wall's last stone lay loose on the sand.)
+    {
+      const [ax, az] = C.LOOKOUTS.pool.at,
+        look = new T.Raycaster(),
+        at = (a, r) => {
+          const [x, z] = [ax + r * Math.sin(a), az + r * Math.cos(a)];
+          look.set(new T.Vector3(x + P.x, 6, z + P.z), new T.Vector3(0, -1, 0));
+          const hit = look.intersectObject(land, true).find((h) => h.object !== tide);
+          return { kind: hit.object.castShadow ? 'built' : hit.object.material.userData.surfaceKind, up: hit.point.y - C.dome(x, z) };
+        };
+      let bare = 0;
+      for (let a = -1.45; a < 2.25; a += 0.02) {
+        const rim = at(a, 0.95);
+        bare = ['stone', 'built'].includes(rim.kind) && rim.up > 0.025 ? 0 : bare + 1;
+        assert(bare < 3, `The rim of the pool's lookout is broken at ${a.toFixed(2)} round it (${rim.kind}, ${rim.up.toFixed(3)} up).`);
+        if (a > 1.25 && a < 2.1) assert(at(a, 0.84).kind === 'sand' && at(a, 1.06).kind === 'paving', `The forecourt does not end on the lookout's round: ${at(a, 0.84).kind} inside its rim and ${at(a, 1.06).kind} outside it at ${a.toFixed(2)}.`);
+      }
+    }
     cuyReport += `, its walks 1 in ${(1 / worst).toFixed(1)} at the steepest`;
   }
 
