@@ -109,13 +109,18 @@ class Sheet {
   readonly col: number[] = [];
   readonly uv: number[] = [];
   readonly idx: number[] = [];
+  /** The way a paving's flags lie from here on, if not by the compass: a point's place across and along them. */
+  flags: ((x: number, z: number) => XZ) | null = null;
   /** A corner, looking along (nx, ny, nz), `k` times as light as its colour. */
   at(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: RGB, k = 1, width = 0) {
     const l = sqrt(nx * nx + ny * ny + nz * nz) || 1;
     this.pos.push(x, y, z);
     this.nor.push(nx / l, ny / l, nz / l);
     this.col.push(c[0] * k, c[1] * k, c[2] * k);
-    this.uv.push(width, 0);
+    if (this.flags) {
+      const [u, v] = this.flags(x, z);
+      this.uv.push(u - 1000, v); // (city-materials' PAVING reads it so)
+    } else this.uv.push(width, 0);
     return this.pos.length / 3 - 1;
   }
   /** A face between three corners, which looks the way they do whichever way round they are given (none where they lie on a line). */
@@ -1089,10 +1094,31 @@ export function createCuyLand(ctx: TownContext) {
       });
     kerb(stone, line, level, wide, rgb(L.kerb), 0.14);
     yield;
+    // Its flags lie by the gate's axis down the path and inside the ring, and by the house's walls before the house: the
+    // ring lies over the seam, and the path's flags meet the forecourt's where the stone between ring and kerb is narrowest.
     const flat = 5.0,
       half = C.WALK.main - wide + 0.02,
-      body: XZ[] = line.map((p): XZ => [p.x - p.nx * (wide - 0.02), p.z - p.nz * (wide - 0.02)]).filter(([x, z]) => ahead(x, z) < flat);
-    paving.floor([...body, ...[C.onAxis(flat, -half), C.onAxis(flat, half)].sort((a, b) => hypot(a[0] - body[body.length - 1][0], a[1] - body[body.length - 1][1]) - hypot(b[0] - body[body.length - 1][0], b[1] - body[body.length - 1][1]))], () => C.PLAZA.y + F.flags, rgb(L.plaza));
+      throat = 0.56,
+      off = ([x, z]: XZ) => Math.atan2(axisSide(x, z), ahead(x, z)),
+      arc = (from: number, to: number, n: number) => Array.from({ length: n + 1 }, (_, i): XZ => C.onAxis(2 * cos(from + ((to - from) * i) / n), 2 * sin(from + ((to - from) * i) / n))),
+      body = line.map((p): XZ => [p.x - p.nx * (wide - 0.02), p.z - p.nz * (wide - 0.02)]).filter(([x, z]) => ahead(x, z) < flat),
+      side = body.length && off(body[0]) > 0 ? 1 : -1,
+      [out, back] = [body.findIndex((p) => abs(off(p)) > throat), body.findLastIndex((p) => abs(off(p)) > throat) + 1],
+      cut = (i: number, b: number): XZ => {
+        const [p, q] = [body[i - 1], body[i]],
+          f = (b - off(p)) / (off(q) - off(p));
+        return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+      },
+      [first, last] = [cut(out, side * throat), cut(back, -side * throat)],
+      [mouth, rest] = [arc(side * throat, -side * throat, 5), arc(-side * throat, side * (throat - 2 * PI), 22)],
+      laid = (outline: XZ[]) => paving.floor(outline, () => C.PLAZA.y + F.flags, rgb(L.plaza)),
+      byGate = (s: number, t: number) => (x: number, z: number): XZ => [axisSide(x, z) - s, ahead(x, z) - t];
+    laid([first, ...body.slice(out, back), last, ...rest]);
+    // (About the plaza's middle a course's middle flag; down the path joints a quarter flag off the axis, by turns to either side, and a whole course at the jetty.)
+    paving.flags = byGate(-0.45, -0.45);
+    laid([...mouth, ...rest.slice(1, -1)]);
+    paving.flags = byGate(0.225, end - 6.3);
+    laid([C.onAxis(flat, side * half), ...body.slice(0, out), first, ...mouth, last, ...body.slice(back), C.onAxis(flat, -side * half)]);
     paving.skin(
       [flat - 0.02, 5.4, 5.8, 6.2, 6.6, 6.9, end, end + 0.06].map((t) =>
         [-half, half].map((side) => {

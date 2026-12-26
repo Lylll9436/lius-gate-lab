@@ -12863,6 +12863,34 @@ let cuyReport = '';
         if (a > 1.25 && a < 2.1) assert(at(a, 0.84).kind === 'sand' && at(a, 1.06).kind === 'paving', `The forecourt does not end on the lookout's round: ${at(a, 0.84).kind} inside its rim and ${at(a, 1.06).kind} outside it at ${a.toFixed(2)}.`);
       }
     }
+    // Its flags lie square to what they lead to: inside the plaza's ring and down the gate's path by the gate's axis, as
+    // the inlay does (a uv of their own, which the paving's shader reads), before the house by the compass, as its walls
+    // stand. The seam lies under the ring. (All lay by the compass, and every course met the path's kerbs aslant.)
+    {
+      let mesh;
+      land.traverse((o) => o.isMesh && o.material.userData.surfaceKind === 'paving' && (mesh = o));
+      const { position, uv } = mesh.geometry.attributes,
+        index = mesh.geometry.index,
+        laid = { gate: 0, house: 0 },
+        v = new T.Vector3();
+      for (let i = 0; i < index.count; i += 3) {
+        const corners = [0, 1, 2].map((k) => {
+            const j = index.getX(i + k),
+              { x, z } = v.fromBufferAttribute(position, j).applyMatrix4(mesh.matrixWorld);
+            return { s: (x - P.x - C.PLAZA.x) * Math.cos(C.AXIS) - (z - P.z - C.PLAZA.z) * Math.sin(C.AXIS), t: (x - P.x - C.PLAZA.x) * Math.sin(C.AXIS) + (z - P.z - C.PLAZA.z) * Math.cos(C.AXIS), u: uv.getX(j), v: uv.getY(j) };
+          }),
+          [s, t] = ['s', 't'].map((k) => (corners[0][k] + corners[1][k] + corners[2][k]) / 3),
+          [r, off] = [Math.hypot(s, t), Math.abs(Math.atan2(s, t))],
+          of = r < 1.9 || (r > 2.1 && off < 0.5) ? 'gate' : r > 2.1 && off > 0.62 ? 'house' : null;
+        if (!of) continue;
+        laid[of]++;
+        const [a, ...others] = corners;
+        if (of === 'gate') assert(corners.every((c) => c.u < -500) && others.every((c) => Math.hypot(c.u - a.u - c.s + a.s, c.v - a.v - c.t + a.t) < 2e-3), `The flags ${r < 2 ? 'inside the plaza\'s ring' : 'on the gate\'s path'} do not lie by the gate's axis (${s.toFixed(1)} across, ${t.toFixed(1)} along).`);
+        else assert(corners.every((c) => c.u === 0), `The forecourt's flags do not lie by the house's walls (${s.toFixed(1)} across the gate's axis, ${t.toFixed(1)} along it).`);
+      }
+      assert(laid.gate > 40 && laid.house > 60, `The zoo's flags were hardly looked at: ${laid.gate} and ${laid.house}.`);
+      assert(patchedShader(mesh.material).fragmentShader.includes('vGroundUV.x<-500.?'), 'The paving does not read a floor\'s own way of laying its flags.');
+    }
     cuyReport += `, its walks 1 in ${(1 / worst).toFixed(1)} at the steepest`;
   }
 
