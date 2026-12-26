@@ -14705,6 +14705,29 @@ let filipReport = '';
     filipReport += '; under reduced motion with Play he goes about his day';
   }
 }
+/* ---------------- what a frame costs ---------------- */
+let frameReport;
+{
+  // Every moving part of the town moved on by the longest day there is among them (the keeper's, under 180 s),
+  // sixty times a second, as the frame loop does it: a frame's updates in the mean, at the limits' pace. All of
+  // them take about 0.06 ms. (The scene lowers its own picture where frames run long, so an update gone slow
+  // would only show as a plainer town on a slower machine.)
+  const { animationFrame } = await load('town-shared'),
+    frames = 180 * 60,
+    { paced } = timeBuild(
+      () => model.animated,
+      (entries) => {
+        for (let n = 0; n < frames; n++) {
+          const now = animationFrame(false, false, 1 / 60);
+          for (const e of entries) e.update(n / 60, 0.5, 0, now);
+        }
+      },
+    ),
+    each = paced / frames;
+  assert(each <= 0.25, `A frame's updates take ${each.toFixed(3)} ms in the mean at the limits' pace: 0.25 at the most (${model.animated.length} moving parts).`);
+  for (const e of model.animated) e.update(0, 0, 0);
+  frameReport = `${model.animated.length} moving parts updated in ${each.toFixed(3)} ms a frame`;
+}
 console.log(
-  `Town checks passed: ${buildings.length} sites (8 on the island, the airport on its own island off the north shore, with its road, causeway, Departures Hall, hangar and a plane on its stand, the sky island off the north-west headland: ${skyReport}, ${tropicReport}, and ${cuyReport}; and ${filipReport}), ${districts.length} plan districts above the paving around their places, ${trees.length} trees off the streets, a boat that stays afloat, ${meshes} meshes / ${Math.round(triangles)} triangles built in ${Math.round(ms)} ms (or in ${phaseNames.length + 1} phases of at most ${Math.round(longestPhase)} ms, ${stepReport}), one shell per building with a fitted close-up, clickable buildings that answer for what the pointer is on, open sea, a lighthouse beam that stays over it, windows lit pane by pane that go out one at a time through the night, a balloon out over the shore, traffic signals in the UK sequence that the tram and the cyclist stop for at red and go on at green, trees that keep the season and a low golden-hour sun.`,
+  `Town checks passed: ${buildings.length} sites (8 on the island, the airport on its own island off the north shore, with its road, causeway, Departures Hall, hangar and a plane on its stand, the sky island off the north-west headland: ${skyReport}, ${tropicReport}, and ${cuyReport}; and ${filipReport}), ${districts.length} plan districts above the paving around their places, ${trees.length} trees off the streets, a boat that stays afloat, ${meshes} meshes / ${Math.round(triangles)} triangles built in ${Math.round(ms)} ms (or in ${phaseNames.length + 1} phases of at most ${Math.round(longestPhase)} ms, ${stepReport}), ${frameReport}, one shell per building with a fitted close-up, clickable buildings that answer for what the pointer is on, open sea, a lighthouse beam that stays over it, windows lit pane by pane that go out one at a time through the night, a balloon out over the shore, traffic signals in the UK sequence that the tram and the cyclist stop for at red and go on at green, trees that keep the season and a low golden-hour sun.`,
 );

@@ -469,6 +469,8 @@ export const KEEPER = {
   feed: { at: [3.55, -1.05] as XZ, ry: 0.12 },
   bass: { at: polar(0.29, 8.42) as XZ, ry: inward(0.29) },
 };
+/** How long he and the animals take to settle when the town is held (Pause), and under reduced motion (seconds). One for all of them: each clock falls behind by its own at every Pause, and with two the cuys would drift from their keeper. */
+export const ZOO_HOLD = { settle: 0.8, reduced: 0.15 };
 
 /* ---- the lamps ---- */
 /** Low, five: before the gate, at the forecourt, at the Costa's turn, by the bench on the crest, and on the grass between the forest's boards and the cuys' day meadow. */

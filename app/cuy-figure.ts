@@ -1079,11 +1079,9 @@ export const MATIAS_DAY: { readonly feed: [number, number]; readonly film: [numb
 /* ------------------------------------------------------------------ */
 /* On the island                                                        */
 /* ------------------------------------------------------------------ */
-/** Held (Pause; reduced motion) he settles into his day's still pose over `settle` seconds of the frame's own time (`reduced` under reduced motion, nearly a cut), and comes back as smoothly. */
-const MATIAS_HOLD = { settle: 0.8, reduced: 0.15 };
-/** His update for the town's animated list (figure-rig's clock): his day posed, his root on the floor, his bass on its bench or in his hands. */
+/** His update for the town's animated list (figure-rig's clock): his day posed, his root on the floor, his bass on its bench or in his hands. Held, he settles into his day's still pose in the zoo's own time (cuy-plan's ZOO_HOLD: the frame's seconds), and comes back as smoothly. */
 function matiasClock(him: MatiasFigure, plan: MatiasPlan) {
-  const H = MATIAS_HOLD,
+  const H = C.ZOO_HOLD,
     { places } = plan,
     { root, props } = him;
   return figureClock<MatiasMoment>({

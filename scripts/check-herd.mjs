@@ -54,9 +54,9 @@ const { abs, cos, hypot, max, min, sin } = Math,
   f3 = (v) => v.toFixed(3),
   v = new T.Vector3(),
   said = [],
-  /** The most of a measure, and where: note(most, 'turn', value, 'cuy 3 at 12 s'). */
+  /** The most of a measure, and where: note(most, 'turn', value, 'cuy 3 at 12 s'). (A NaN is the most there is, and stays: no number after it may cover it.) */
   note = (most, key, value, at) => {
-    if (!(value <= (most[key]?.[0] ?? -Infinity))) most[key] = [value, at];
+    if (!Number.isNaN(most[key]?.[0]) && !(value <= (most[key]?.[0] ?? -Infinity))) most[key] = [value, at];
   },
   told = (most, key) => (most[key] ? `${f3(most[key][0])} (${most[key][1]})` : 'none'),
   /** How far two moments of a cuy are apart, in all their numbers. */
@@ -244,7 +244,8 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
   for (let k = 1; k < 8; k++) assert(past[0][k] - past[0][k - 1] > 0.7 && past[1][k - 1] - past[1][k] > 0.7, `On ${of} cuys ${k - 1} and ${k} are not one behind the other on the bridge.`);
   // How they move.
   for (let k = 0; k < 8; k++) {
-    let was = D.day(k, from - frame);
+    let was = D.day(k, from - frame),
+      stood = null;
     for (let n = 0; n <= Math.ceil(P / frame); n++) {
       const t = n * frame,
         now = D.day(k, from + t),
@@ -258,6 +259,12 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
           s = [sin(now.heading), cos(now.heading)];
         note(most, 'reach', hypot(now.feet[f * 3] - now.x - x * s[1] - z * s[0], now.feet[f * 3 + 2] - now.z + x * s[0] - z * s[1]) / sizes[k], at);
       }
+      // (Where it stays, a paw stays where it was put down.)
+      if (act?.kind !== 'stay') stood = null;
+      else {
+        if (stood?.act !== act) stood = { act, feet: now.feet };
+        for (const i of [0, 3, 6, 9]) note(most, 'glide', hypot(...[0, 1, 2].map((c) => now.feet[i + c] - stood.feet[i + c])), at);
+      }
       // (Down: not moving just before, or just after: one two take over from the other two in no time.)
       if (act?.kind === 'go' && n % 3 === 0) {
         const down = max(...[-1e-4, 1e-4].map((d) => D.day(k, from + t + d).feet).map((feet) => [0, 3, 6, 9].filter((i) => hypot(feet[i] - now.feet[i], feet[i + 1] - now.feet[i + 1], feet[i + 2] - now.feet[i + 2]) < 1e-9).length));
@@ -270,6 +277,7 @@ for (const [of, day] of [['the keeper’s day', times], ['a shorter day', shorte
   assert(most.turn[0] <= 4.5, `On ${of} ${most.turn[1]} turns ${f3(most.turn[0])} radians a second.`);
   assert(most.jump[0] <= 0.1 && most.hop[0] <= 0.15, `On ${of} a body jumps: ${told(most, 'jump')}, in a hop ${told(most, 'hop')}.`);
   assert(most.reach[0] <= 0.115, `On ${of} a paw is ${f3(most.reach[0])} from its place under its body: ${most.reach[1]}.`);
+  assert(most.glide[0] <= 0.002, `On ${of} a cuy glides about where it stays: a paw goes ${told(most, 'glide')}.`);
   assert(-least.down[0] >= 2, `On ${of} ${least.down[1]} has ${-least.down[0]} paws down on its way.`);
   // None in another's place.
   const close = { herd: [Infinity], stay: [Infinity] };
@@ -673,7 +681,25 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
     assert(rested <= (cut ? 10 : 49), `${where}${cut ? ' under reduced motion' : ''} is still moving ${rested} frames in.`);
     said.push(cut ? `within ${(rested / 60).toFixed(2)} s under reduced motion` : `held at ${moments} moments they are at rest within ${(rested / 60).toFixed(2)} s`);
   }
-  for (const e of entries) e.update(from, 0, 0);
+  // And however often the town is held they stay in step with their keeper: each clock falls behind by its own settling at every Pause.
+  const his = model.animated.find((e) => e.object.name === 'matias'),
+    k = D.acts.findIndex((acts) => acts.at(-1).kind === 'go'),
+    at = from + D.acts[k].at(-1).t0 + 3,
+    behind = [his, entries[k]].map(({ object, update }) => {
+      // Its way with no Pause, and where on it it is after ten.
+      const way = Array.from({ length: 900 }, (_, n) => (update(at + n * frame, 0, 0), object.position.clone()));
+      let n = 0;
+      update(at, 0, 0);
+      for (let pause = 0; pause < 10; pause++) {
+        for (let held = 0; held < 60; held++) update(at + n * frame, 0, 0, animationFrame(true, false, frame));
+        for (let go = 0; go < 60; go++) update(at + ++n * frame, 0, 0, animationFrame(false, false, frame));
+      }
+      const far = way.map((p) => p.distanceTo(object.position));
+      return (n - far.indexOf(min(...far))) * frame;
+    });
+  assert(behind.every((s) => s > 1) && abs(behind[0] - behind[1]) < 0.04, `After ten Pauses the cuys are ${f3(behind[1])} s behind and their keeper ${f3(behind[0])} (cuy-plan's ZOO_HOLD is for both).`);
+  said.push(`after ten Pauses still in step with their keeper (${f3(abs(behind[0] - behind[1]))} s)`);
+  for (const e of [...entries, his]) e.update(from, 0, 0);
 }
 
 /* ---- the four that stay, and move a little by themselves ---- */

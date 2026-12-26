@@ -555,8 +555,6 @@ function blendCuy(a: CuyMoment, b: CuyMoment, e: number): CuyMoment {
 /* ------------------------------------------------------------------ */
 /* On the island                                                        */
 /* ------------------------------------------------------------------ */
-/** Held (Pause; reduced motion) they settle as the figures do, in the same time as their keeper, so that they are never out of step with him. */
-const HERD_HOLD = { settle: 0.8, reduced: 0.15 };
 /** Turns by a step of a look-about: new every `every` seconds, taken over the last `over` of them, from -1 to 1; and how far through the turn it is. */
 function looks(t: number, every: number, over: number, seed: number) {
   const i = floor(t / every),
@@ -578,7 +576,7 @@ function cuyClock(day: HerdDay, k: number, root: T.Group, legs: CuyLeg[], size: 
     day: (t) => day.day(k, t),
     still: (t) => day.still(k, t),
     blend: blendCuy,
-    settle: (_live, cut) => (cut ? HERD_HOLD.reduced : HERD_HOLD.settle),
+    settle: (_live, cut) => (cut ? C.ZOO_HOLD.reduced : C.ZOO_HOLD.settle),
     pose: (m) => {
       root.position.set(m.x, m.y, m.z);
       root.rotation.set(m.pitch, m.heading, m.roll, 'YXZ');
@@ -638,7 +636,7 @@ function* placeHerdSteps(ctx: { animated: TownContext['animated'] }, zoo: Zoo, p
 /** Something small an animal that stays does by itself: `pose` at a time of its own, which stops while the town is held. */
 function idles(ctx: { animated: TownContext['animated'] }, object: T.Object3D, pose: (t: number) => void) {
   object.userData.keepSeparate = true;
-  const update = figureClock<number>({ day: (t) => t, still: (t) => t, blend: (a) => a, settle: () => HERD_HOLD.reduced, pose });
+  const update = figureClock<number>({ day: (t) => t, still: (t) => t, blend: (a) => a, settle: () => C.ZOO_HOLD.reduced, pose });
   update(0);
   ctx.animated.push({ object, update });
 }

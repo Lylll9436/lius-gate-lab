@@ -533,6 +533,26 @@ const soles = joints.knees.map((knee) => {
   said.push(`his ways ${Number.isFinite(least) ? f3(least) : '0.27 or more'} from what stands by them, and all of him ${Number.isFinite(all) ? f3(all) : '0.06 or more'} from everything`);
 }
 
+/* ---- his hand on the greens and on the camera's stick ---- */
+{
+  // (An arm that cannot reach what it goes to stops short of it, its elbow never straight: so the hand itself is measured, from when it has closed on each to when it lets go.)
+  const palms = Object.fromEntries(['greens', 'camera'].map((prop) => [prop, new T.Vector3(...L.palmOf(L.MATIAS_HOLDS[prop]))])),
+    most = { greens: 0, camera: 0 };
+  for (let t = 0; t < P; t += 0.05) {
+    const day = D.day(t),
+      held = [...(day.greens > 0.35 ? ['greens'] : []), ...(day.film > 0.66 ? ['camera'] : [])];
+    if (!held.length) continue;
+    entry.update(t, 0, 0);
+    parent.updateMatrixWorld(true);
+    for (const prop of held) {
+      const off = props[prop].worldToLocal(R.figureHand(joints, 0).applyMatrix4(him.matrixWorld)).distanceTo(palms[prop]);
+      assert(off < 2e-3, `At ${f3(t)} s (${day.station}) Matias's hand is ${f3(off)} off the ${prop}.`);
+      most[prop] = Math.max(most[prop], off);
+    }
+  }
+  said.push(`his hand on the greens and on the camera's stick (${f3(Math.max(most.greens, most.camera))} off them)`);
+}
+
 /* ---- his hands on what he plays ---- */
 {
   const N = L.MATIAS_HOLDS.neck,
