@@ -399,7 +399,8 @@ const fixture = async (name) => JSON.parse(await fs.readFile(path.join(root, 'sc
  * Each neighbour's fixture, in their order, with the place whose file shows them and the facts of it:
  * their group's website and their own pages (the sources' own addresses), their group's names, their
  * place in it (`lead`, as its site states it), the one tie the sources state (`tied`, of the connection
- * line; `tie` says it in words) and, where they are settled, their role (one of `roles`) and affiliation.
+ * line; `tie` says it in words) and, where they are settled, their role (one of `roles`), affiliation and
+ * how their Background ends (`background`).
  */
 const neighbourFixtures = [
   {
@@ -458,14 +459,17 @@ const neighbourFixtures = [
         zh: '新加坡管理大学 · College of Integrative Studies',
       },
       lead: { en: 'CUY Lab was established by Matias Quintana, who directs it.', zh: 'CUY Lab 由 Matias Quintana 创立并领导。' },
-      tie: 'UAL’s people page lists both him and Pengyuan Liu (among its alumni) as Research Fellows, and that he gave a presentation at Glasgow in February 2026, and no work of the two together',
+      tie: 'UAL’s people page lists him as a Research Fellow, and Pengyuan Liu among its alumni, in one sentence, and no work of the two together',
+      // (One sentence, as the others’: with the talk in it, and Research Fellow said twice, it was two to
+      // four times as long, and his card the tallest of the three.)
       tied: ({ en, zh }) =>
-        ['UAL’s people page', 'Matias', 'Pengyuan Liu', 'alumni', 'February 2026', 'University of Glasgow'].every((w) => en.includes(w)) &&
-        en.match(/Research Fellow\b/g)?.length === 2 &&
-        ['UAL 官网的人员页', 'Matias', '刘鹏远', 'Alumni', '2026 年 2 月', '格拉斯哥大学'].every((w) => zh.includes(w)) &&
-        zh.match(/Research Fellow\b/g)?.length === 2 &&
+        ['UAL’s people page', 'him as a Research Fellow', 'Pengyuan Liu', 'alumni'].every((w) => en.includes(w)) &&
+        ['UAL 官网的人员页', '他是 Research Fellow', '刘鹏远', 'Alumni'].every((w) => zh.includes(w)) &&
+        [en, zh].every((t) => t.match(/[.。]/g).length === 1 && t.match(/Research Fellow/g).length === 1) &&
         !/collaborat|co-?author|\bjoint|\btogether\b/i.test(en) &&
         !/合作|合著|共同|一起/.test(zh),
+      // What else has brought him to Glasgow: said once, in his own story.
+      background: { en: 'In February 2026 he gave a presentation at the University of Glasgow.', zh: '2026 年 2 月，他在格拉斯哥大学做过报告。' },
     },
   },
 ];
@@ -497,10 +501,10 @@ for (const { n, file, place } of neighbourFixtures) {
 // Chinese name, so theirs stays in Latin script in the Chinese copy, and each group keeps its own
 // name. The one tie the sources state, and nothing stronger: Pengyuan Liu is listed as an Associate
 // of UIA, and among UAL's alumni as a Research Fellow; Matias Quintana is on that same page as a
-// Research Fellow, and gave a presentation at Glasgow; the connection lines say so. That nothing
-// stronger is said, that their names and their groups' are never written in Chinese characters, and
-// that Liu’s Gate is never called a lab or a group are checked in every sentence of their copy,
-// whatever its field (the copy scan, below).
+// Research Fellow; the connection lines say so. (That he gave a presentation at Glasgow is the last
+// sentence of his Background.) That nothing stronger is said, that their names and their groups' are
+// never written in Chinese characters, and that Liu’s Gate is never called a lab or a group are
+// checked in every sentence of their copy, whatever its field (the copy scan, below).
 /** What of a neighbour's facts a record gets wrong, each in words of its own; `which` names the record's file. */
 const factFaults = (it, facts, which) => {
   const [name] = facts.names,
@@ -515,6 +519,10 @@ const factFaults = (it, facts, which) => {
     [!facts.roles || facts.roles.some((role) => same(it.role, role)), it.id + '’s role (' + which + ') is not ' + facts.roles?.map((role) => role.en).join(' or ') + '.'],
     [!facts.affiliation || same(it.affiliation, facts.affiliation), it.id + '’s affiliation (' + which + ') is not ' + facts.affiliation?.en + '.'],
     [facts.tied(it.group.connection), 'The tie to ' + name + ' (' + which + ') is that ' + facts.tie + '.'],
+    [
+      !facts.background || ['en', 'zh'].every((locale) => it.sections[0].body[locale].endsWith(facts.background[locale])),
+      it.id + '’s Background (' + which + ') does not end: ' + facts.background?.en,
+    ],
     [same(it.group.lead, facts.lead), it.id + '’s place in ' + name + ' (' + which + ') is not as its site states it: ' + facts.lead.en],
   ]
     .filter(([ok]) => !ok)
@@ -536,7 +544,10 @@ for (const [why, i, edit, fault] of [
   ['a role he does not hold', 2, (n) => (n.role = { en: 'PROFESSOR', zh: '教授' }), /role .* is not INCOMING ASSISTANT PROFESSOR or ASSISTANT PROFESSOR\.$/],
   ['his role changed in one language only', 2, (n) => (n.role.en = 'ASSISTANT PROFESSOR'), /role .* is not INCOMING ASSISTANT PROFESSOR or/],
   ['another college', 2, (n) => (n.affiliation.en = 'Singapore Management University'), /affiliation .* is not College of Integrative Studies/],
-  ['the talk left out', 2, (n) => (n.group.connection.en = n.group.connection.en.split('. ')[0] + '.'), /The tie to CUY Lab/],
+  ['the talk left out', 2, (n) => (n.sections[0].body.en = n.sections[0].body.en.split(' In February')[0]), /Background .* does not end: In February 2026/],
+  ['the talk left out in Chinese', 2, (n) => (n.sections[0].body.zh = n.sections[0].body.zh.split('2026 年 2 月')[0]), /Background .* does not end: In February 2026/],
+  ['the talk back in the tie', 2, (n) => (n.group.connection.en += ' In February 2026 he gave a presentation at the University of Glasgow.'), /The tie to CUY Lab/],
+  ['his place on UAL’s page left out', 2, (n) => (n.group.connection.zh = 'UAL 官网的人员页上，刘家门的导师刘鹏远名列 Alumni 名单。'), /The tie to CUY Lab/],
   ['work the two did not do together', 2, (n) => (n.group.connection.en += ' The two collaborate.'), /The tie to CUY Lab/],
   ['work the two did not do together, in Chinese', 2, (n) => (n.group.connection.zh += '两人合作研究城市。'), /The tie to CUY Lab/],
   ['another lead', 2, (n) => (n.group.lead.en = 'Matias Quintana works at CUY Lab.'), /place in CUY Lab/],
@@ -749,8 +760,12 @@ for (const name of [
   'lab-content',
   'site-chrome',
   'chapters',
+  'glasgow-sun',
+  'use-sky',
+  'city-districts',
+  'city-stage',
 ]) {
-  const ext = ['lab-content', 'site-chrome', 'chapters'].includes(name) ? 'tsx' : 'ts';
+  const ext = ['lab-content', 'site-chrome', 'chapters', 'city-stage'].includes(name) ? 'tsx' : 'ts';
   const source = await fs.readFile(
     path.join(root, 'app', name + '.' + ext),
     'utf8',
@@ -833,12 +848,64 @@ for (const [a, safe] of [
   ['<a href="mailto:someone@example.org">', true],
 ])
   assert.equal(unsafeOutbound(a).length === 0, safe, 'The outbound-link rule reads ' + a);
-const { SiteFooter, chapterMeta, onReadingPage } = await import(
+const { Masthead, SiteFooter, chapterMeta, onReadingPage } = await import(
   pathToFileURL(path.join(output, 'site-chrome.mjs')).href
 );
 const { Chapters } = await import(
   pathToFileURL(path.join(output, 'chapters.mjs')).href
 );
+// City mode's stage: a static render leaves its effects out, so they are collected, for a check to run.
+await fs.writeFile(
+  path.join(output, 'react-effects.mjs'),
+  "export { useRef } from 'react';export const effects = [];export const useEffect = (run) => void effects.push(run);",
+);
+{
+  const stage = path.join(output, 'city-stage.mjs');
+  await fs.writeFile(stage, (await fs.readFile(stage, 'utf8')).replace("from 'react'", "from './react-effects.mjs'"));
+}
+const { CityStage } = await import(
+  pathToFileURL(path.join(output, 'city-stage.mjs')).href
+);
+const { effects } = await import(
+  pathToFileURL(path.join(output, 'react-effects.mjs')).href
+);
+/**
+ * City mode's stage in a state of the page, the zoo's file open unless it says otherwise: its elements
+ * as it hands them to React, their keys with them, its effects run as after a render (`mount` holds the
+ * canvas).
+ */
+const stageIn = (state = {}, mount = { current: null }) => {
+  const ctl = {
+    locale: 'en',
+    mode: 'city',
+    content: 'cuy-island',
+    pick: 1,
+    ready: true,
+    error: false,
+    hovered: null,
+    sky: { clock: '12:00', hours: 12, night: 0, elevation: 1, azimuth: 0 },
+    skyMode: 'day',
+    rain: false,
+    inspect: false,
+    tour: -1,
+    plan: false,
+    district: null,
+    paused: false,
+    panelOpen: true,
+    sheetFull: false,
+    directory: false,
+    ...state,
+  };
+  let tree;
+  renderToStaticMarkup(
+    React.createElement(() => {
+      tree = CityStage({ mount, ctl: { ...ctl, building: nav.buildingForContent(ctl.content) } });
+      return null;
+    }),
+  );
+  for (const run of effects.splice(0)) run();
+  return tree;
+};
 const data = await import(
   pathToFileURL(path.join(output, 'city-data.mjs')).href
 );
@@ -858,6 +925,13 @@ assert.deepEqual(
     ['cuy-island', { en: 'Off the east shore', zh: '东岸外海上' }],
   ],
   'Each neighbour’s place says where it lies, and no other place does.',
+);
+// The zoo's note is on a zoo, its grounds before its house: it has a label of its own. Every other
+// place's is on a building.
+assert.deepEqual(
+  buildings.filter((b) => b.noteLabel).map((b) => [b.id, b.noteLabel]),
+  [['cuy-island', { en: 'About this zoo', zh: '这座动物园' }]],
+  'The zoo’s architecture note has not its own label, or another place’s has.',
 );
 // The People chapter lists the members: on DAY everyone published, and the test member. The
 // page's own list is the visitor's day's.
@@ -1045,7 +1119,7 @@ for (const b of buildings) {
     [architecture.en, ['three landscapes of Peru', 'town', 'bridge', 'house']],
     [architecture.zh, ['秘鲁的三种风光', '小镇', '木桥', '小楼']],
   ])
-    for (const word of words) assert(text.includes(word), 'The cuy island\u2019s About this building leaves out "' + word + '": ' + text);
+    for (const word of words) assert(text.includes(word), 'The cuy island\u2019s About this zoo leaves out "' + word + '": ' + text);
 }
 // One role label for the PhD members; only the supervisor differs (owner's decision), and the
 // visiting PhD researchers who stay in the Visiting PhD Residence, whose label says so.
@@ -1186,8 +1260,9 @@ async function siteOver(name, testCatalog) {
  * The neighbours' islands, in the Directory's order, with what each shows of its neighbour and of
  * itself: its name, its category while its neighbour's record is published (their name and their
  * group's) and its own while none is, its style (the building's), its glyph (its kind, what it is and
- * the icon drawn), its group's website, the heading of its Neighbours card in About, and its sentence
- * in the Gate's Layout.
+ * the icon drawn), its group's names as their heading sets them (a last word they share said once: CUY
+ * Lab's took two lines), its group's website, the heading of its Neighbours card in About, and its
+ * sentence in the Gate's Layout.
  */
 const islands = [
   {
@@ -1202,6 +1277,7 @@ const islands = [
     },
     style: { en: 'Red-brick villa', zh: '红砖别墅' },
     glyph: ['sky', 'the cloud', 'lucide-cloud'],
+    group: 'UIA · Urban Intelligence & Analytics',
     site: { url: 'https://urban-ai.uk/', host: 'urban-ai.uk', label: { en: 'UIA website', zh: 'UIA 官网' } },
     /** Anything of her or UIA's, which the island's own file never shows. */
     theirs: /heppenstall|uia|urban-ai/i,
@@ -1223,6 +1299,7 @@ const islands = [
     },
     style: { en: 'Tropical campus building', zh: '热带校园建筑' },
     glyph: ['tropic', 'the palm', 'lucide-tree-palm'],
+    group: 'UAL · Urban Analytics Lab',
     site: { url: 'https://ual.sg/', host: 'ual.sg', label: { en: 'UAL website', zh: 'UAL 官网' } },
     /** Anything of his or UAL's, which the island's own file never shows. */
     theirs: /biljecki|\bual\b|ual\.sg|urban analytics/i,
@@ -1243,7 +1320,10 @@ const islands = [
       },
     },
     style: { en: 'Open zoo', zh: '开放式动物园' },
+    /** Its architecture note's label (the others': "About this building"). */
+    note: { en: 'About this zoo', zh: '这座动物园' },
     glyph: ['zoo', 'the paw print', 'lucide-paw-print'],
+    group: 'CUY Lab · Computational Urban Systems',
     site: { url: 'https://cuylab.org/', host: 'cuylab.org', label: { en: 'CUY Lab website', zh: 'CUY Lab 官网' } },
     /** Anything of his or CUY Lab's, which the island's own file never shows (its own name is the cuys', not theirs). */
     theirs: /quintana|cuy ?lab|computational urban/i,
@@ -1300,7 +1380,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         n.role[locale],
         n.affiliation[locale],
         n.summary[locale],
-        group.name[locale] + ' · ' + group.fullName[locale],
+        island.group,
         // The island works as a link to its group's site: the button comes right under the group's
         // name, on the file's first screen on a laptop (1440 × 789, a 1440 × 900 screen's browser,
         // and 1280 × 720).
@@ -1310,7 +1390,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         ...n.links.map((l) => l.label[locale]),
         locale === 'zh' ? '完整简介' : 'Full profile',
         ...n.sections.flatMap((s) => [s.heading[locale], s.body[locale]]),
-        locale === 'zh' ? '这栋建筑' : 'About this building',
+        (island.note ?? { en: 'About this building', zh: '这栋建筑' })[locale],
         building.style[locale],
         building.architecture[locale],
         locale === 'zh' ? '继续探索' : 'Continue exploring',
@@ -1323,6 +1403,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         assert(found > last, 'The file of ' + place + ' (' + locale + ') does not show, in its place: ' + text);
         last = found;
       }
+      assert(textsOf(html).includes(island.group), 'The file of ' + place + ' (' + locale + ') does not head its group just so: ' + island.group);
       // The way out to the group's website: the file's one primary button, opening a new tab.
       const elements = elementsOf(html),
         button = elements.filter((e) => e.name === 'a' && e.classes.includes('button-primary') && e.classes.includes('site-link'));
@@ -1408,6 +1489,73 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
     }
   }
 }
+/** An element tree's elements that match, function components named in `open` called to see theirs (none of them use hooks). */
+const find = (node, match, open = [], out = []) => {
+  if (Array.isArray(node)) for (const n of node) find(n, match, open, out);
+  else if (node && typeof node === 'object' && 'props' in node) {
+    if (match(node)) out.push(node);
+    if (typeof node.type === 'function' && open.includes(node.type.name)) find(node.type(node.props), match, open, out);
+    find(node.props.children, match, open, out);
+  }
+  return out;
+};
+// A place's file opens at its top with its folds closed, whichever file was open before and however far
+// it was read: each pick gives the file's body a key of its own, so React builds it anew (it kept the
+// element, its scroll and its open folds with it, and the zoo's file opened at its end after the sky
+// island's was read to its). Put away and shown again, pulled up on a phone, or read in the other
+// language, a file stays where the reader left it. A pick is counted whenever a place opens in the city.
+{
+  const body = (state) => {
+      const [element, ...more] = find(stageIn(state), (e) => e.props.id === 'dossier-body');
+      assert(element && !more.length, 'City mode’s stage does not hold one file body (#dossier-body).');
+      return element.key;
+    },
+    zoo = body();
+  for (const [what, state] of [
+    ['of another place', { pick: 2, content: 'sky-island' }],
+    ['of the same place, its file put away meanwhile,', { pick: 2 }],
+  ])
+    assert.notEqual(body(state), zoo, 'A pick ' + what + ' keeps the last file’s body: the file opens scrolled and unfolded as that one was left (app/city-stage.tsx, #dossier-body’s key).');
+  for (const [what, state] of [
+    ['read in the other language', { locale: 'zh' }],
+    ['put away', { panelOpen: false }],
+    ['pulled up on a phone', { sheetFull: true }],
+  ])
+    assert.equal(body(state), zoo, 'A file ' + what + ' starts again from its top.');
+  assert(
+    /if\(next\.mode==='city'\)\{[^}]*setPick\(\(count\)=>count\+1\);\}/.test((await fs.readFile(path.join(root, 'app/page.tsx'), 'utf8')).replace(/\s+/g, '')),
+    'A place opened in the city no longer counts as a pick (app/page.tsx, applyView).',
+  );
+}
+// What a screen reader hears of the page's frame. The masthead's mode button has the name it shows, at
+// every width: on a phone its words are hidden (globals.css, up to 520 px), and it read "button,
+// pressed" and nothing more. It names the view it goes to, so it says no state beside it. And the map,
+// one image to a screen reader, is named in the page's language (its canvas comes with an English name).
+{
+  for (const locale of ['en', 'zh'])
+    for (const [mode, words] of [
+      ['city', { en: 'Reading view', zh: '阅读视图' }],
+      ['reading', { en: 'City view', zh: '小城视图' }],
+    ]) {
+      const html = renderToStaticMarkup(
+          React.createElement(Masthead, { locale, mode, active: 'overview', onNavigate() {}, onToggleMode() {}, onToggleLocale() {} }),
+        ),
+        button = elementsOf(html).find((e) => e.name === 'button' && e.classes.includes('mode-switch'));
+      assert(
+        button?.attrs['aria-label'] === words[locale] && textIn(html, button) === words[locale] && !('aria-pressed' in button.attrs),
+        'The masthead’s mode button (' + mode + ', ' + locale + ') is not named "' + words[locale] + '" at every width, or reads out a state that is not its name’s.',
+      );
+    }
+  const canvas = {},
+    mount = { current: { querySelector: (selector) => (selector === 'canvas' ? { setAttribute: (name, value) => void (canvas[name] = value) } : null) } };
+  for (const [locale, named] of [
+    ['zh', (label) => label.startsWith('刘家门：')],
+    ['en', (label) => label.startsWith('LIU’S GATE: ') && !/[㐀-鿿]/.test(label)],
+  ]) {
+    stageIn({ locale }, mount);
+    assert(named(canvas['aria-label'] ?? ''), 'The map is not named in the page’s language (' + locale + '): ' + canvas['aria-label']);
+  }
+}
 // The reading page's one way to each neighbour: a compact Neighbours card at the end of About (the
 // Town Hall's chapter), after its own sections and before the building's note, one for each in their
 // order (Alison's, Filip's, Matias's). Each card's heading says where its island lies, beside its
@@ -1420,16 +1568,6 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
 // site) names every island in its Layout, before the causeway's closing sentence.
 {
   const hall = buildings.find((b) => b.id === 'town-hall');
-  /** An element tree's elements that match, function components named in `open` called to see theirs (none of them use hooks). */
-  const find = (node, match, open = [], out = []) => {
-    if (Array.isArray(node)) for (const n of node) find(n, match, open, out);
-    else if (node && typeof node === 'object' && 'props' in node) {
-      if (match(node)) out.push(node);
-      if (typeof node.type === 'function' && open.includes(node.type.name)) find(node.type(node.props), match, open, out);
-      find(node.props.children, match, open, out);
-    }
-    return out;
-  };
   for (const locale of ['en', 'zh']) {
     const zh = locale === 'zh',
       chapter = renderToStaticMarkup(React.createElement(LabContent, { id: 'town-hall', locale, onOpen() {}, reading: true, onExplore() {} })),
@@ -1438,9 +1576,9 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
     let last = -1;
     for (const text of [
       ...hall.sections.flatMap((s) => [s.heading[locale], s.body[locale]]),
-      ...islands.flatMap(({ n, heading, site }) => [
+      ...islands.flatMap(({ n, heading, group, site }) => [
         heading[locale],
-        n.group.name[locale] + ' · ' + n.group.fullName[locale],
+        group,
         n.group.intro[locale],
         n.group.lead[locale],
         n.group.connection[locale],
@@ -1475,6 +1613,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         'The Neighbours card of ' + place + ' (' + locale + ') does not hold its group’s intro as written, followed by its lead.',
       );
       assert(!textsOf(card).some((t) => t.includes(group.summary[locale])), 'The Neighbours card of ' + place + ' holds its group’s whole summary.');
+      assert(textsOf(card).includes(island.group), 'The Neighbours card of ' + place + ' (' + locale + ') does not name its group just so: ' + island.group);
       const cardElements = elementsOf(card),
         [section, heading] = cardElements;
       assert(
@@ -2276,6 +2415,54 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
         ([selector, side]) => has(rule(selector, NARROW), `${side}: ${inset}`),
       ),
     'Up to 960 px the masthead’s chips are out of line with the sky chip, the bars and the tour bar: they share one edge.',
+  );
+  // The tour's bar keeps off the island the camera has just framed for it: a row below the sky chip,
+  // across the screen, it hid the top 33 px of the zoo on a tablet and 36 to 43% of it on a phone on its
+  // side. On a tablet it stands in the chip's own row, at the right; on a phone on its side it heads the
+  // side panel, which starts 8 px under it for as long as the tour lasts. (On a phone held upright the
+  // island stands clear of it, between the bar and the sheet.)
+  const TABLET = '@media (min-width: 741px) and (max-width: 960px) and (min-height: 501px)',
+    ON_ITS_SIDE = '@media (max-width: 960px) and (max-height: 500px)',
+    under = (r) => Number(r?.body.match(/(^|;)\s*top: calc\(var\(--masthead\) \+ ([\d.]+)px\);/)?.[2]),
+    [padding, button, border] = [
+      rules.find((r) => !r.at && r.selectors.includes('.tour-control') && /padding:/.test(r.body))?.body.match(/padding: ([\d.]+)px/)?.[1],
+      rule('.tour-control > div button')?.body.match(/height: ([\d.]+)px/)?.[1],
+      surface?.body.match(/border: ([\d.]+)px/)?.[1],
+    ].map(Number),
+    bar = 2 * (padding + border) + button,
+    [tablet, onSide] = [TABLET, ON_ITS_SIDE].map((at) => rule('.is-explore .tour-control', at)),
+    panels = [rule('.mode-explore .dossier', ON_ITS_SIDE), rule('.mode-explore .is-touring .dossier', ON_ITS_SIDE)];
+  assert(
+    has(tablet, 'left: auto') &&
+      under(tablet) === under(rule('.stage-caption', NARROW)) &&
+      has(onSide, 'left: auto') &&
+      under(onSide) === under(panels[0]) &&
+      under(panels[1]) === under(onSide) + bar + 8 &&
+      panels[1].selectors.includes('.mode-explore .is-touring .directory') &&
+      has(rule('.is-explore.has-side .tour-control', ON_ITS_SIDE), 'width: var(--side)'),
+    'The tour’s bar lies across the map on a tablet or on a phone on its side, over the island it has just framed (or on the side panel it heads).',
+  );
+  // There the file's two buttons keep to one row, from a 640 px wide phone up: on two they left the text
+  // 70 px in the tour on the smallest. Their words, in English the longer, take 102.8 and 112.8 px (measured
+  // in Chrome, 13.5 px high); all else is read from the rules. Up to 800 px they go without their 15 px icons.
+  const SMALLER = '@media (max-width: 800px) and (max-height: 500px)',
+    foot = '.dossier-foot',
+    px = (r, what) => Number(r?.body.match(new RegExp(`(^|;)\\s*${what}: (?:0 )?([\\d.]+)px`))?.[2]),
+    [widest, share] = (rule('.city-stage.is-explore', ON_ITS_SIDE)?.body.match(/--side: min\(([\d.]+)px, ([\d.]+)vw\)/) ?? []).slice(1).map(Number),
+    edge = Number(rule(`.mode-explore ${foot}`, ON_ITS_SIDE)?.body.match(/padding: [\d.]+px ([\d.]+)px/)?.[1]),
+    row = (gap, button, icons) => 102.8 + 112.8 + px(gap, 'gap') + 4 * px(button, 'padding') + (icons ? 2 * (15 + px(rule(`${foot} button`), 'gap')) : 0),
+    wide = row(rule(foot), rule(`${foot} button`), true),
+    small = row(rule(`.mode-explore ${foot}`, SMALLER), rule(`.mode-explore ${foot} button`, SMALLER), !has(rule(`.mode-explore ${foot} svg`, SMALLER), 'display: none'));
+  for (const width of [640, 667, 720, 740, 780, 800, 801, 812, 844, 932]) {
+    const needs = width <= 800 ? small : wide,
+      room = Math.min(widest, (share / 100) * width) - 2 * (border + edge);
+    assert(needs <= room, `On a phone on its side, ${width} px wide, the file’s two buttons do not fit one row: ${needs.toFixed(1)} px of ${room.toFixed(1)}.`);
+  }
+  // A neighbour's words on a narrow screen: the group's two names in even lines, and the tie's last line
+  // never one word by itself, nor one Chinese character (单 stood alone on a phone, 名单 split).
+  assert(
+    ['.neighbour-group h3', '.neighbours .neighbours-group'].every((s) => has(rule(s), 'text-wrap: balance')) && has(rule('.neighbour-tie'), 'text-wrap: pretty'),
+    'A neighbour’s group’s name, or the tie, may leave one word or one Chinese character alone on its last line.',
   );
 }
 // The board's settle-flip (lab-content.tsx; the static render runs no effects, so its source): it

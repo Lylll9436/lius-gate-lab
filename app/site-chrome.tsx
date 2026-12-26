@@ -85,6 +85,8 @@ export function Masthead({
 }) {
   const zh = locale === 'zh';
   const explore = mode === 'city';
+  // The mode button names the view it goes to (so it has no pressed state of its own to read out).
+  const otherView = explore ? (zh ? '阅读视图' : 'Reading view') : zh ? '小城视图' : 'City view';
   return (
     <header className="masthead">
       <a
@@ -129,18 +131,11 @@ export function Masthead({
         <button
           className={`mode-switch ${explore ? 'is-explore' : ''}`}
           onClick={onToggleMode}
-          aria-pressed={explore}
+          aria-label={otherView}
         >
           {explore ? <BookOpen size={15} /> : <Map size={15} />}
-          <span>
-            {explore
-              ? zh
-                ? '阅读视图'
-                : 'Reading view'
-              : zh
-                ? '小城视图'
-                : 'City view'}
-          </span>
+          {/* Hidden on a phone (globals.css), where the button's label still names it. */}
+          <span>{otherView}</span>
         </button>
         <button className="lang-switch" onClick={onToggleLocale}>
           {zh ? 'EN' : '中文'}

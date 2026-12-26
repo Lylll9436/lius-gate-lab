@@ -736,7 +736,7 @@ function ArchitectureNote({
     <details className="architecture-note">
       <summary>
         <PlaceGlyph kind={glyphFor(building.id)} size={16} />
-        {locale === 'zh' ? '这栋建筑' : 'About this building'}
+        {building.noteLabel?.[locale] ?? (locale === 'zh' ? '这栋建筑' : 'About this building')}
         <em>{building.style[locale]}</em>
       </summary>
       <p>{building.architecture[locale]}</p>
@@ -771,6 +771,13 @@ function ContinueExploring({
     </div>
   );
 }
+
+/**
+ * A group's two names, as its heading sets them. A last word they share is said once, so that they
+ * keep to one line in the file: "CUY Lab · Computational Urban Systems".
+ */
+const groupTitle = ({ name, fullName }: NeighbourRecord['group'], locale: Locale) =>
+  `${name[locale]} · ${fullName[locale]}`.replace(/( \S+)( · .+)\1$/, '$1$2');
 
 /**
  * A neighbour's island's City file while their record is published for it (the sky island's is
@@ -808,9 +815,7 @@ function NeighbourFile({
           right under the group's name, on the file's first screen on a laptop, before what the
           group does and the one tie. */}
       <section className="neighbour-group">
-        <h3>
-          {group.name[locale]} · {group.fullName[locale]}
-        </h3>
+        <h3>{groupTitle(group, locale)}</h3>
         <GroupSiteLink site={group.site} locale={locale} withHost />
         <p>{group.summary[locale]}</p>
         <p className="neighbour-tie">{group.connection[locale]}</p>
@@ -878,9 +883,7 @@ function NeighboursCard({
           {where && <span className="neighbours-where">{where}</span>}
         </span>
       </h3>
-      <p className="neighbours-group">
-        {group.name[locale]} · {group.fullName[locale]}
-      </p>
+      <p className="neighbours-group">{groupTitle(group, locale)}</p>
       <p>
         {zh ? `${group.intro.zh}${group.lead.zh}` : `${group.intro.en} ${group.lead.en}`}
       </p>

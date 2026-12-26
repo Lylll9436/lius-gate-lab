@@ -2924,7 +2924,9 @@ export async function createCity(
    * points are the corners of its pointer box (its bounds; the airport's, its hall's), the park's those
    * of its own; the sky island's are its silhouette (SKY_MARKS) and an octagon round each cloud and
    * rock as far out as it reaches, at its foot and its top (in units of its size: a cloud 2.55 out,
-   * 0.07 under its base and 1.5 over it; a rock 1.3 out, 1.8 under and 1.2 over). Gathered once a place.
+   * 0.07 under its base and 1.5 over it; a rock 1.3 out, 1.8 under and 1.2 over); a sea neighbour's are
+   * its extent, the whole island and its tops (its pointer box is its building's, and the label lay on
+   * the rest: half of the zoo is what one points at). Gathered once a place.
    */
   const subjectPoints = new Map<HoverTarget, T.Vector3[]>(),
     subjectAt = new T.Vector3();
@@ -2932,7 +2934,9 @@ export async function createCity(
     let points = subjectPoints.get(id);
     if (!points) {
       points = [];
-      if (id === 'sky-island') {
+      const isle = SEA_NEIGHBOURS.find((n) => n.id === id);
+      if (isle) points.push(...isle.extent);
+      else if (id === 'sky-island') {
         points.push(...SKY_MARKS);
         for (const [floats, reach, sink, rise] of [[plan.SKY_CLOUDS, 2.55, 0.07, 1.5], [plan.SKY_ROCKS, 1.3, 1.8, 1.2]] as const)
           for (const float of floats)

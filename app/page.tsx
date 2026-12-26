@@ -70,6 +70,12 @@ const SCROLL_KEYS = new Set([
 ]);
 /** The reading camera's last shot: the whole island once the footer arrives. */
 const READ_END = 'end';
+/**
+ * The page's mark on its own history entries. An entry without it is an address typed into the bar: it
+ * fires the same events as Back and Forward, but asks for its place, where they ask for the place the
+ * reader left.
+ */
+const ENTRY = 'gate';
 /** The reading page's chapter under the reading line: the hero until About reaches it. */
 function chapterAtLine(wide: boolean) {
   const line = window.innerHeight * (wide ? 0.42 : 0.52);
@@ -357,7 +363,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     const hash = `#${nextMode === 'city' ? 'city' : 'read'}/${nextContent}`;
     // The tour's first step is always one entry, even from its first stop, so Back ends it there.
     if (window.location.hash !== hash || options.keepTour) {
-      if (options.replace) window.history.replaceState(null, '', hash);
+      if (options.replace) window.history.replaceState(ENTRY, '', hash);
       else {
         // A bare address does not name the chapter being read: name it on the entry being
         // left, so Back returns there rather than to the top of the page.
@@ -366,8 +372,8 @@ export default function Home({ opening = false }: { opening?: boolean }) {
           viewRef.current.mode === 'reading' &&
           active !== 'overview'
         )
-          window.history.replaceState(null, '', `#read/${active}`);
-        window.history.pushState(null, '', hash);
+          window.history.replaceState(ENTRY, '', `#read/${active}`);
+        window.history.pushState(ENTRY, '', hash);
       }
     }
     // A person's card opens its profile when a link lands on it, as a loaded address does.
@@ -446,14 +452,17 @@ export default function Home({ opening = false }: { opening?: boolean }) {
   // The scroll starts right here, not in a later effect that could fire on some
   // unrelated change: a page opened at an address jumps straight to it, a bare
   // address is left where it is, and Back/Forward keep the place the browser puts
-  // the page back to when it is in their chapter, or else glide to the chapter.
+  // the page back to when it is in their chapter, or else glide to the chapter. An
+  // address typed into the bar is gone to as a link is, from within its chapter too.
   useEffect(() => {
     let disposed = false,
       synced = '';
     const sync = (first: boolean) => {
       if (disposed) return;
       synced = window.location.href;
-      const hash = window.location.hash;
+      const hash = window.location.hash,
+        typed = window.history.state !== ENTRY;
+      if (typed) window.history.replaceState(ENTRY, '');
       const asked = hash
           ? parseLocation(hash)
           : { mode: 'reading' as const, content: 'overview' },
@@ -464,7 +473,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
             : asked;
       applyView(next);
       if (next.mode === 'reading' && (hash || !first))
-        scrollToContent(next.content, first, !first);
+        scrollToContent(next.content, first, !first && !typed);
     };
     const onHistory = () => sync(false);
     // Back/Forward to another fragment fires popstate and then hashchange: the second is the
@@ -656,7 +665,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
         shown?.mode === 'reading' &&
         readingChapter(shown.content) !== current
       )
-        window.history.replaceState(null, '', `#read/${current}`);
+        window.history.replaceState(ENTRY, '', `#read/${current}`);
       setView((previous) => {
         if (previous.mode !== 'reading') return previous;
         const next = readingContent(previous.content, current);
@@ -855,6 +864,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     locale,
     mode,
     content,
+    pick,
     building: b,
     ready,
     error,

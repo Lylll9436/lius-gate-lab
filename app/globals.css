@@ -887,6 +887,9 @@ body:has(.mode-explore),
   width: min(380px, calc(100% - 32px));
   max-height: calc(100svh - var(--masthead) - 90px);
   overflow: auto;
+  /* As the file's (.dossier-body). */
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   padding: 10px 10px 8px;
 }
 .directory-head {
@@ -987,7 +990,9 @@ body:has(.mode-explore),
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Where the system always shows its scrollbars, their own track is a white band on the glass. */
   scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   padding: 20px 24px 24px;
 }
 .dossier-foot {
@@ -1703,8 +1708,8 @@ body:has(.mode-explore),
   border-radius: 16px;
   background: color-mix(in oklab, var(--ink) 5%, transparent);
 }
-/* The group's two names; where they do not fit one line (CUY Lab's never do, UIA's on a phone), two
-   even lines, never one word left over. The Neighbours card's likewise. */
+/* The group's two names; where they do not fit one line (CUY Lab's and UIA's on a phone), two even
+   lines, never one word left over. The Neighbours card's likewise. */
 .neighbour-group h3 {
   font-family: var(--font-display);
   font-weight: 500;
@@ -1721,7 +1726,11 @@ body:has(.mode-explore),
   line-height: 1.55;
   color: var(--ink);
 }
-/* The one tie the sources state. */
+/* The one tie the sources state: its last line never one word, nor one Chinese character, by itself
+   (on a phone 名单 was split and 单 stood alone). The Neighbours card's likewise. */
+.neighbour-tie {
+  text-wrap: pretty;
+}
 .neighbour-group .neighbour-tie {
   margin-top: 10px;
   font-weight: 500;
@@ -2726,9 +2735,9 @@ summary.board-row:hover {
     padding: 6px 2px 2px;
   }
 }
-/* City mode below the wide layout: the panels that come and go stack in rows under the sky
-   chip (the tour first, then Inspect's way back; or the plan key, which ends a tour), clear of
-   the file. */
+/* City mode below the wide layout: the panels that come and go stand under the sky chip (Inspect's
+   way back, or the plan key, which ends a tour), clear of the file; on a phone held upright the
+   tour's bar comes first, across the screen. */
 @media (max-width: 960px) {
   .is-explore .plan-legend {
     top: calc(var(--masthead) + 46px);
@@ -2738,9 +2747,6 @@ summary.board-row:hover {
   .is-explore .inspection-toolbar {
     top: calc(var(--masthead) + 46px);
     left: 12px;
-  }
-  .is-explore.is-touring .inspection-toolbar {
-    top: calc(var(--masthead) + 104px);
   }
   /* A long stop name gives way before the tour's buttons do. */
   .is-explore .tour-control {
@@ -2766,6 +2772,14 @@ summary.board-row:hover {
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+/* A tablet has room for the tour's bar beside the sky chip, at the right: a row lower, across the
+   screen, it lay on the top of the island the camera had just framed. */
+@media (min-width: 741px) and (max-width: 960px) and (min-height: 501px) {
+  .is-explore .tour-control {
+    top: calc(var(--masthead) + 6px);
+    left: auto;
   }
 }
 /* Phones in City mode: no control sits on another, and the town keeps most of the screen.
@@ -2850,6 +2864,9 @@ summary.board-row:hover {
   }
   .city-stage.is-explore.is-touring {
     --top-clear: calc(var(--masthead) + 162px);
+  }
+  .is-explore.is-touring .inspection-toolbar {
+    top: calc(var(--masthead) + 104px);
   }
   /* The plan key's row of districts is about 100px tall. (Plan view ends a tour.) */
   .city-stage.is-explore.has-plan {
@@ -2940,7 +2957,8 @@ summary.board-row:hover {
   }
 }
 /* Landscape phones: the file and the Directory share a side panel on the right, with the
-   bars in two rows at the bottom left and the tour or the plan key at the top left. */
+   bars in two rows at the bottom left and the plan key at the top left. The tour's bar heads the
+   side panel: at the left it lay across the island the camera had just framed. */
 @media (max-width: 960px) and (max-height: 500px) {
   .city-stage.is-explore {
     --side: min(340px, 42vw);
@@ -2948,8 +2966,7 @@ summary.board-row:hover {
     --beside: calc(var(--side) + 2 * var(--hud-edge));
   }
   .is-explore.has-side .hud-explore,
-  .is-explore.has-side .hud-row,
-  .is-explore.has-side .tour-control {
+  .is-explore.has-side .hud-row {
     max-width: calc(100% - var(--beside) - var(--hud-edge));
   }
   .is-explore .hud-explore button {
@@ -2960,7 +2977,20 @@ summary.board-row:hover {
     flex-wrap: wrap-reverse;
   }
   .is-explore .tour-control {
-    right: auto;
+    top: calc(var(--masthead) + 8px);
+    left: auto;
+  }
+  .is-explore.has-side .tour-control {
+    width: var(--side);
+  }
+  /* The stop's name is the file's title, right below: here it is only read out. */
+  .is-explore.has-side .tour-control strong {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .is-explore.has-side .plan-legend {
     right: var(--beside);
@@ -2974,6 +3004,10 @@ summary.board-row:hover {
     width: var(--side);
     max-height: none;
   }
+  .mode-explore .is-touring .dossier,
+  .mode-explore .is-touring .directory {
+    top: calc(var(--masthead) + 68px);
+  }
   .mode-explore .dossier-head {
     padding: 12px 16px 8px;
   }
@@ -2986,6 +3020,19 @@ summary.board-row:hover {
   }
   .mode-explore .dossier-foot {
     padding: 6px 8px;
+  }
+}
+/* The smaller of these phones: the file's two buttons go without their icons, to keep to one row. In
+   English they took two, and in the tour the text was left with 70 px on the smallest. */
+@media (max-width: 800px) and (max-height: 500px) {
+  .mode-explore .dossier-foot {
+    gap: 2px;
+  }
+  .mode-explore .dossier-foot button {
+    padding: 0 8px;
+  }
+  .mode-explore .dossier-foot svg {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

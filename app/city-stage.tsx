@@ -43,6 +43,8 @@ export type StageController = {
   locale: Locale;
   mode: BrowseMode;
   content: ContentId;
+  /** Counts the city's picks: each one opens its place's file anew. */
+  pick: number;
   building?: Building;
   ready: boolean;
   error: boolean;
@@ -82,6 +84,12 @@ export type StageController = {
   accent: (id: HoverTarget) => void;
 };
 
+/** The map's name for a screen reader, to which its canvas is one image (city-scene). */
+const MAP_LABEL = {
+  en: 'LIU’S GATE: a small city standing for Liu’s Gate. Every chapter is readable on the page.',
+  zh: '刘家门：一座代表师门的小城。每一章都可以在页面上阅读。',
+};
+
 export function CityStage({
   mount,
   ctl,
@@ -95,6 +103,10 @@ export function CityStage({
     explore = ctl.mode === 'city',
     b = ctl.building;
   const hoveredBuilding = buildings.find((item) => item.id === ctl.hovered);
+  // The canvas comes with the town, named in English: it takes the page's language.
+  useEffect(() => {
+    mount.current?.querySelector('canvas')?.setAttribute('aria-label', MAP_LABEL[locale]);
+  }, [mount, ctl.ready, locale]);
   // The tour moves focus to Next as it starts, and back to its own button once it ends.
   const touring = explore && ctl.tour >= 0,
     wasTouring = useRef(touring),
@@ -502,7 +514,10 @@ export function CityStage({
                 <ChevronUp size={18} aria-hidden="true" />
               </button>
             </div>
-            <div className="dossier-body" id="dossier-body">
+            {/* A pick opens its place's file at the top, its folds closed: kept from the file before,
+                the body would stay scrolled and unfolded as that one was left. Hidden and shown again,
+                or read in the other language, a file stays where the reader left it. */}
+            <div className="dossier-body" id="dossier-body" key={ctl.pick}>
               <LabContent
                 id={ctl.content}
                 locale={locale}
