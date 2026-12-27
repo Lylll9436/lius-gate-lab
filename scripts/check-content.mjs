@@ -2533,6 +2533,12 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
       /aria-describedby=\{`district-\$\{d\.id\}`\}[\s\S]*?<small id=\{`district-\$\{d\.id\}`\}/.test(await fs.readFile(path.join(root, 'app/city-stage.tsx'), 'utf8')),
     'On a phone on its side Plan view’s key gives more than the districts’ names, and lies on the town it explains; or their lines are not read aloud.',
   );
+  // The Directory opens over the sky chip, corner on corner: 4 px to the right of it, on a tablet, it let a
+  // rim of the chip look out.
+  for (const at of ['', NARROW]) {
+    const corner = (selector) => ['left', 'top'].map((side) => rules.filter((r) => r.at === at && r.selectors.includes(selector)).flatMap((r) => r.body.match(new RegExp(`(?:^|;)\\s*${side}: ([^;]+);`))?.[1] ?? []).at(-1));
+    assert(corner('.directory').every((side, i) => side && side === corner('.stage-caption')[i]), `The Directory does not open on the sky chip’s own corner${at && ' up to 960 px'}: a rim of the chip looks out behind it.`);
+  }
   // A neighbour's words on a narrow screen: the group's two names in even lines, and the tie's last line
   // never one word by itself, nor one Chinese character (单 stood alone on a phone, 名单 split).
   assert(

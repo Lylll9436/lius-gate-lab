@@ -2673,7 +2673,9 @@ summary.board-row:hover {
     width: 100%;
     padding: 22px 20px;
   }
-  .stage-caption {
+  /* (The Directory opens over the sky chip, corner on corner, as on wide screens.) */
+  .stage-caption,
+  .directory {
     left: 12px;
     top: calc(var(--masthead) + 6px);
   }
