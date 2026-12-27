@@ -888,41 +888,42 @@ for (const [how, [ms, missed]] of Object.entries(LINE))
     });
 
 // Whoever asks for City mode when the town has long been there does not wait another 2.5 s for that file: it has had
-// them, though its island's turn may only come now. For one whose code is here, and that only goes up late, the
-// view does wait.
+// them, though its island's turn may only come now. The islands that stand are in City mode's first picture then, as
+// they are on any later day; but where the visitor already waits, they fade in before it sets off (a phone shows
+// both). For an island whose code is here, and that only goes up late, the view does wait.
 const slow = function* () {
   for (const end = page.clock + 3000; page.clock < end; ) yield WAITING;
 };
-for (const [what, given, after, least, most] of [
-  ["the zoo's file still on the line", { file: never }, 3000, 0, 0.1],
-  ["the zoo's file still on the line, and the sky island about to land", { file: never, islands: { 'sky-island': slow } }, 2600, 0.1, 1],
-  ['the zoo still going up', { islands: { 'cuy-island': forever } }, 3000, 2.4, 2.7],
+for (const [what, given, after, late, [least, most]] of [
+  ["the zoo's file still on the line", { file: never }, 3000, 1, [0, 0.1]],
+  ["the zoo's file still on the line, and the sky island about to land", { file: never, islands: { 'sky-island': slow } }, 2600, 3, [0.5, 1.3]],
+  ['the zoo still going up', { islands: { 'cuy-island': forever } }, 3000, 1, [2.5, 2.9]],
 ])
   await check(`City mode long after the town, ${what}`, async () => {
-    const it = visit(given);
+    const it = visit({ phone: true, ...given });
     await it.opens(5000);
     await pass(after);
-    assert.equal(it.state().awaited.length, least && most < 2 ? 3 : 1, 'Not those islands are late: this checks nothing.');
+    assert.equal(it.state().awaited.length, late, 'Not those islands are late: this checks nothing.');
     const asked = page.clock;
     it.api.setCityMode(true);
     it.api.overview(true);
+    if (least) await it.fades(OTHERS, 1000 * most);
     await goOn(() => !it.state().kept, 5000);
     const waited = (page.clock - asked) / 1000;
     assert(waited >= least && waited < most, `The view waits ${waited.toFixed(1)} s.`);
-    await pass(2000);
-    assert.deepEqual(it.shown(), OTHERS, 'City mode does not show the islands that stand, and them alone.');
+    await pass(FRAME);
+    assert.deepEqual([it.shown(), it.state().veil], [OTHERS, false], 'City mode sets off without the islands that stand, or only with a fade.');
     await it.leaves();
     return `the view waits ${waited.toFixed(1)} s`;
   });
 
 // On a phone City mode has the whole screen round the town at once, and the islands' places in it: they fade in
 // before the camera sets off. So do those that stand where it sets off without one that is late, or fails.
-for (const [how, given, come, within, after = 0] of [
+for (const [how, given, come, within] of [
   ['and all come', {}, ISLANDS, 1.5],
   ['and one is late', { islands: { 'tropic-island': forever } }, ['sky-island'], 2.9],
   ['and the last one fails', { islands: { 'cuy-island': fails('cuy-island') } }, OTHERS, 1.5],
   ["and the zoo's file is late", { file: never }, OTHERS, 2.9],
-  ["and the zoo's file has long been late", { file: never }, OTHERS, 0.5, 3000],
   ['and all are late', { islands: { 'sky-island': forever } }, [], 2.6],
 ])
   await check(`City mode on a phone, ${how}`, async () => {
@@ -930,7 +931,6 @@ for (const [how, given, come, within, after = 0] of [
     await it.opens(5000);
     // (The town drifts, as the page has it do: that is no movement to wait for, and it is never quicker than at first.)
     it.api.setDrift(true);
-    await pass(after);
     const asked = page.clock;
     it.api.setCityMode(true);
     it.api.overview(true);

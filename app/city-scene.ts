@@ -3516,7 +3516,7 @@ export async function createCity(
   };
   // The town is ready to be drawn (and so are the lights the islands' shaders are compiled in).
   let ready = false,
-    // The islands have been waited for long enough (mayWait).
+    // The islands have been waited for long enough (mayWait, late).
     overdue = false,
     waitTimer = 0,
     // The building Inspect was asked for before its island stood (enter).
@@ -3526,6 +3526,8 @@ export async function createCity(
     sentFor = Infinity;
   /** Whether the town is on screen (or nobody looks). */
   const shows = () => skyKnown && (frameIndex > 0 || document.hidden || !inViewport);
+  /** Whether the views wait no longer: or not once more, where the town has long been there, and all that is still missing is a file that has been on its way for as long as a view waits. */
+  const late = () => (overdue ||= onTheLine && shows() && performance.now() - sentFor > ISLANDS_WAIT_MS);
   /**
    * The islands built, one after the other, and landed; and last, the lamps' shaders for what is theirs
    * alone. Whatever of it fails takes nothing else with it, neither the town nor the other island.
@@ -3621,9 +3623,7 @@ export async function createCity(
    * visitor's hand, nor over a town that glides or turns.
    */
   function admitIslands() {
-    // (Where all that is still missing is a file that has been on its way for as long as a view waits, none waits for it once more.)
-    overdue ||= kept.length > 0 && onTheLine && performance.now() - sentFor > ISLANDS_WAIT_MS;
-    const setOff = kept.length > 0 && (overdue || landed.size === awaited.size);
+    const setOff = kept.length > 0 && (late() || landed.size === awaited.size);
     if (veil || !(landed.size || setOff)) return;
     camera.updateMatrixWorld();
     const unseen = !skyKnown || document.hidden || !inViewport || !!inspect,
@@ -3676,7 +3676,7 @@ export async function createCity(
    * that stands later comes in like any other (admitIslands).
    */
   function mayWait() {
-    if (!awaited.size || overdue) return false;
+    if (!awaited.size || late()) return false;
     waitTimer ||= window.setTimeout(() => {
       overdue = true;
       admitSoon();
