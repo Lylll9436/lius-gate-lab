@@ -265,7 +265,9 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
         if (all) root.traverse(take);
         else root.traverseVisible(take);
       return meshes;
-    };
+    },
+    // Whether the lights are in a material's shader. (three keeps any other to the program it is first drawn with.)
+    takesLight = (material: T.Material) => material instanceof T.MeshStandardMaterial || material instanceof T.ShadowMaterial || (material instanceof T.ShaderMaterial && material.lights);
   /** Draw `meshes` and nothing else, unseen, whatever of them is hidden. */
   function draw(meshes: T.Mesh[]) {
     const lights: T.Object3D[] = [],
@@ -295,11 +297,15 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
   }
   return {
     /**
+     * Those of the meshes that take no light and have never been drawn, hidden as they are so far. Drawn once
+     * (materials, then buffers), they have the one program they will ever need, whatever the lights do.
+     */
+    undrawn: (roots: readonly T.Object3D[]) => meshesOf(roots, true).filter(({ material }) => !takesLight(material as T.Material) && !(renderer.properties.get(material) as { currentProgram?: Program }).currentProgram),
+    /**
      * Each material's program asked for (three finds the rehearsal's, or has the browser compile it
      * in the background), one a step. `lit` asks for those in other lights than the scene's, which it
-     * sets for each call only: of the materials that take light, as three keeps the rest to whichever
-     * program they were last asked for. After a program the browser has to compile, the GPU's own time
-     * for it (and for all it had to do before).
+     * sets for each call only: of the materials that take light (undrawn: the others). After a program
+     * the browser has to compile, the GPU's own time for it (and for all it had to do before).
      */
     *materials(roots: readonly T.Object3D[], all = false, lit?: (compile: () => void) => void): Steps {
       const seen = new Set<T.Material>(),
@@ -309,7 +315,7 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
           compile = () => ink.apart(() => renderer.compile(mesh, lens, scene));
         if (seen.has(material)) continue;
         seen.add(material);
-        if (lit && !(material instanceof T.MeshStandardMaterial || material instanceof T.ShadowMaterial || (material instanceof T.ShaderMaterial && material.lights))) continue;
+        if (lit && !takesLight(material)) continue;
         if (lost()) return;
         const before = count();
         if (lit) lit(compile);

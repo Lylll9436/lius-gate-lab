@@ -50,6 +50,8 @@ export type CityOptions = {
    * nothing), and with false once it is back.
    */
   onLost?: (lost: boolean) => void;
+  /** A neighbour island could not be built: the town stands without it. */
+  onMissing?: (id: BuildingId) => void;
   /** The sky's night (0 to 1) as the town opens, for the shaders of its first frame: day if omitted. */
   night?: () => number;
   /**
@@ -967,6 +969,8 @@ export function buildDistrictZones() {
         opacity,
         depthWrite: false,
         side: T.DoubleSide,
+        // (Flat, so one pass shows whichever side is up. In two, three asks for its shaders anew at every draw.)
+        forceSinglePass: true,
       });
     // The tint: the outline in the ground plane (shape y is -z, so it faces up once laid flat).
     const fill = new T.Mesh(
@@ -1026,6 +1030,8 @@ function shadeDistricts(zones: T.Group, night: number) {
 
 /** How long the islands take to fade into a frame that shows their places (ms). */
 const DISSOLVE_MS = 280;
+/** How long the view has stood still before they do (s): a wheel's next notch comes sooner. */
+const STILL_FOR = 0.2;
 /** How long a view waits for the islands before it goes without them (ms). */
 const ISLANDS_WAIT_MS = 2500;
 /** The page's calls that move the camera or change what it frames: those that wait for the islands with it (patient). */
@@ -1074,18 +1080,16 @@ export async function createCity(
     tier === 'low' ? 1.5 : 2,
   );
   // The ink pass does its own multisampling; a multisampled default framebuffer would
-  // only add a second full-resolution resolve every frame. (The context is asked for by itself, as
-  // three would, in a task of its own: the GPU may take a while to answer. Refused, it is left to
-  // three, which says so. And the canvas has the stage's size from the start: a context given another
-  // one waits for the GPU again, with all it has to do by then.)
+  // only add a second full-resolution resolve every frame. (The canvas has the stage's size from the
+  // start: a context given another one waits for the GPU again, with all it has to do by then. And three
+  // makes the context itself, whatever that takes: one made in a task before could be lost until three
+  // has it. Such a one says nothing of itself, three gives up, and the visitor has no town.)
   const canvas = document.createElement('canvas'),
-    drawing: T.WebGLRendererParameters = { antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' },
     stage = [Math.max(1, container.clientWidth), Math.max(1, container.clientHeight)] as const;
   canvas.style.display = 'block';
   [canvas.width, canvas.height] = stage.map((side) => Math.floor(side * baseRatio));
-  const context = canvas.getContext('webgl2', { ...drawing, depth: true, stencil: false }) ?? undefined;
+  const renderer = new T.WebGLRenderer({ canvas, antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
   await nextTask();
-  const renderer = new T.WebGLRenderer({ ...drawing, canvas, context });
   // (Each shader's first use then asks the GPU for one thing instead of five, and waits for it as often.)
   renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
   renderer.setDrawingBufferSize(...stage, baseRatio);
@@ -1535,6 +1539,9 @@ export async function createCity(
     targetZoom = 1,
     shownZoom = 1,
     tween = true,
+    // How long the view has stood still (s of its frames), and its zoom at the last one (its place then: restAt).
+    rest = 0,
+    restZoom = 1,
     // How far out of the pan regions the visitor was handed the view (holdPan), and the pitch the
     // last hold was made at.
     panSlack = Infinity,
@@ -1593,6 +1600,8 @@ export async function createCity(
     // How far the camera's pitch has come down from the town's toward the sky island's file's: 0 to 1 (viewOffset).
     pitch = 0;
   const skyStillAt = new T.Vector3(),
+    // Where the camera stood at the end of the last frame (rest).
+    restAt = new T.Vector3(),
     // The last framing (and sun) a wide box was found to hold through the drift and the turn (skyHolds).
     skyHeld: { box: SunBox | null; bearing: number; zoom: number; at: T.Vector3; sun: T.Vector3 } = { box: null, bearing: 0, zoom: 0, at: new T.Vector3(), sun: new T.Vector3() };
   // The windows' night: the clock the panes are heading for (from the sky's hours) and the one
@@ -2766,7 +2775,8 @@ export async function createCity(
       inspectionAutoFit = true;
       return;
     }
-    exitInspection();
+    // (An Inspect that still waits for its island goes on waiting, as the page goes on calling it one.)
+    if (clearSelection || !studyDue) exitInspection();
     if (clearSelection) {
       focusedIds = [];
       parkSelected = false;
@@ -2786,7 +2796,7 @@ export async function createCity(
     lastInteraction = performance.now();
   }
   // (Before the visitor's hand takes the view over, whatever the page asked of it meanwhile: patient.)
-  controls.addEventListener('start', release);
+  controls.addEventListener('start', handOver);
   controls.addEventListener('start', cancel);
   const ray = new T.Raycaster(),
     mouse = new T.Vector2();
@@ -3209,6 +3219,11 @@ export async function createCity(
       driftAngle = nextDrift;
       align();
     }
+    // How long the view has stood still: no hand on the map, and nothing faster than the drift on its course
+    // (a few pixels a second), be it a glide, a turn, a drag that runs out or the drift on its way back there.
+    rest = !hover.dragging && Math.abs(camera.zoom / restZoom - 1) <= 0.015 * dt && camera.position.distanceTo(restAt) <= 0.6 * dt ? rest + dt : 0;
+    restAt.copy(camera.position);
+    restZoom = camera.zoom;
     // The balloon turns with the drift, so it holds its open band of the frame (its update above
     // put it back on its own beat this frame).
     for (const o of driftFollowers) followDrift(o, controls.target, driftAngle);
@@ -3301,9 +3316,15 @@ export async function createCity(
    * of every lit material, compiled on the spot in the frame they change: a freeze of 0.1-1 s
    * the first time (Night pressed, a real dusk, Day after a night start). Once the town is on
    * screen, each lighting state's shaders are compiled in the background instead: those of every
-   * material under `roots`, one a step.
+   * lit material under `roots`, one a step. And before them the one shader of each that takes no
+   * light and was hidden so far (the lighthouse's beam, the rain, Plan view's tints), whose first
+   * frame would wait for it in the same way.
    */
   function* lightings(roots: readonly T.Object3D[]): Steps {
+    const undrawn = warmUp.undrawn(roots);
+    yield* warmUp.materials(undrawn, true);
+    yield* programsReady(renderer, true);
+    yield* warmUp.buffers(undrawn, true);
     const states: [boolean, boolean][] =
       tier === 'low'
         ? [
@@ -3367,13 +3388,14 @@ export async function createCity(
   /**
    * Each of them as the scene knows it: the frames that hide it (islandHidden's `hides`), what of it can
    * show (`seen`, and the `pool` it lays on the sea; `edge`: the px of either that count, as in
-   * islandShown), and what else it needs to join the town.
+   * islandShown), whether it is `shown`, and what else it needs to join the town.
    */
-  const neighbours: Record<LaterId, { hides: ReadonlySet<BuildingId>; seen: readonly T.Vector3[]; edge: number; pool?: { points: readonly T.Vector3[]; on: T.Object3D }; join?: () => Steps }> = {
+  const neighbours: Record<LaterId, { hides: ReadonlySet<BuildingId>; seen: readonly T.Vector3[]; edge: number; shown: () => boolean; pool?: { points: readonly T.Vector3[]; on: T.Object3D }; join?: () => Steps }> = {
     'sky-island': {
       hides: SKY_HIDES,
       seen: SKY_EXTENT,
       edge: SKY_LEAVE.edge,
+      shown: () => skyShown,
       pool: { points: POOL_SQUARE, on: seaShadow.mesh },
       *join() {
         skyPick = { hit: yield* addSkyHitSteps(city, island), root: island.root };
@@ -3388,8 +3410,11 @@ export async function createCity(
       hides: TROPIC_HIDES,
       seen: TROPIC_SEEN,
       edge: TROPIC_LEAVE.edge,
+      shown: () => tropicShown,
     },
   };
+  /** The islands that are there, but that the view has not shown yet. */
+  const unshown = () => model.later.filter(({ id }) => (landed.has(id) || standing(id)) && !neighbours[id].shown());
   /** Whether this frame would show any of a neighbour island: it has some of its place in it, and doesn't hide it. */
   const wouldShow = (id: LaterId) => {
     const { hides, seen, edge, pool } = neighbours[id];
@@ -3451,48 +3476,53 @@ export async function createCity(
     yield* warmUp.buffers(own, true);
     landed.add(id);
     if (studyDue === id) api.enter(id);
-    // (No frame comes to let it in while nobody looks.)
-    if (!skyKnown || document.hidden || !inViewport) admitIslands();
+    admitSoon();
     yield;
     return built.groups;
   }
-  /** An island that could not be built: the town does without it, and nothing waits for it any longer. */
+  /** An island that could not be built: the town does without it, nothing waits for it any longer, and the page offers no Inspect there. */
   function without(id: LaterId, error: unknown) {
     console.error(error);
     awaited.delete(id);
     missing.add(id);
-    if (!awaited.size) release();
+    if (studyDue === id) studyDue = null;
+    options.onMissing?.(id);
+    admitSoon();
+  }
+  /** The next frame lets in what has landed (admitIslands). None comes while nobody looks: then it is done at once. */
+  function admitSoon() {
+    if (!skyKnown || document.hidden || !inViewport) admitIslands();
   }
   /**
    * The islands that have landed come into the town, each in a frame that doesn't show it come: while
    * nobody looks (before the first frame, in a hidden tab, the stage scrolled away, Inspect's building
-   * alone in it), where the rule hides it or it is out of the frame, under the visitor's hand as it moves
-   * the view (as a hidden one comes back), or as the camera that waited for them all sets off. With
-   * the last of them the calls that waited are made. And a frame at rest with an island's place in it has
-   * it fade in (dissolve): a phone's, which grew to the whole screen round the town alone as City mode
-   * was asked for, or one the visitor's own hand or a zoom button took there before the islands stood.
+   * alone in it), where the rule hides it or it is out of the frame, or as the camera that waited for
+   * them all sets off. With the last of them the calls that waited are made; or without the ones that are
+   * late (mayWait) or missing. And where a frame has the place of one in it (a phone's, which grew to the
+   * whole screen round the town alone as City mode was asked for; one the visitor's own hand or a zoom
+   * button took there before the islands stood), or of one that stands already and that City mode would
+   * have pop up there, they fade in (dissolve), but only over a view that stands still: not under the
+   * visitor's hand, nor over a town that glides or turns.
    */
   function admitIslands() {
-    if (!landed.size || veil) return;
-    const unseen = !skyKnown || document.hidden || !inViewport || !!inspect,
-      // (A glide's own way is in both of these already; a drag may have one under it, as when it takes over a zoom button's.)
-      inHand = (!tween || hover.dragging) && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8),
-      setOff = kept.length > 0 && landed.size === awaited.size;
+    const setOff = kept.length > 0 && (overdue || landed.size === awaited.size);
+    if (veil || !(landed.size || setOff)) return;
     camera.updateMatrixWorld();
-    if (!unseen && !inHand) {
+    const unseen = !skyKnown || document.hidden || !inViewport || !!inspect,
       // (Asked for in a frame with no more of any of them in it than a cut slice, City mode has them all come as it sets off.)
-      const fades = setOff ? !reduced && model.later.some(({ id }) => islandOnScreen(neighbours[id].seen).share > 0.5) : !tween && [...landed].some(wouldShow);
-      if (fades) {
-        veil = 'due';
-        return;
-      }
+      fades = !unseen && (setOff ? !reduced && unshown().some(({ id }) => islandOnScreen(neighbours[id].seen).share > 0.5) : [...landed].some(wouldShow));
+    if (fades && rest > STILL_FOR) {
+      veil = 'due';
+      return;
     }
+    // (The calls wait for the view to stand still, but no longer than for the islands.)
+    if (fades && setOff) return overdue ? handOver() : undefined;
     for (const id of landed) {
-      if (!unseen && !inHand && !setOff && wouldShow(id)) continue;
+      if (fades && wouldShow(id)) continue;
       landed.delete(id);
       awaited.delete(id);
     }
-    if (!awaited.size) release();
+    if (setOff || !awaited.size) release();
   }
   /**
    * The islands that have landed come into a frame that shows their places: the picture just drawn,
@@ -3527,8 +3557,7 @@ export async function createCity(
     if (!awaited.size || overdue) return false;
     waitTimer ||= window.setTimeout(() => {
       overdue = true;
-      // (All in by now, the last may still fade in, and the calls are made after that: dissolve.)
-      if (awaited.size) release();
+      admitSoon();
     }, ISLANDS_WAIT_MS);
     return true;
   }
@@ -3539,12 +3568,27 @@ export async function createCity(
     for (const { call } of kept.splice(0)) call();
   }
   /**
+   * The same before their moment, as the visitor's hand takes the view over: an island that stands, hidden so
+   * far, and that they would have pop up there comes in like one that has only just landed (admitIslands).
+   * From here on the view moves.
+   */
+  function handOver() {
+    const hidden = kept.length && !veil ? unshown() : [];
+    release();
+    for (const { id } of hidden)
+      if (wouldShow(id)) {
+        awaited.add(id);
+        landed.add(id);
+      }
+    rest = 0;
+  }
+  /**
    * The page's calls, of which those that frame the view in City mode, and City mode itself, wait while an
    * island is still going up (mayWait). The town and its camera stay as they are until then, and set off as
    * if the call had only just come, so a visitor who is faster than the build never flies out over a sea
    * without the islands, nor sees one of them pop up (admitIslands). (The page itself answers at once, and
    * the visitor's own hand on the map never waits: City mode's gestures are there from the start (setHands),
-   * and the first of them, OrbitControls' 'start', releases the calls.)
+   * and the first of them, OrbitControls' 'start', has the calls made: handOver.)
    */
   function patient(calls: CityAPI): CityAPI {
     const waiting = { ...calls };
@@ -3557,7 +3601,7 @@ export async function createCity(
           if ((kept.length || mode) && mayWait()) kept.push({ name, call: () => call(...args) });
           else {
             // (Any that still wait for the islands to fade in go first.)
-            release();
+            handOver();
             call(...args);
           }
           // (Back to reading before they stood: its views do without them.)
@@ -3831,7 +3875,7 @@ export async function createCity(
       visibilityObserver.disconnect();
       renderer.domElement.removeEventListener('wheel', wheelIntent, true);
       renderer.domElement.removeEventListener('pointerdown', touchIntent, true);
-      controls.removeEventListener('start', release);
+      controls.removeEventListener('start', handOver);
       controls.removeEventListener('start', cancel);
       if (veil && veil !== 'due') veil.cancel();
       controls.dispose();
@@ -3879,7 +3923,7 @@ export async function createCity(
       model,
       api,
       frameCost: () => frameCost,
-      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, awaited: [...awaited], landed: [...landed], kept: kept.length, veil: !!veil, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
+      state: () => ({ inViewport, paused, disposed, frameIndex, night, tween, quality, season, golden, rain, paneClock: { ...paneClock }, awaited: [...awaited], landed: [...landed], studyDue, kept: kept.length, veil: !!veil, skyShown, tropicShown, tropicDrawn, skyCast, skyBox: skyBox === SKY_TIGHT ? 'island' : skyBox ? 'wide' : 'town', shadowRadius: sun.shadow.camera.right, shadowFade, pitch }),
       /** Advance n frames of ~16.7 ms, updating and rendering regardless of visibility. */
       tick(frames = 1) {
         let t = last || performance.now();

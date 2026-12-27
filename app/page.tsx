@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BuildingId, Locale } from './city-data';
 import type { DistrictId } from './city-districts';
 import {
@@ -212,6 +212,8 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     // Plan view: the district in focus, or null for all four alike.
     [district, setDistrict] = useState<DistrictId | null>(null),
     [inspect, setInspect] = useState(false),
+    // The neighbours' islands whose model did not load.
+    [missing, setMissing] = useState<readonly BuildingId[]>([]),
     [tour, setTour] = useState(-1),
     [panelOpen, setPanelOpen] = useState(true),
     // Phones: the file opens as a short sheet (title and actions); this shows all of it.
@@ -512,6 +514,12 @@ export default function Home({ opening = false }: { opening?: boolean }) {
                 onHover: (id) => setHovered(id),
                 // A GPU context lost for good leaves an empty stage: say so, as for a failed load.
                 onLost: (lost) => setError(lost),
+                // An island that did not load has nothing to inspect.
+                onMissing: (id) => {
+                  if (disposed) return;
+                  setMissing((ids) => [...ids, id]);
+                  if (buildingForContent(viewRef.current.content)?.id === id) setInspect(false);
+                },
                 // What the town's first frame will show: the sky, and City mode's islands or not.
                 night: () => nightRef.current,
                 neighbours: () => viewRef.current.mode === 'city',
@@ -543,8 +551,11 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     };
   }, []);
 
-  // City mode hands the canvas every gesture; reading mode leaves scrolling to the page.
-  useEffect(() => {
+  // City mode hands the canvas every gesture; reading mode leaves scrolling to the page. (A layout
+  // effect, as the next one is: both are over before anything the same render lets the visitor press
+  // can be pressed. Run a moment after it, as the town comes, they framed the open place over an
+  // Inspect or a Plan view just asked for, which ended it in the town and not on the page.)
+  useLayoutEffect(() => {
     api.current?.setCityMode(explore);
   }, [explore, ready]);
   // Explore mode: the address decides what the camera looks at. A pick turns the camera
@@ -552,7 +563,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
   // the place already open frames it again (it may have been panned away, or a second click
   // stopped the glide), and leaves Inspect.
   const titledPick = useRef('');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const engine = api.current;
     if (mode !== 'city') return;
     if (engine) frameCity(engine, content);
@@ -871,6 +882,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     skyMode,
     rain,
     inspect,
+    missing: !!b && missing.includes(b.id),
     tour,
     plan,
     district,
