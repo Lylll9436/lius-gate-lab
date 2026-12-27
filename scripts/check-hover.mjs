@@ -851,6 +851,12 @@ assert(
   );
   assert.equal(keep.override.uniforms.tested.value, test.target.texture, 'The centre pass reads the depth test’s samples.');
   assert.equal(composite.material?.uniforms?.selection?.value, keep.target.texture, 'The composite rings the kept mask.');
+  // The composite's last word (run as JS on half a colour at a quarter's alpha): the colour times its alpha.
+  // The page shows through where Inspect's building stands on nothing but its shadow, and an iPhone's Safari
+  // takes any canvas's colours as already multiplied, however the canvas was made (check-opening has that).
+  const gl_FragColor = { rgb: 0.5, a: 0.25 };
+  runInNewContext(composite.material.fragmentShader.split('#include <colorspace_fragment>').at(-1).replace(/\}\s*$/, ''), { gl_FragColor });
+  assert.deepEqual(gl_FragColor, { rgb: 0.125, a: 0.25 }, 'The composite does not hand the canvas its colours times their alpha: on an iPhone the shadow under Inspect’s building is a pale green patch.');
   ring.dispose();
   building.geometry.dispose();
   building.material.dispose();

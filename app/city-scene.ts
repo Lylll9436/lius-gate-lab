@@ -1153,7 +1153,7 @@ export async function createCity(
     stage = [Math.max(1, container.clientWidth), Math.max(1, container.clientHeight)] as const;
   canvas.style.display = 'block';
   [canvas.width, canvas.height] = stage.map((side) => Math.floor(side * baseRatio));
-  const renderer = new T.WebGLRenderer({ canvas, antialias: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
+  const renderer = new T.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
   await nextTask();
   // (Each shader's first use then asks the GPU for one thing instead of five, and waits for it as often.)
   renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
@@ -2785,10 +2785,11 @@ export async function createCity(
   align();
   controls.update();
   // Inspect stands the building on a soft shadow: a disc that shows only the shadow it catches.
-  const studyGround = new T.Mesh(
-    new T.CircleGeometry(1, 64),
-    new T.ShadowMaterial({ color: '#1d2a26', opacity: 0.22, fog: false }),
-  );
+  const studyShade = new T.Color('#1d2a26'),
+    studyGround = new T.Mesh(
+      new T.CircleGeometry(1, 64),
+      new T.ShadowMaterial({ color: studyShade, opacity: 0.22, fog: false }),
+    );
   studyGround.rotation.x = -Math.PI / 2;
   studyGround.receiveShadow = true;
   function exitInspection() {
@@ -3190,6 +3191,8 @@ export async function createCity(
     model.materialLibrary.setWindows(paneClock.out, paneClock.wake);
     model.materialLibrary.setPixelRatio(renderer.getPixelRatio());
     lighting.update(night, !!inspect);
+    // (The page is darker at night than this shade: the shadow lay on it lighter than the ground round it.)
+    studyGround.material.color.copy(studyShade).multiplyScalar(1 - night);
     sky.intensity = T.MathUtils.lerp(0.85, 0.3, night);
     sun.intensity = T.MathUtils.lerp(3.8, 0.45, night);
     scene.environmentIntensity = T.MathUtils.lerp(0.25, 0.04, night);

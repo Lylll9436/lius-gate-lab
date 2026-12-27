@@ -121,8 +121,8 @@ class Part extends EventTarget {
     this.parentElement?.children.splice(this.parentElement.children.indexOf(this), 1);
     this.parentElement = null;
   }
-  getContext(kind) {
-    return kind === '2d' ? { drawImage() {} } : (this.gl ??= graphics(this));
+  getContext(kind, wanted) {
+    return kind === '2d' ? { drawImage() {} } : (this.gl ??= graphics(this, wanted));
   }
   animate(_, ms) {
     let over, off;
@@ -197,9 +197,10 @@ const idle = (run, { timeout = Infinity } = {}) =>
  * Chrome while its GPU process is busy; or 'never'. To ask outright (gl.getError(); `page.asks` has when) is
  * a round trip that holds the page for `page.gpu.ask` ms, or until the GPU is through; what it brings about
  * a fence shows `page.gpu.late` ms after it. As in Chrome, a fence looked at twice in one task gives the
- * same answer twice. Whatever the context makes is of its `age`, and dead once it was lost.
+ * same answer twice. Whatever the context makes is of its `age`, and dead once it was lost. Its attributes are
+ * those it was `wanted` with.
  */
-function graphics(canvas) {
+function graphics(canvas, wanted) {
   let constants = 1,
     lost = false,
     age = 0,
@@ -227,7 +228,7 @@ function graphics(canvas) {
         if (gpu.tells !== 'never') asked.through = page.clock;
         return 0;
       },
-      getContextAttributes: () => (lost ? null : { alpha: true, depth: true, premultipliedAlpha: false }),
+      getContextAttributes: () => (lost ? null : wanted),
       getExtension: (name) => (lost || (name === 'KHR_parallel_shader_compile' && !gpu.parallel) || /multisampled|multi_draw/.test(name) ? null : { COMPLETION_STATUS_KHR: COMPLETION_STATUS }),
       getSupportedExtensions: () => [],
       getShaderPrecisionFormat: () => ({ precision: 23, rangeMin: 127, rangeMax: 127 }),
@@ -757,20 +758,29 @@ const inspected = () => {
   globalThis.__city.scene.children.find((o) => o.userData.exteriorBounds)?.traverseVisible((o) => (drawn += o.isMesh ? 1 : 0));
   return drawn;
 };
-await check('Inspect in the wait', async () => {
-  const it = visit();
-  await it.opens(5000);
-  it.api.setCityMode(true);
-  it.api.select('tropic-island');
-  it.api.enter('tropic-island');
-  assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
-  await it.stands(5000);
-  await pass(500);
-  const drawn = inspected();
-  assert(drawn && !globalThis.__city.model.city.visible, `Inspect opens on ${drawn} of the building's meshes.`);
-  await it.leaves();
-  return `${drawn} of the building's meshes`;
-});
+for (const night of [0, 1])
+  await check(`Inspect in the wait${night ? ', by night' : ''}`, async () => {
+    const it = visit({ night });
+    await it.opens(5000);
+    it.api.setCityMode(true);
+    it.api.select('tropic-island');
+    it.api.enter('tropic-island');
+    assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
+    await it.stands(5000);
+    await pass(500);
+    const drawn = inspected(),
+      { scene, renderer } = globalThis.__city;
+    assert(drawn && !globalThis.__city.model.city.visible, `Inspect opens on ${drawn} of the building's meshes.`);
+    // It stands on nothing but its shadow, through which the page is seen: a shade of it by day, and by night,
+    // when the page is darker than that shade, black. And its canvas is one whose colours are already times
+    // their alpha, as the ink writes them (check-hover): an iPhone's Safari takes any canvas for one, and the
+    // shadow was a pale green patch there, by day and by night.
+    const shade = Math.max(...scene.children.find((o) => o.material?.isShadowMaterial).material.color.toArray());
+    assert(night ? !shade : shade > 0.01, `The building's shadow by ${night ? 'night is lighter than the page it lies on' : 'day is black'}.`);
+    assert(renderer.getContextAttributes().premultipliedAlpha, 'The canvas is not made for colours that are already times their alpha.');
+    await it.leaves();
+    return `${drawn} of the building's meshes`;
+  });
 // Their hand on the map never waits, whatever it does there: the wheel and one finger are the map's as soon
 // as City mode is asked for. The first gesture has the calls that wait made, and the view is the hand's.
 const touch = (type, x) => Object.assign(new Event(type), { pointerType: 'touch', pointerId: 1, button: 0, clientX: x, clientY: 300, pageX: x, pageY: 300 });

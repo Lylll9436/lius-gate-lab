@@ -177,6 +177,9 @@ export function createCityInk(
         }
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        // The page shows through where Inspect's building stands on nothing but its shadow, and an
+        // iPhone's Safari takes any canvas's colours as already times their alpha: so they are.
+        gl_FragColor.rgb*=gl_FragColor.a;
       }
     `,
   });
