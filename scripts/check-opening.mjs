@@ -1017,5 +1017,52 @@ await check('Inspect on an island that fails', async () => {
   return 'over, and offered no more';
 });
 
+// (Its building is in the town before the last of its island is: whether Inspect is pressed just then, or waits
+// with City mode's other calls, it opens neither on an island that has not landed nor on one that failed.)
+for (const [how, waits] of Object.entries({ 'pressed just before that': false, 'waiting with City mode': true }))
+  await check(`Inspect on an island that fails at the last, ${how}`, async () => {
+    if (!lent.has('tropic-island')) {
+      const first = visit();
+      await first.opens(20000);
+      await first.stands(20000);
+      await first.leaves();
+    }
+    const { made } = lent.get('tropic-island'),
+      object = made.groups[0],
+      inspects = () => it.press((ctl) => ctl.inspectBuilding());
+    let there = false,
+      pressed = waits;
+    const it = visit({
+        address: waits ? '#read/overview' : '#city/tropic-island',
+        islands: {
+          *'tropic-island'() {
+            while (!there) yield WAITING;
+          },
+        },
+      }),
+      last = [
+        () => {
+          if (!pressed) inspects();
+          pressed = true;
+        },
+        () => {
+          throw new Error('The last of the tropic island fails, as it is meant to in this check.');
+        },
+      ];
+    made.animated.push(...last.map((update) => ({ object, update })));
+    await it.opens(20000);
+    if (waits) {
+      it.press((ctl) => ctl.navigate('city', 'tropic-island'));
+      inspects();
+      assert(it.state().kept, 'Nothing waits for the island: this checks nothing.');
+    }
+    there = true;
+    await pass(1500);
+    made.animated.length -= last.length;
+    assert(pressed && it.ctl.missing, 'Nothing was pressed, or nothing failed: this checks nothing.');
+    assert.equal(it.ctl.inspect, inspected() > 0, 'The page has left the Inspect of an island that failed, and the town shows its building alone.');
+    await it.leaves(1);
+    return 'over, on the page and in the town';
+  });
 assert(found.length, `No case has "${only}" in its name.`);
 log(`Opening checks passed. ${found.join('; ')}.`);

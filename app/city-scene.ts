@@ -3672,9 +3672,12 @@ export async function createCity(
     enter(id) {
       // (The sky island has no Inspect: its copy would stand on the floor by its rock's tip.)
       const m: Model | undefined = models.get(id);
-      // (On an island the views no longer wait for: once it stands.)
-      if (!m && awaited.has(id)) studyDue = id;
-      if (!m) return;
+      // (On an island still going up: once that has landed. Its building is in the town a moment before that, while
+      // the rest of the island can still fail; and of one that failed nothing is shown, however far it came.)
+      if (missing.has(id)) return options.onMissing?.(id);
+      const coming = awaited.has(id) && !landed.has(id as LaterId);
+      if (coming) studyDue = id;
+      if (coming || !m) return;
       exitInspection();
       inspect = m.root.clone(true);
       // (A building on an island that is only just coming in is still hidden: followIslands.)
