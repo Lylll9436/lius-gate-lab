@@ -920,7 +920,7 @@ for (const [what, given, after, least, most] of [
 for (const [how, given, come, within, after = 0] of [
   ['and all come', {}, ISLANDS, 1.5],
   ['and one is late', { islands: { 'tropic-island': forever } }, ['sky-island'], 2.9],
-  ['and one fails', { islands: { 'tropic-island': fails('tropic-island') } }, ['sky-island', 'cuy-island'], 1.5],
+  ['and the last one fails', { islands: { 'cuy-island': fails('cuy-island') } }, OTHERS, 1.5],
   ["and the zoo's file is late", { file: never }, OTHERS, 2.9],
   ["and the zoo's file has long been late", { file: never }, OTHERS, 0.5, 3000],
   ['and all are late', { islands: { 'sky-island': forever } }, [], 2.6],
@@ -939,7 +939,7 @@ for (const [how, given, come, within, after = 0] of [
     assert(await goOn(() => !it.state().kept, 3000), 'The camera does not set off.');
     const waited = (page.clock - asked) / 1000;
     assert(waited < within, `The camera sets off after ${waited.toFixed(1)} s.`);
-    await it.leaves(how === 'and one fails' ? 1 : 0);
+    await it.leaves(how === 'and the last one fails' ? 1 : 0);
     return `sets off after ${waited.toFixed(1)} s, with ${come.join(' and ') || 'none'}`;
   });
 // Nor does one pop up, or fade in, over a view that moves: not under the hand that takes it over in the wait, be
