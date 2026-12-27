@@ -962,6 +962,11 @@ export function createCuyLand(ctx: TownContext) {
       };
       let first = (-0.3 * C.CUY.beach) / C.cuy.beach(b);
       if (dry(widths[1])) while (!dry(first)) first += 0.05;
+      // (Whether it goes on over the land beside a mouth, past the end of the wall there.)
+      const ashore = () => {
+        const [x, z] = C.cuy.shorePoint(b, widths[3]);
+        return C.channels(x - C.CUY.x, z - C.CUY.z) > 0;
+      };
       rows.push(
         [first, ...widths.slice(1, j % 2 ? near : undefined)].map((w) => {
           const [wx, wz] = C.cuy.shorePoint(b, w),
@@ -969,11 +974,13 @@ export function createCuyLand(ctx: TownContext) {
             // In the moat's mouths, as far as its walls and its bed go, it lies under the bed and in its colour: the bed
             // runs out onto it, and no edge of it shows across the water. It goes down there inside the walls: the corners
             // nearest to one stand in it, those on the land under its back and those in the water just before that (but
-            // up again in the last row before the wall's end, or one saw down behind it).
+            // up again in the last row before the wall's end where the ray goes on over the land, or one saw down behind
+            // the wall; not where it goes on in the water: there it stood up through the bed, a pale wedge).
             moat = w < 0.5 ? C.channels(ix, iz) : 1,
             wall = moat > -0.22 && moat < 0.28 ? edgeAt(C.channels, ix, iz) : null,
-            sunk = moat < 0.04 && !(wall && w > 0.3),
-            [x, z] = wall ? [wall.x + wall.nx * (moat < 0.04 ? 0.1 : 0.16), wall.z + wall.nz * (moat < 0.04 ? 0.1 : 0.16)] : [ix, iz],
+            low = moat < 0.06,
+            sunk = low && !(wall && w > 0.3 && ashore()),
+            [x, z] = wall ? [wall.x + wall.nx * (low ? 0.1 : 0.16), wall.z + wall.nz * (low ? 0.1 : 0.16)] : [ix, iz],
             width = C.shoreWidth(x, z),
             d = C.water(x, z),
             // (By the pool, on dry land.)

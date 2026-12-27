@@ -12778,6 +12778,44 @@ let cuyReport = '';
       met++;
       assert(q.y < -0.36, `The beach comes up through the moat's bed in its mouth at ${x.toFixed(2)}, ${z.toFixed(2)} (${q.y.toFixed(2)}).`);
     });
+    // Nor does it stand up through the bed beside the walls there, as far out as the shore's own line (a pale wedge of
+    // sand lay in the water at the foot of each), or go down under the water behind them. (The rules find a corner in a
+    // wall that is up in the water and one that is down on the land.)
+    {
+      const sands = [];
+      land.traverse((o) => o.isMesh && o !== tide && o.material.userData.surfaceKind === 'sand' && sands.push(o));
+      const beside = (move = (y) => y) => {
+        const found = { points: 0, wedge: 0, hole: 0 };
+        for (const { geometry, matrixWorld } of sands) {
+          const at = geometry.attributes.position,
+            corner = Array.from({ length: at.count }, (_, i) => {
+              const q = new T.Vector3().fromBufferAttribute(at, i).applyMatrix4(matrixWorld),
+                [x, z] = [q.x - P.x, q.z - P.z],
+                moat = Math.abs(C.coast(x, z).inland) < 1 ? C.channels(x, z) : 9;
+              return { p: [x, move(q.y, moat), z], moat };
+            }),
+            faces = geometry.index.array;
+          for (let i = 0; i < faces.length; i += 3) {
+            const [a, b, c] = [0, 1, 2].map((j) => corner[faces[i + j]]);
+            if (Math.min(a.moat, b.moat, c.moat) > 0.3) continue;
+            for (let u = 0; u <= 7; u++)
+              for (let v = 0; u + v <= 7; v++) {
+                const [x, y, z] = [0, 1, 2].map((k) => (a.p[k] * u + b.p[k] * v + c.p[k] * (7 - u - v)) / 7),
+                  moat = C.channels(x, z),
+                  { inland } = C.coast(x, z);
+                found.points++;
+                if (moat < -0.03 && inland > -0.1 && y > -0.352) found.wedge++;
+                if (moat > 0.2 && moat < 0.6 && inland > -0.6 && y < -0.05) found.hole++;
+              }
+          }
+        }
+        return found;
+      };
+      const { points, wedge, hole } = beside();
+      assert(points > 5000 && wedge === 0 && hole === 0, `Beside the walls of the moat's mouths the beach stands up through the bed in ${wedge} places and lies under the water behind them in ${hole}, of ${points}.`);
+      const inWall = (moat) => Math.abs(moat - 0.1) < 0.01;
+      assert(beside((y, moat) => (inWall(moat) ? -0.02 : y)).wedge > 0 && beside((y, moat) => (inWall(moat) ? -0.39 : y)).hole > 0, 'The rules of the mouths\' beach do not find a corner up in the water or down on the land.');
+    }
     const look = new T.Raycaster();
     for (const bearing of turns)
       for (let phi = -0.62; phi < 0.985; phi += phi < -0.45 || phi > 0.8 ? 0.01 : 0.2) {
