@@ -134,11 +134,11 @@ const DOINGS = {
   ],
 } satisfies Record<string, readonly Doing[]>;
 type Kind = keyof typeof DOINGS;
-/** The companies: how long, in each, none does anything between one's turn and the next's (seconds); and the numbers its order is drawn by, picked so that its turns are uneven and yet nobody in it is still for long (each penguin and alpaca moves within any half minute). */
+/** The companies: how long, in each, none does anything between one's turn and the next's (seconds); and the numbers its order is drawn by, picked so that its turns are uneven and yet nobody in it is still for long (check-herd says how long: the more there are of a kind, the shorter the pauses between them have to be). */
 const COMPANIES = {
-  macaws: { pause: [1.8, 5], seed: 814 },
-  penguins: { pause: [0.8, 2.3], seed: 2761 },
-  alpacas: { pause: [1.3, 3.1], seed: 2764 },
+  macaws: { pause: [0.8, 2.3], seed: 2417 },
+  penguins: { pause: [0.6, 1.7], seed: 3409 },
+  alpacas: { pause: [1.0, 2.4], seed: 3523 },
   town: { pause: [1.0, 3.6], seed: 2705 },
   meadow: { pause: [2.4, 6], seed: 1091 },
 } as const;

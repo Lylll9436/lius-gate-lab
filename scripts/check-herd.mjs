@@ -32,8 +32,9 @@ import { timeSteps } from './pace.mjs';
 // - as the town batches them: a paw that is down stays where it is; a nose goes where the day has it; no part of
 //   a cuy jumps;
 // - those that stay do something small, one at a time in each company of them and never two neighbours at once, at
-//   uneven times: the cuys' town is never still for longer than 6 s, and each alpaca and each penguin does something
-//   within any half minute; none jumps, leans into what stands by it, or is not back as it was built when the day ends;
+//   uneven times: the cuys' town is never still for longer than 6 s, nor an alpaca for 15, a macaw for 18 or a penguin
+//   for 24 (5 s more for each of its kind that joins); none jumps, leans into what stands by it, or is not back as it
+//   was built when the day ends;
 // - held (Pause) they are at rest within 0.8 s and never move until let go, raising the frame's `moved` while
 //   they do; within 0.15 s under reduced motion.
 // (scripts/check-matias.mjs keeps them off him.)
@@ -654,7 +655,7 @@ function nearest(p, far, top, alsoThem = false) {
       }),
     worst = off.reduce((a, b) => (b[0] > a[0] ? b : a));
   // (An alpaca is 0.8 to 0.95 m at the withers, a llama 1.1 and more; the keeper is 1.0 here for 1.75 m, and the fleece stands 0.1 over the back.)
-  assert(withers.length === 3 && withers.every((h) => h >= 0.5 && h <= 0.62), `The alpacas are ${withers.map(f3).join(', ')} at the withers: 0.5 to 0.62 each, or they are llamas.`);
+  assert(withers.length > 2 && withers.every((h) => h >= 0.5 && h <= 0.62), `The alpacas are ${withers.map(f3).join(', ')} at the withers: 0.5 to 0.62 each, or they are llamas.`);
   assert(worst[0] <= 0.01, `${worst[1]} is ${f3(worst[0])} off the ground drawn under it: 0.01 at the most.`);
   coats.sort((a, b) => a - b);
   assert(coats.every((c, i) => !i || c > 1.5 * coats[i - 1]), `Two of the alpacas have the same coat (${coats.map(f3).join(', ')} bright).`);
@@ -915,9 +916,15 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
       assert(max(...list) > 1.8 * min(...list), `In ${name} they take their turns like clockwork: from ${f3(min(...list))} to ${f3(max(...list))} s between two.`);
       return `${name} ${max(...list).toFixed(1)}`;
     }),
-    waits = stays.map((m, k) => (['alpaca', 'penguin'].includes(m.name) ? max(...pauses((_, i) => i === k)) : 0));
-  assert(max(...waits) <= 30, `${stays[waits.indexOf(max(...waits))].name} ${waits.indexOf(max(...waits))} does nothing for ${f3(max(...waits))} s: each alpaca and each penguin something within any half minute.`);
-  said.push(`the ${stays.length} that stay do ${all.length} small things a day, one at a time, ${f3(most.step[0])} a frame at the most, still for no longer than (seconds) ${companies.join(', ')}, an alpaca or a penguin for ${max(...waits).toFixed(1)}`);
+    // (Each limit is for so many of a kind; with one more of them its turn comes round later, and it may take 5 s longer.)
+    waits = [['alpaca', 3, 15], ['macaw', 4, 18], ['penguin', 6, 24]].map(([kind, many, limit]) => {
+      const each = stays.flatMap((m, k) => (m.name === kind ? [{ k, still: max(...pauses((_, i) => i === k)) }] : [])),
+        stillest = each.reduce((a, b) => (b.still > a.still ? b : a)),
+        allowed = limit + 5 * max(0, each.length - many);
+      assert(stillest.still <= allowed, `${kind} ${stillest.k} does nothing for ${f3(stillest.still)} s: ${allowed} at the most.`);
+      return `${kind === 'alpaca' ? 'an' : 'a'} ${kind} for ${stillest.still.toFixed(1)}`;
+    });
+  said.push(`the ${stays.length} that stay do ${all.length} small things a day, one at a time, ${f3(most.step[0])} a frame at the most, still for no longer than (seconds) ${companies.join(', ')}; ${waits.join(', ')}`);
   // The same at a time however it was come to; and held, they stay just as they are, and go on from there.
   const [one, other] = [all[7], all[60]].map(({ from, to }) => mix(from, to, 0.4));
   live.update(one, 0, 0);
