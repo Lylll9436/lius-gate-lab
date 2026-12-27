@@ -583,6 +583,7 @@ for (const night of [0, 1])
       City: () => (it.api.setCityMode(true), it.api.overview(true)),
       'Plan view': () => it.api.setPlan(true),
       [`${night ? 'Night' : 'Day'} in Plan view`]: () => it.api.setSky(skyAt(night)),
+      Inspect: () => it.api.enter('town-hall'),
     })) {
       call();
       await pass(1500);

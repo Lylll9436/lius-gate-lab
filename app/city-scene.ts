@@ -3320,7 +3320,8 @@ export async function createCity(
    * screen, each lighting state's shaders are compiled in the background instead: those of every
    * lit material under `roots`, one a step. And before them the one shader of each that takes no
    * light and was hidden so far (the lighthouse's beam, the rain, Plan view's tints), whose first
-   * frame would wait for it in the same way.
+   * frame would wait for it in the same way. (And the ground under Inspect's building, which only
+   * joins the scene with it.)
    */
   function* lightings(roots: readonly T.Object3D[]): Steps {
     const undrawn = warmUp.undrawn(roots);
@@ -3346,7 +3347,7 @@ export async function createCity(
     const steps = (function* (): Steps {
       // (The islands come first: they are on their way to being seen.)
       while (awaited.size > landed.size) yield WAITING;
-      yield* lightings([scene]);
+      yield* lightings([scene, studyGround]);
     })();
     await inSlices(steps, { pause: () => breathe(() => false), stop: () => disposed, spent: lend });
   }
