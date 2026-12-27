@@ -417,24 +417,27 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
      * as it first draws with it, and holds every frame until it has: on a first visit for some 50 to 100 ms each.
      * So one of each, one at a time, each once the GPU is through with the one before and a frame has come (which
      * it holds up, should the browser not say when it is through); as long as that takes no time (it kept them
-     * from an earlier visit), two and then four. Whether it came to its end: until a look finds nothing left that
-     * was never drawn so (an island may have joined the town meanwhile), or the context is lost.
+     * from an earlier visit), two and then four; `out` hears as they go out, and as they are through. Whether it
+     * came to its end: until a look finds nothing left that was never drawn so (an island may have joined the
+     * town meanwhile), or the context is lost.
      */
-    *firstDraws(roots: readonly T.Object3D[], lit: (draw: () => void) => void): Steps<boolean> {
+    *firstDraws(roots: readonly T.Object3D[], lit: (draw: () => void) => void, out: (is: boolean) => void): Steps<boolean> {
       for (let share = 1, slow = false, told = true; ; ) {
         const programs = yield* this.materials(roots, true, lit),
           left = new Map<string, { program: Program; make: string; mesh: T.Mesh }>();
         yield* programsReady(renderer, true, [...new Set(programs.values())]);
         if (lost()) return false;
+        // (Of those alike the first one found, which is the town's own: Inspect's copy may be gone by its turn.)
         for (const mesh of meshesOf(roots, true)) {
           const program = programs.get(mesh.material as T.Material),
             make = makeOf(mesh);
-          if (program && !makesDrawn(program).has(make)) left.set(program.id + make, { program, make, mesh });
+          if (program && !makesDrawn(program).has(make) && !left.has(program.id + make)) left.set(program.id + make, { program, make, mesh });
         }
         if (!left.size) return true;
         for (const due = [...left.values()]; due.length; ) {
           const now = due.splice(0, share),
             from = performance.now();
+          out(true);
           lit(() => draw(now.map(({ mesh }) => mesh)));
           for (const { program, make } of now) makesDrawn(program).add(make);
           const through = told ? gpuDone(renderer, 1000) : () => true;
@@ -442,6 +445,7 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
           requestAnimationFrame(() => (framed = true));
           do yield WAITING;
           while (!through() || !(framed || document.hidden));
+          out(false);
           const took = performance.now() - from;
           slow ||= took > 40;
           told &&= took < 1000;
