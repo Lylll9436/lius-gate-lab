@@ -18,7 +18,7 @@ import { createCityInk } from './city-ink';
 import { nextTask } from './next-task';
 import { arrival, breathe, countWaits, createWarmUp, gpuDone, gpuThrough, inSlices, moment, pageDrawn, programsReady, rehearse, WAITING } from './city-opening';
 import { createIslandWater, createSeaShadow, MOON_POSITION } from './city-water';
-import { createStreetLighting } from './city-lighting';
+import { createStreetLighting, LAMPS_FROM } from './city-lighting';
 import {
   createRain,
   createGulls,
@@ -173,6 +173,12 @@ const CITY_MAX_ZOOM = 4,
 export const WIDEST = { wide: 0.4, tall: 0.45 };
 /** How long a lost GPU context may take to come back before the town is reported gone. */
 const CONTEXT_GRACE_MS = 4000;
+/**
+ * The states the lamps can be in, as every lit material's shader knows them (city-lighting's asIf): out of the
+ * scene; in it, the first one casting a shadow; or in it without (the low tier, and from quality 2 on).
+ */
+const LAMPS = { out: [false, false], casting: [true, true], plain: [true, false] } as const;
+type Lamps = keyof typeof LAMPS;
 
 /** Build the town model only, all at once: used by the checks. */
 export async function buildCityModel() {
@@ -1250,6 +1256,12 @@ export async function createCity(
     shadows: tier === 'low' ? 0 : 1,
     shadowSize: 512,
   });
+  // The state they are in, and the ones they can go into at once (followLamps: `practising`, one is being made
+  // ready); and how much of their light is still to come up, where they come late.
+  let lampsAre: Lamps = 'out',
+    practising = false,
+    rising = 0;
+  const practised = new Set<Lamps>();
   // Pointer picking: an invisible box per building, then that building's own meshes (pickTarget).
   city.updateMatrixWorld(true);
   for (const [id, m] of models) {
@@ -1340,8 +1352,6 @@ export async function createCity(
       renderer.setSize(Math.max(1, width), Math.max(1, height), false);
       ink.resize(width, height);
     }
-    for (const [i, light] of lighting.lights.entries())
-      light.castShadow = i === 0 && tier !== 'low' && quality < 2;
     shadowFocus(shadowInspect ? sun.target.position.clone() : undefined, sun.shadow.camera.right, { reach: sunBack, far: sun.shadow.camera.far });
   }
   /**
@@ -3181,7 +3191,7 @@ export async function createCity(
     paneHours = skyHours;
     model.materialLibrary.setWindows(paneClock.out, paneClock.wake);
     model.materialLibrary.setPixelRatio(renderer.getPixelRatio());
-    lighting.update(night, !!inspect);
+    followLamps(blend);
     sky.intensity = T.MathUtils.lerp(0.85, 0.3, night);
     sun.intensity = T.MathUtils.lerp(3.8, 0.45, night);
     scene.environmentIntensity = T.MathUtils.lerp(0.25, 0.04, night);
@@ -3405,32 +3415,57 @@ export async function createCity(
   function lend(ms: number) {
     lent += ms / 1000;
   }
+  /** The state the lamps should be in at `night`, but for Inspect. */
+  const lampsAt = (night: number): Lamps => (night <= LAMPS_FROM ? 'out' : tier !== 'low' && quality < 2 ? 'casting' : 'plain');
   /**
-   * The lamps joining the scene at dusk, and their shadow going at quality 2, change the shader
-   * of every lit material, compiled on the spot in the frame they change: a freeze of 0.1-1 s
-   * the first time (Night pressed, a real dusk, Day after a night start). Once the town is on
-   * screen, each lighting state's shaders are compiled in the background instead: those of every
-   * lit material under `roots`, one a step. And before them the one shader of each that takes no
-   * light and was hidden so far (the lighthouse's beam, the rain, Plan view's tints), whose first
-   * frame would wait for it in the same way.
+   * The lamps follow the night. Joining the scene at dusk, leaving it by day or losing their shadow at quality
+   * 2, they change the shader of every lit material, and all of those first drawn with in one frame hold it for
+   * up to a second, compiled or not (warmUp.firstDraws). So they only go into a state that is `practised`, and
+   * until it is they stay as they are: dusk falls without them, and they come up once it can; by day they shine no
+   * more, and leave later. (For Inspect, which has none of their light, they leave where they can, and stay in it
+   * unlit where they can't: that is not worth making ready for.)
+   */
+  function followLamps(blend: number) {
+    const due = lampsAt(night);
+    if (practised.has(due)) rising = T.MathUtils.lerp(rising, 0, blend);
+    else {
+      if (!practising) void practise(due);
+      if (lampsAre === 'out') rising = 1;
+    }
+    if (inspect && practised.has('out')) lampsAre = 'out';
+    else if (practised.has(due)) lampsAre = due;
+    lighting.update(night * (1 - rising), !!inspect, LAMPS[lampsAre]);
+    // (Held up by those draws, a frame says nothing of what the town costs.)
+    if (practising) lend(Infinity);
+  }
+  /** Everything lit drawn in that state, unseen, in the time the frames leave, as long as it is the one they should be in. */
+  async function practise(state: Lamps) {
+    const [inScene, shadow] = LAMPS[state];
+    practising = true;
+    try {
+      const all = await inSlices(warmUp.firstDraws([scene], (draw) => lighting.asIf(inScene, shadow, draw)), { pause: () => breathe(() => false), stop: () => disposed || lampsAt(night) !== state, spent: lend });
+      if (all === true) practised.add(state);
+    } catch (error) {
+      // (Whatever can't be drawn, the lamps come: it only spares the frame.)
+      console.error(error);
+      practised.add(state);
+    }
+    practising = false;
+  }
+  /**
+   * The shaders of the lamps' states (LAMPS) compiled in the browser's background once the town is on
+   * screen, long before they are asked for: those of every lit material under `roots`, one a step. And before
+   * them the one shader of each that takes no light and was hidden so far (the lighthouse's beam, the rain,
+   * Plan view's tints), drawn with too: its first frame would wait for it in the same way. (And those of the
+   * ground under Inspect's building, which only joins the scene with it.)
    */
   function* lightings(roots: readonly T.Object3D[]): Steps {
     const undrawn = warmUp.undrawn(roots);
     yield* warmUp.materials(undrawn, true);
     yield* programsReady(renderer, true);
     yield* warmUp.buffers(undrawn, true);
-    const states: [boolean, boolean][] =
-      tier === 'low'
-        ? [
-            [false, false],
-            [true, false],
-          ]
-        : [
-            [false, false],
-            [true, true],
-            [true, false],
-          ];
-    for (const [inScene, shadow] of states) yield* warmUp.materials(roots, true, (compile) => lighting.asIf(inScene, shadow, compile));
+    for (const [inScene, shadow] of Object.values(LAMPS))
+      if (!shadow || tier !== 'low') yield* warmUp.materials(roots, true, (compile) => lighting.asIf(inScene, shadow, compile));
     yield* programsReady(renderer, true);
   }
   let warmTimer = 0;
@@ -3438,7 +3473,7 @@ export async function createCity(
     const steps = (function* (): Steps {
       // (The islands come first: they are on their way to being seen. But not one that is still on the line.)
       while (awaited.size > landed.size && !onTheLine) yield WAITING;
-      yield* lightings([scene]);
+      yield* lightings([scene, studyGround]);
     })();
     await inSlices(steps, { pause: () => breathe(() => false), stop: () => disposed, spent: lend });
   }
@@ -3459,6 +3494,7 @@ export async function createCity(
     window.clearTimeout(lostTimer);
     studio = bakeStudio();
     shadowDirty = true;
+    practised.clear();
     window.clearTimeout(warmTimer);
     warmTimer = 0;
     options.onLost?.(false);
@@ -3591,6 +3627,8 @@ export async function createCity(
     yield* programsReady(renderer, skyKnown);
     yield* warmUp.buffers(own, true);
     landed.add(id);
+    // (What of it is lit has been drawn in one state of the lamps, not in all that were practised without it.)
+    practised.clear();
     if (studyDue === id) api.enter(id);
     admitSoon();
     yield;
@@ -3752,7 +3790,9 @@ export async function createCity(
   renderer.domElement.addEventListener('webglcontextrestored', contextRestored);
   await nextTask();
   // Everything as the first frame will have it: the lamps, the gulls, the moving parts.
-  lighting.update(opensAt, false);
+  lampsAre = lampsAt(opensAt);
+  practised.add(lampsAre);
+  lighting.update(opensAt, false, LAMPS[lampsAre]);
   gulls.object.visible = gullPresence(opensAt, 0) > 0.001;
   for (const entry of animated) entry.update(0, opensAt, 0, animationFrame(paused, reduced, 0));
   await inSlices(
@@ -3800,9 +3840,12 @@ export async function createCity(
     enter(id) {
       // (The sky island has no Inspect: its copy would stand on the floor by its rock's tip.)
       const m: Model | undefined = models.get(id);
-      // (On an island the views no longer wait for: once it stands.)
-      if (!m && awaited.has(id)) studyDue = id;
-      if (!m) return;
+      // (On an island still going up: once that has landed. Its building is in the town a moment before that, while
+      // the rest of the island can still fail; and of one that failed nothing is shown, however far it came.)
+      if (missing.has(id)) return options.onMissing?.(id);
+      const coming = awaited.has(id) && !landed.has(id as LaterId);
+      if (coming) studyDue = id;
+      if (coming || !m) return;
       exitInspection();
       inspect = m.root.clone(true);
       // (A building on an island that is only just coming in is still hidden: followIslands.)
