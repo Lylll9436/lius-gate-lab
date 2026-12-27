@@ -5337,6 +5337,7 @@ const gpu = {
   studio: null,
   shadowDirty: false,
   warmTimer: 7,
+  practised: new Set(['out']),
 };
 const restoring = runInNewContext(
   `${ts.transpileModule(contextPieces.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};studio = bakeStudio();({ contextLost, contextRestored, CONTEXT_GRACE_MS });`,
@@ -5356,6 +5357,7 @@ assert.equal(gpu.scene.environment, bakes[1].target.texture, 'The new studio lig
 assert.equal(gpu.studio, bakes[1].target, 'The new bake is the one disposed with the town.');
 assert(gpu.shadowDirty, 'A restored context redraws the shadows at once.');
 assert.equal(gpu.warmTimer, 0, 'A restored context compiles the lamps’ shaders ahead again.');
+assert(!gpu.practised.size, 'A restored context takes the lamps’ states for drawn with already.');
 assert.deepEqual(reports, [false]);
 // Lost for good: reported once the grace period is over, and cleared when it comes back.
 restoring.contextLost();

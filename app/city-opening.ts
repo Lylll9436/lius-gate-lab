@@ -197,7 +197,7 @@ export function* gpuThrough(renderer: T.WebGLRenderer, limit?: number, patience?
 }
 
 /** three's program, as far as this needs it: whether the browser has linked it, and its uniforms and attributes, asked for at its first use (which waits for the link). */
-type Program = { isReady: () => boolean | null; getUniforms: () => unknown; getAttributes: () => unknown };
+type Program = { id: number; isReady: () => boolean | null; getUniforms: () => unknown; getAttributes: () => unknown };
 /** The programs looked up already (programsReady). */
 const known = new WeakSet<Program>();
 /** The programs the renderer has been asked for so far. */
@@ -267,7 +267,21 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
       return meshes;
     },
     // Whether the lights are in a material's shader. (three keeps any other to the program it is first drawn with.)
-    takesLight = (material: T.Material) => material instanceof T.MeshStandardMaterial || material instanceof T.ShadowMaterial || (material instanceof T.ShaderMaterial && material.lights);
+    takesLight = (material: T.Material) => material instanceof T.MeshStandardMaterial || material instanceof T.ShadowMaterial || (material instanceof T.ShaderMaterial && material.lights),
+    // The program a material was last asked for, or drawn with.
+    programOf = (material: T.Material) => (renderer.properties.get(material) as { currentProgram?: Program }).currentProgram,
+    // What has been drawn so far: with each program, the makes of mesh. (A context given back has new programs.)
+    drawn = new WeakMap<Program, Set<string>>(),
+    makesDrawn = (program: Program) => {
+      const makes = drawn.get(program) ?? new Set<string>();
+      drawn.set(program, makes);
+      return makes;
+    },
+    // What tells meshes apart for the GPU, whose pipelines are made for one: the form of their vertices, and how they are laid over the picture.
+    makeOf = ({ geometry, material }: T.Mesh) => {
+      const { transparent, blending } = material as T.Material;
+      return Object.entries(geometry.attributes).map(([name, a]) => [name, a.itemSize, a.normalized, a.array.constructor.name].join()).sort().concat(`${transparent}`, `${blending}`).join(' ');
+    };
   /** Draw `meshes` and nothing else, unseen, whatever of them is hidden. */
   function draw(meshes: T.Mesh[]) {
     const lights: T.Object3D[] = [],
@@ -294,21 +308,27 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
       for (const light of lights) light.layers.disable(WARM_LAYER);
       for (const mesh of meshes) mesh.layers.disable(WARM_LAYER);
     }
+    for (const mesh of meshes) {
+      const program = programOf(mesh.material as T.Material);
+      if (program) makesDrawn(program).add(makeOf(mesh));
+    }
   }
   return {
     /**
      * Those of the meshes that take no light and have never been drawn, hidden as they are so far. Drawn once
      * (materials, then buffers), they have the one program they will ever need, whatever the lights do.
      */
-    undrawn: (roots: readonly T.Object3D[]) => meshesOf(roots, true).filter(({ material }) => !takesLight(material as T.Material) && !(renderer.properties.get(material) as { currentProgram?: Program }).currentProgram),
+    undrawn: (roots: readonly T.Object3D[]) => meshesOf(roots, true).filter(({ material }) => !takesLight(material as T.Material) && !programOf(material as T.Material)),
     /**
      * Each material's program asked for (three finds the rehearsal's, or has the browser compile it
      * in the background), one a step. `lit` asks for those in other lights than the scene's, which it
      * sets for each call only: of the materials that take light (undrawn: the others). After a program
-     * the browser has to compile, the GPU's own time for it (and for all it had to do before).
+     * the browser has to compile, the GPU's own time for it (and for all it had to do before). It gives
+     * the materials' programs.
      */
-    *materials(roots: readonly T.Object3D[], all = false, lit?: (compile: () => void) => void): Steps {
-      const seen = new Set<T.Material>(),
+    *materials(roots: readonly T.Object3D[], all = false, lit?: (compile: () => void) => void): Steps<Map<T.Material, Program>> {
+      const programs = new Map<T.Material, Program>(),
+        seen = new Set<T.Material>(),
         count = () => renderer.info.programs?.length ?? 0;
       for (const mesh of meshesOf(roots, all)) {
         const material = mesh.material as T.Material,
@@ -316,13 +336,15 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
         if (seen.has(material)) continue;
         seen.add(material);
         if (lit && !takesLight(material)) continue;
-        if (lost()) return;
+        if (lost()) break;
         const before = count();
         if (lit) lit(compile);
         else compile();
+        programs.set(material, programOf(material)!);
         yield;
         if (count() > before) yield* gpuThrough(renderer, 250);
       }
+      return programs;
     },
     /** The meshes' vertex data and textures handed to the GPU, a few megabytes a step, by drawing them into a few pixels (so the GPU makes its pipelines for them too). */
     *buffers(roots: readonly T.Object3D[], all = false): Steps {
@@ -353,6 +375,45 @@ export function createWarmUp(renderer: T.WebGLRenderer, scene: T.Scene, ink: Ink
         before = gpuDone(renderer, 250);
       }
       if (share.length && !lost()) draw(share);
+    },
+    /**
+     * What takes light under `roots`, drawn with all its programs in the lights that `lit` sets for it (as for
+     * materials), unseen. The GPU makes its pipeline for a program, and for each make of mesh drawn with it, only
+     * as it first draws with it, and holds every frame until it has: on a first visit for some 50 to 100 ms each.
+     * So one of each, one at a time, each once the GPU is through with the one before and a frame has come (which
+     * it holds up, should the browser not say when it is through); as long as that takes no time (it kept them
+     * from an earlier visit), two and then four. Whether it came to its end: until a look finds nothing left that
+     * was never drawn so (an island may have joined the town meanwhile), or the context is lost.
+     */
+    *firstDraws(roots: readonly T.Object3D[], lit: (draw: () => void) => void): Steps<boolean> {
+      for (let share = 1, slow = false, told = true; ; ) {
+        const programs = yield* this.materials(roots, true, lit),
+          left = new Map<string, { program: Program; make: string; mesh: T.Mesh }>();
+        yield* programsReady(renderer, true, [...new Set(programs.values())]);
+        if (lost()) return false;
+        for (const mesh of meshesOf(roots, true)) {
+          const program = programs.get(mesh.material as T.Material),
+            make = makeOf(mesh);
+          if (program && !makesDrawn(program).has(make)) left.set(program.id + make, { program, make, mesh });
+        }
+        if (!left.size) return true;
+        for (const due = [...left.values()]; due.length; ) {
+          const now = due.splice(0, share),
+            from = performance.now();
+          lit(() => draw(now.map(({ mesh }) => mesh)));
+          for (const { program, make } of now) makesDrawn(program).add(make);
+          const through = told ? gpuDone(renderer, 1000) : () => true;
+          let framed = false;
+          requestAnimationFrame(() => (framed = true));
+          do yield WAITING;
+          while (!through() || !(framed || document.hidden));
+          const took = performance.now() - from;
+          slow ||= took > 40;
+          told &&= took < 1000;
+          share = slow ? 1 : Math.min(4, 2 * share);
+          if (lost()) return false;
+        }
+      }
     },
     /** The shadow map drawn, the casters' first pass, and nothing else (in one go: it is only their draws). */
     shadows() {
