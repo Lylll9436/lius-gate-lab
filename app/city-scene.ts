@@ -1030,6 +1030,8 @@ function shadeDistricts(zones: T.Group, night: number) {
 
 /** How long the islands take to fade into a frame that shows their places (ms). */
 const DISSOLVE_MS = 280;
+/** How long the view has stood still before they do (s): a wheel's next notch comes sooner. */
+const STILL_FOR = 0.2;
 /** How long a view waits for the islands before it goes without them (ms). */
 const ISLANDS_WAIT_MS = 2500;
 /** The page's calls that move the camera or change what it frames: those that wait for the islands with it (patient). */
@@ -1537,6 +1539,9 @@ export async function createCity(
     targetZoom = 1,
     shownZoom = 1,
     tween = true,
+    // How long the view has stood still (s of its frames), and its zoom at the last one (its place then: restAt).
+    rest = 0,
+    restZoom = 1,
     // How far out of the pan regions the visitor was handed the view (holdPan), and the pitch the
     // last hold was made at.
     panSlack = Infinity,
@@ -1595,6 +1600,8 @@ export async function createCity(
     // How far the camera's pitch has come down from the town's toward the sky island's file's: 0 to 1 (viewOffset).
     pitch = 0;
   const skyStillAt = new T.Vector3(),
+    // Where the camera stood at the end of the last frame (rest).
+    restAt = new T.Vector3(),
     // The last framing (and sun) a wide box was found to hold through the drift and the turn (skyHolds).
     skyHeld: { box: SunBox | null; bearing: number; zoom: number; at: T.Vector3; sun: T.Vector3 } = { box: null, bearing: 0, zoom: 0, at: new T.Vector3(), sun: new T.Vector3() };
   // The windows' night: the clock the panes are heading for (from the sky's hours) and the one
@@ -2789,7 +2796,7 @@ export async function createCity(
     lastInteraction = performance.now();
   }
   // (Before the visitor's hand takes the view over, whatever the page asked of it meanwhile: patient.)
-  controls.addEventListener('start', release);
+  controls.addEventListener('start', handOver);
   controls.addEventListener('start', cancel);
   const ray = new T.Raycaster(),
     mouse = new T.Vector2();
@@ -3212,6 +3219,11 @@ export async function createCity(
       driftAngle = nextDrift;
       align();
     }
+    // How long the view has stood still: no hand on the map, and nothing faster than the drift on its course
+    // (a few pixels a second), be it a glide, a turn, a drag that runs out or the drift on its way back there.
+    rest = !hover.dragging && Math.abs(camera.zoom / restZoom - 1) <= 0.015 * dt && camera.position.distanceTo(restAt) <= 0.6 * dt ? rest + dt : 0;
+    restAt.copy(camera.position);
+    restZoom = camera.zoom;
     // The balloon turns with the drift, so it holds its open band of the frame (its update above
     // put it back on its own beat this frame).
     for (const o of driftFollowers) followDrift(o, controls.target, driftAngle);
@@ -3484,31 +3496,29 @@ export async function createCity(
   /**
    * The islands that have landed come into the town, each in a frame that doesn't show it come: while
    * nobody looks (before the first frame, in a hidden tab, the stage scrolled away, Inspect's building
-   * alone in it), where the rule hides it or it is out of the frame, under the visitor's hand as it moves
-   * the view (as a hidden one comes back), or as the camera that waited for them all sets off. With
-   * the last of them the calls that waited are made; or without the ones that are late (mayWait) or
-   * missing. And a frame at rest with an island's place in it has it fade in (dissolve): a phone's, which
-   * grew to the whole screen round the town alone as City mode was asked for, or one the visitor's own
-   * hand or a zoom button took there before the islands stood. So does one that stands already, and that
-   * City mode would have pop up there.
+   * alone in it), where the rule hides it or it is out of the frame, or as the camera that waited for
+   * them all sets off. With the last of them the calls that waited are made; or without the ones that are
+   * late (mayWait) or missing. And where a frame has the place of one in it (a phone's, which grew to the
+   * whole screen round the town alone as City mode was asked for; one the visitor's own hand or a zoom
+   * button took there before the islands stood), or of one that stands already and that City mode would
+   * have pop up there, they fade in (dissolve), but only over a view that stands still: not under the
+   * visitor's hand, nor over a town that glides or turns.
    */
   function admitIslands() {
     const setOff = kept.length > 0 && (overdue || landed.size === awaited.size);
     if (veil || !(landed.size || setOff)) return;
-    const unseen = !skyKnown || document.hidden || !inViewport || !!inspect,
-      // (A glide's own way is in both of these already; a drag may have one under it, as when it takes over a zoom button's.)
-      inHand = (!tween || hover.dragging) && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8);
     camera.updateMatrixWorld();
-    if (!unseen && !inHand) {
+    const unseen = !skyKnown || document.hidden || !inViewport || !!inspect,
       // (Asked for in a frame with no more of any of them in it than a cut slice, City mode has them all come as it sets off.)
-      const fades = setOff ? !reduced && unshown().some(({ id }) => islandOnScreen(neighbours[id].seen).share > 0.5) : !tween && [...landed].some(wouldShow);
-      if (fades) {
-        veil = 'due';
-        return;
-      }
+      fades = !unseen && (setOff ? !reduced && unshown().some(({ id }) => islandOnScreen(neighbours[id].seen).share > 0.5) : [...landed].some(wouldShow));
+    if (fades && rest > STILL_FOR) {
+      veil = 'due';
+      return;
     }
+    // (The calls wait for the view to stand still, but no longer than for the islands.)
+    if (fades && setOff) return overdue ? handOver() : undefined;
     for (const id of landed) {
-      if (!unseen && !inHand && !setOff && wouldShow(id)) continue;
+      if (fades && wouldShow(id)) continue;
       landed.delete(id);
       awaited.delete(id);
     }
@@ -3558,8 +3568,9 @@ export async function createCity(
     for (const { call } of kept.splice(0)) call();
   }
   /**
-   * The same before their moment: an island that stands, hidden so far, and that they would have pop up
-   * there comes in like one that has only just landed (admitIslands).
+   * The same before their moment, as the visitor's hand takes the view over: an island that stands, hidden so
+   * far, and that they would have pop up there comes in like one that has only just landed (admitIslands).
+   * From here on the view moves.
    */
   function handOver() {
     const hidden = kept.length && !veil ? unshown() : [];
@@ -3569,6 +3580,7 @@ export async function createCity(
         awaited.add(id);
         landed.add(id);
       }
+    rest = 0;
   }
   /**
    * The page's calls, of which those that frame the view in City mode, and City mode itself, wait while an
@@ -3576,7 +3588,7 @@ export async function createCity(
    * if the call had only just come, so a visitor who is faster than the build never flies out over a sea
    * without the islands, nor sees one of them pop up (admitIslands). (The page itself answers at once, and
    * the visitor's own hand on the map never waits: City mode's gestures are there from the start (setHands),
-   * and the first of them, OrbitControls' 'start', releases the calls.)
+   * and the first of them, OrbitControls' 'start', has the calls made: handOver.)
    */
   function patient(calls: CityAPI): CityAPI {
     const waiting = { ...calls };
@@ -3863,7 +3875,7 @@ export async function createCity(
       visibilityObserver.disconnect();
       renderer.domElement.removeEventListener('wheel', wheelIntent, true);
       renderer.domElement.removeEventListener('pointerdown', touchIntent, true);
-      controls.removeEventListener('start', release);
+      controls.removeEventListener('start', handOver);
       controls.removeEventListener('start', cancel);
       if (veil && veil !== 'due') veil.cancel();
       controls.dispose();

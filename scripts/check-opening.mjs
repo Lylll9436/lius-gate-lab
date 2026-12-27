@@ -714,15 +714,16 @@ await check('Inspect in the wait', async () => {
 });
 // Their hand on the map never waits, whatever it does there: the wheel and one finger are the map's as soon
 // as City mode is asked for. The first gesture has the calls that wait made, and the view is the hand's.
+const touch = (type, x) => Object.assign(new Event(type), { pointerType: 'touch', pointerId: 1, button: 0, clientX: x, clientY: 300, pageX: x, pageY: 300 });
+const notch = (deltaY, x, y) => Object.assign(new Event('wheel', { cancelable: true }), { deltaY, ctrlKey: false, metaKey: false, clientX: x, clientY: y });
 const hand = {
   wheel(canvas) {
-    for (let i = 0; i < 4; i++) canvas.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -100, ctrlKey: false, metaKey: false, clientX: 700, clientY: 400 }));
+    for (let i = 0; i < 4; i++) canvas.dispatchEvent(notch(-100, 700, 400));
   },
   'one finger'(canvas) {
-    const at = (type, x) => Object.assign(new Event(type), { pointerType: 'touch', pointerId: 1, button: 0, clientX: x, clientY: 300, pageX: x, pageY: 300 });
-    canvas.dispatchEvent(at('pointerdown', 300));
-    for (const x of [270, 230, 180]) canvas.dispatchEvent(at('pointermove', x));
-    canvas.dispatchEvent(at('pointerup', 180));
+    canvas.dispatchEvent(touch('pointerdown', 300));
+    for (const x of [270, 230, 180]) canvas.dispatchEvent(touch('pointermove', x));
+    canvas.dispatchEvent(touch('pointerup', 180));
   },
 };
 for (const [name, moves] of Object.entries(hand))
@@ -784,10 +785,12 @@ for (const city of [false, true])
     if (city) it.api.enter('tropic-island');
     it.api.zoom(1.1);
     assert(!it.state().kept, 'After that the next call waits again.');
-    if (city) it.api.overview(true);
-    await pass(2000);
+    if (city) it.api.select('sky-island');
+    await pass(3000);
     there = true;
-    assert(!city || (await goOn(() => it.state().veil, 5000)), 'Once it is there, the island does not fade in.');
+    // (The wheel takes the view out of that file to the whole town, which tips back for a while after it.)
+    if (city) for (let i = 0; i < 20; i++) it.mount.children[0].dispatchEvent(notch(100, 200, 400));
+    if (city) await it.fades(ISLANDS, 5000);
     await it.stands(5000);
     await pass(500);
     assert.deepEqual(it.shown(), ISLANDS, 'Once it is there, the island is not shown.');
@@ -819,6 +822,96 @@ for (const [how, islands, come, within] of [
     assert(waited < within, `The camera sets off after ${waited.toFixed(1)} s.`);
     await it.leaves(how === 'and one fails' ? 1 : 0);
     return `sets off after ${waited.toFixed(1)} s, with ${come.join(' and ') || 'none'}`;
+  });
+// Nor does one pop up, or fade in, over a view that moves: not under the hand that takes it over in the wait, be
+// the finger still for a moment, or the wheel between two notches; nor over a town that turns, glides or swings
+// back to its idle drift. What stands and what lands meanwhile (the tropic island: once `it.tropic` is set) fades
+// in when the view is at rest.
+const moving = {
+  async 'a finger on the map'(it, asks, still) {
+    const at = (type, x) => it.mount.children[0].dispatchEvent(touch(type, x));
+    await asks();
+    at('pointerdown', 100);
+    it.tropic = true;
+    // (There and back, so that the islands' places stay in the frame.)
+    await still(100, (i) => (i < 20 || i > 80) && at('pointermove', i < 20 ? 100 + 2 * i : 300 - 2 * i));
+    at('pointerup', 102);
+    await it.fades(ISLANDS, 2000);
+  },
+  async 'the wheel on the map'(it, asks, still) {
+    const turns = (i) => i % 6 || it.mount.children[0].dispatchEvent(notch(i % 12 ? 100 : -100, 195, 422));
+    await asks();
+    await still(60, turns);
+    await it.fades(['sky-island'], 2000);
+    await goOn(() => !it.state().veil, 1000);
+    // (What is in view by now stays there, whether the hand or the end of the wait has the next calls made.)
+    for (const ends of [() => turns(0), () => {}]) {
+      it.api.zoom(1.1);
+      assert(it.state().kept, 'The next call waits for no island: this checks nothing.');
+      ends();
+      await goOn(() => !it.state().kept || it.state().veil, 2500);
+      await pass(FRAME);
+      assert(!it.state().veil && it.shown().join() === 'sky-island', 'An island that is in view goes, or fades in once more.');
+    }
+    it.tropic = true;
+    await it.fades(ISLANDS, 2000);
+  },
+  async 'a town that turns'(it, asks, still) {
+    // (Its last quarter turn begins as the wait ends.)
+    for (let i = 0; i < 8; i++) it.api.rotate();
+    await pass(2000);
+    await asks();
+    await still(160);
+    assert(!it.state().kept, 'City mode waits longer than 2.5 s, for the town to stand still.');
+    await it.fades(['sky-island'], 4000);
+    await goOn(() => !it.state().veil, 1000);
+    it.tropic = true;
+    // (The town stands still as the island lands: the glide begins with the next frame.)
+    await goOn(() => it.state().landed.length, 5000);
+    it.api.zoom(0.3);
+    await it.fades(ISLANDS, 4000);
+  },
+  async 'a town that drifts back to its course'(it, asks, still) {
+    // (After 22 s of its slow swing it has the farthest to go.)
+    it.tropic = true;
+    it.api.setDrift(true);
+    globalThis.__city.setTime(22);
+    await asks();
+    await still(60);
+    await it.fades(ISLANDS, 2000);
+  },
+};
+for (const [how, goes] of Object.entries(moving))
+  await check(`City mode on a phone, and ${how}`, async () => {
+    const it = visit({
+      phone: true,
+      islands: {
+        *'tropic-island'() {
+          while (!it.tropic) yield WAITING;
+        },
+      },
+    });
+    await it.opens(5000);
+    await goes(
+      it,
+      async () => {
+        it.api.setCityMode(true);
+        it.api.overview(true);
+        await goOn(() => !it.state().awaited.includes('sky-island'), 1000);
+        // (Long enough for a view at rest to count as that.)
+        await pass(300);
+      },
+      async (frames, each = () => {}) => {
+        for (let i = 0; i < frames; i++) {
+          each(i);
+          await pass(FRAME);
+          assert(!it.shown().length && !it.state().veil, `Over a view that moves there comes ${it.shown().join(' and ') || 'a fade'}.`);
+        }
+        assert(it.state().landed.length, 'No island is there yet: this checks nothing.');
+      },
+    );
+    await it.leaves();
+    return 'what stands fades in once the view is at rest';
   });
 
 // The page itself (page.tsx) on its town. Its buttons are let go as the town comes, and one pressed at once
