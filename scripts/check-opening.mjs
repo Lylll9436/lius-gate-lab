@@ -13,19 +13,27 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   load = (name) => import(pathToFileURL(path.join(output, name + '.mjs')).href);
 await fs.mkdir(output, { recursive: true });
 await fs.copyFile(path.join(root, 'content/lab.json'), path.join(output, 'lab.json'));
-// Two of the scene's modules hand one function each to the case at hand (`stand` below): the town's
-// builder and the rehearsal, which can then be given another one, or one that fails.
-const stood = { 'town-build': 'buildTownInSteps', 'city-opening': 'rehearse' };
+// Some modules hand one function each to the case at hand (`stand` below): the town's builder and the
+// rehearsal, which can then be given another one, or one that fails; and the page's sky.
+const stood = { 'town-build': 'buildTownInSteps', 'city-opening': 'rehearse', 'use-sky': 'useGlasgowSky' };
 for (const file of await fs.readdir(path.join(root, 'app'))) {
-  if (!file.endsWith('.ts')) continue;
-  const name = file.slice(0, -3),
-    { outputText } = ts.transpileModule(await fs.readFile(path.join(root, 'app', file), 'utf8'), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-    });
-  await fs.writeFile(path.join(output, stood[name] ? `${name}.own.mjs` : `${name}.mjs`), outputText.replace(/(['"])\.\/([\w-]+)\1/g, "'./$2.mjs'").replace("'../content/lab.json'", "'./lab.json'"));
+  const [, name] = /^([\w-]+)\.tsx?$/.exec(file) ?? [];
+  if (!name) continue;
+  const { outputText } = ts.transpileModule(await fs.readFile(path.join(root, 'app', file), 'utf8'), {
+      fileName: file,
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+    }),
+    // (React is the stand-in below, under which no icon is ever drawn.)
+    code = outputText
+      .replace(/import ({[^}]*}) from 'lucide-react'/, 'const $1 = {}')
+      .replace(/(['"])react(\/jsx-runtime)?\1/g, "'./react.mjs'")
+      .replace(/(['"])\.\/([\w-]+)\1/g, "'./$2.mjs'")
+      .replace("'../content/lab.json'", "'./lab.json'");
+  await fs.writeFile(path.join(output, stood[name] ? `${name}.own.mjs` : `${name}.mjs`), code);
 }
 for (const [name, given] of Object.entries(stood))
   await fs.writeFile(path.join(output, `${name}.mjs`), `import { ${given} as own } from './${name}.own.mjs';\nexport * from './${name}.own.mjs';\nexport const ${given} = (...given) => globalThis.stand.${given}(own, ...given);\n`);
+await fs.writeFile(path.join(output, 'react.mjs'), 'export const { useState, useRef, useCallback, useEffect, useLayoutEffect, useSyncExternalStore, memo, jsx, jsxs, Fragment } = globalThis.react;');
 
 /* ------------------------------------------------------------------ */
 /* The page                                                             */
@@ -61,7 +69,8 @@ async function goOn(done, ms = 120000) {
     let next = null;
     for (const job of page.jobs) if (!next || due(job) < due(next)) next = job;
     if (!next || due(next) > end) {
-      page.clock = end;
+      // (A job may have run past it.)
+      page.clock = Math.max(page.clock, end);
       return false;
     }
     page.jobs.delete(next);
@@ -136,8 +145,14 @@ const listening = new EventTarget(),
 Object.assign(globalThis, {
   window: globalThis,
   self: globalThis,
-  document: Object.assign(new EventTarget(), { createElement: (tag) => new Part(tag), createElementNS: (_, tag) => new Part(tag) }),
+  document: Object.assign(new EventTarget(), { createElement: (tag) => new Part(tag), createElementNS: (_, tag) => new Part(tag), documentElement: { dataset: {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null }),
   location: { search: '?debug', hash: '', href: 'http://localhost/?debug' },
+  history: {
+    state: null,
+    pushState: (state, _, hash = location.hash) => (Object.assign(location, { hash, href: 'http://localhost/?debug' + hash }), (history.state = state)),
+    replaceState: (...given) => history.pushState(...given),
+  },
+  scrollTo() {},
   devicePixelRatio: 1,
   setTimeout: timer,
   clearTimeout: drop,
@@ -147,7 +162,7 @@ Object.assign(globalThis, {
     port1 = {};
     port2 = { postMessage: () => (page.tasks++, later('task', page.clock, () => this.port1.onmessage({}))) };
   },
-  matchMedia: (query) => Object.assign(new EventTarget(), { matches: /coarse/.test(query) && page.coarse }),
+  matchMedia: (query) => Object.assign(new EventTarget(), { matches: /min-width/.test(query) ? page.size[0] >= parseInt(query.split(': ')[1]) : /coarse/.test(query) && page.coarse }),
   ResizeObserver: class {
     observe() {}
     disconnect() {}
@@ -161,7 +176,9 @@ for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent'])
 Object.defineProperty(document, 'hidden', { get: () => page.hidden });
 Object.defineProperty(globalThis, 'performance', { value: { now: () => (page.clock += TICK) } });
 Object.defineProperty(globalThis, 'navigator', { value: { hardwareConcurrency: 8, deviceMemory: 8 } });
-const idle = (run) => later('idle', page.clock + 4, () => run({ didTimeout: false, timeRemaining: () => 8 }));
+/** Idle time: soon, and 8 ms of it; or never, with only the limit the caller set to it (`page.idle`). */
+const idle = (run, { timeout = Infinity } = {}) =>
+  page.idle ? later('idle', page.clock + 4, () => run({ didTimeout: false, timeRemaining: () => 8 })) : later('idle', page.clock + timeout, () => run({ didTimeout: true, timeRemaining: () => 0 }));
 
 /* ------------------------------------------------------------------ */
 /* The graphics                                                         */
@@ -176,7 +193,7 @@ const idle = (run) => later('idle', page.clock + 4, () => run({ didTimeout: fals
  * Chrome while its GPU process is busy; or 'never'. To ask outright (gl.getError(); `page.asks` has when) is
  * a round trip that holds the page for `page.gpu.ask` ms, or until the GPU is through; what it brings about
  * a fence shows `page.gpu.late` ms after it. As in Chrome, a fence looked at twice in one task gives the
- * same answer twice.
+ * same answer twice. Whatever the context makes is of its `age`, and dead once it was lost.
  */
 function graphics(canvas) {
   let constants = 1,
@@ -198,7 +215,7 @@ function graphics(canvas) {
         if (gpu.tells !== 'never') asked.through = page.clock;
         return 0;
       },
-      getContextAttributes: () => ({ alpha: true, depth: true, premultipliedAlpha: false }),
+      getContextAttributes: () => (lost ? null : { alpha: true, depth: true, premultipliedAlpha: false }),
       getExtension: (name) => (lost || (name === 'KHR_parallel_shader_compile' && !gpu.parallel) || /multisampled|multi_draw/.test(name) ? null : { COMPLETION_STATUS_KHR: COMPLETION_STATUS }),
       getSupportedExtensions: () => [],
       getShaderPrecisionFormat: () => ({ precision: 23, rangeMin: 127, rangeMax: 127 }),
@@ -235,7 +252,7 @@ function graphics(canvas) {
     {
       get(_, name, self) {
         if (typeof name !== 'string') return undefined;
-        const value = /^[A-Z][A-Z0-9_]*$/.test(name) ? constants++ : name.startsWith('create') ? () => (lost ? null : {}) : () => {};
+        const value = /^[A-Z][A-Z0-9_]*$/.test(name) ? constants++ : name.startsWith('create') ? () => (lost ? null : { age }) : () => {};
         Object.defineProperty(self, name, { value });
         return value;
       },
@@ -251,8 +268,88 @@ function graphics(canvas) {
       age++;
       canvas.dispatchEvent(new Event('webglcontextrestored'));
     },
+    get age() {
+      return age;
+    },
   };
   return Object.setPrototypeOf(own, rest);
+}
+
+/* ------------------------------------------------------------------ */
+/* The page's own code                                                  */
+/* ------------------------------------------------------------------ */
+// As much of React as page.tsx itself needs, with nothing drawn under it. As in React, its layout effects
+// run with the render that asks for them; the others in a task of their own after it, or as the next render
+// comes, before it.
+let rendering = null;
+const kept = (first) => (rendering.hooks[rendering.at++] ??= first()),
+  same = (was, deps) => !!was && !!deps && deps.every((dep, i) => Object.is(dep, was[i])),
+  effect = (when) => (run, deps) => {
+    const it = kept(() => ({}));
+    if (!same(it.deps, deps)) rendering[when].push(Object.assign(it, { run, deps }));
+  },
+  /** (Of the page's parts only the stage is looked at: it gives the town its place, and has all the page's controls.) */
+  jsx = (_, { mount, ctl }) => {
+    if (ctl) Object.assign(rendering.it, { ctl }) && (mount.current = rendering.it.mount);
+  };
+globalThis.react = {
+  useState(first) {
+    const it = kept(() => ({ value: typeof first === 'function' ? first() : first, changed: rendering.changed }));
+    it.set ??= (next) => {
+      const { value } = it;
+      it.value = typeof next === 'function' ? next(value) : next;
+      if (!Object.is(it.value, value)) it.changed();
+    };
+    return [it.value, it.set];
+  },
+  useRef: (current) => kept(() => ({ current })),
+  useCallback(run, deps) {
+    const it = kept(() => ({}));
+    return (same(it.deps, deps) ? it : Object.assign(it, { run, deps })).run;
+  },
+  useEffect: effect('after'),
+  useLayoutEffect: effect('layout'),
+  memo: (part) => part,
+  jsx,
+  jsxs: jsx,
+};
+/** The page itself on the stage of `it`, by an `address`: its controls are `it.ctl`. */
+function render(Page, it, address) {
+  history.pushState(null, '', address);
+  const hooks = [],
+    after = [],
+    run = (effects) => {
+      for (const { off } of effects) off?.();
+      for (const effect of effects) effect.off = effect.run();
+    },
+    flush = () => run(after.splice(0));
+  let due = null;
+  function draw() {
+    drop(due);
+    due = null;
+    flush();
+    rendering = { it, hooks, at: 0, layout: [], after, changed: () => (due ??= later('task', page.clock, draw)) };
+    Page({});
+    run(rendering.layout);
+    later('task', page.clock + 1, flush);
+  }
+  draw();
+  return Object.assign(it, {
+    /** The visitor presses something: what that changes is on the page with it, effects and all. */
+    press(does) {
+      does(it.ctl);
+      while (due) {
+        draw();
+        flush();
+      }
+    },
+    api: {
+      dispose() {
+        for (const { off } of hooks) off?.();
+        drop(due);
+      },
+    },
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -288,6 +385,7 @@ globalThis.stand = {
     return { ...town, later: town.later.map((place) => ({ ...place, code: place.code && (() => (page.file ?? ((own) => own()))(place.code)), build: () => island(place.id, place.build) })) };
   },
   rehearse: (own, ...given) => (page.rehearse ?? own)(...given),
+  useGlasgowSky: () => page.sky,
 };
 /** An island's steps, after whatever the case has it do first (`page.islands`). */
 function* island(id, build) {
@@ -295,36 +393,42 @@ function* island(id, build) {
   return yield* once(id, build());
 }
 const { createCity } = await load('city-scene'),
-  { WAITING } = await load('city-opening');
-const NOON = { night: 0, elevation: 40, azimuth: 180, hours: 12 },
-  ISLANDS = ['sky-island', 'tropic-island', 'cuy-island'];
+  { WAITING } = await load('city-opening'),
+  { default: Home } = await load('page');
+/** The sky as the page tells of it, at noon (`night` 0) or at midnight (1). */
+const skyAt = (night) => ({ night, elevation: 0.7 - night, azimuth: Math.PI, hours: 12 + 12 * night }),
+  ISLANDS = ['sky-island', 'tropic-island', 'cuy-island'],
+  OTHERS = ISLANDS.slice(0, 2);
 /**
- * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`).
- * `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what some do (no parallel
- * compile, no idle callback), `loads` when one that holds its timers back until the page has loaded lets
- * them go (ms), `islands` and `rehearse` what goes wrong with those, `file` how the zoo's own file comes
- * (given what fetches it; at once, if omitted).
+ * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`);
+ * by day or by `night` (1). `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what
+ * some do (no parallel compile, no idle callback), `idle` whether the page ever is, `loads` when a browser
+ * that holds its timers back until the page has loaded lets them go (ms), `islands` and `rehearse` what goes
+ * wrong with those, `file` how the zoo's own file comes (given what fetches it; at once, if omitted). Given an
+ * `address`, it is page.tsx itself that opens the town and calls it (render).
  */
-function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0, islands = {}, rehearse, file } = {}) {
-  Object.assign(page, { hidden: false, loaded: page.clock + loads, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse, file });
+function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false, idle: rests = true, loads = 0, islands = {}, rehearse, file, address } = {}) {
+  Object.assign(page, { sky: skyAt(night), hidden: false, loaded: page.clock + loads, idle: rests, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse, file });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
     mount = new Part('div').appendChild(new Part('div')),
-    it = { mount, city, api: null, failed: null, at: 0, missing: [] };
-  createCity(mount, () => {}, () => {}, { night: () => 0, neighbours: () => it.city, onMissing: (id) => it.missing.push(id) }).then(
+    it = { mount, city, api: null, failed: null, at: 0, told: [], missing: [] };
+  if (address) render(Home, it, address);
+  else createCity(mount, () => {}, () => {}, { night: () => night, neighbours: () => it.city, onLost: (lost) => it.told.push(lost), onMissing: (id) => it.missing.push(id) }).then(
     (api) => Object.assign(it, { api, at: page.clock - began }),
     (error) => (it.failed = error),
   );
   return Object.assign(it, {
     /** The page goes on until the town is on it, within `ms`, and makes its first calls. */
     async opens(ms) {
-      await goOn(() => it.api || it.failed, ms);
+      await goOn(() => (address ? it.ctl.ready || it.ctl.error : it.api || it.failed), ms);
       assert(!it.failed, `The city could not load: ${it.failed?.stack}`);
-      assert(it.api, `No town after ${ms / 1000} s.`);
+      assert(address ? it.ctl.ready : it.api, `No town after ${ms / 1000} s.`);
+      if (address) return;
       it.api.setDrift(false);
       it.api.setCityMode(it.city);
-      it.api.setSky(NOON);
+      it.api.setSky(skyAt(night));
       if (it.city) it.api.overview(true);
       else it.api.reset();
       it.api.setFrameShift(0);
@@ -337,9 +441,23 @@ function visit({ gpu = {}, city = false, phone = false, bare = false, loads = 0,
       const { skyShown, sea } = it.state();
       return ISLANDS.filter((id) => (id === 'sky-island' ? skyShown : sea[id].shown));
     },
-    /** Every island is in the town within `ms`, with its building if it has one. */
+    /** `ids`, and no others, come into view within `ms`, and none pops up: they fade in, over a view that stands still. */
+    async fades(ids, ms) {
+      const { camera } = globalThis.__city,
+        had = it.shown().length;
+      let was;
+      await goOn(() => it.shown().length > had || ((was = camera.clone()), false), ms);
+      assert.deepEqual(it.shown(), ids, `In view after ${ms / 1000} s: ${it.shown().join(', ') || 'none'}.`);
+      assert(it.state().veil, `Pops up: ${ids.join(', ')}.`);
+      // (By how much the edge of the frame moves, some 40 units from its middle.)
+      const by = Math.max(camera.position.distanceTo(was.position), 40 * Math.abs(camera.zoom / was.zoom - 1));
+      assert(by < 0.012, `Fades in over a view that moves (by ${by.toFixed(2)} a frame): ${ids.join(', ')}.`);
+    },
+    /** Every island is in the town within `ms`, with its building if it has one; and all of it in the studio light, baked in the context that is there. */
     async stands(ms) {
       assert(await goOn(() => !it.state().awaited.length, ms), `Still waited for after ${ms / 1000} s: ${it.state().awaited.join(', ')}.`);
+      const { scene, renderer } = globalThis.__city;
+      assert.equal(renderer.properties.get(scene.environment ?? {}).__webglTexture?.age, page.context.age, 'The town stands without its studio light.');
       const { city, models, later } = globalThis.__city.model;
       for (const { id } of later) {
         const { groups, model } = lent.get(id).made;
@@ -369,19 +487,20 @@ async function check(name, run) {
   }
 }
 
-await check('a quiet browser', async () => {
-  const it = visit(),
-    at = await it.opens(5000);
-  assert(!page.asks.length && !page.held, `The page is held up by the GPU: ${page.asks.length} outright asks, ${page.held} ms for a program.`);
-  await it.stands(5000);
-  assert(!page.asks.length && !page.held, `The page is held up by the GPU while the islands go up: ${page.asks.length} outright asks, ${page.held} ms for a program.`);
-  await pass(200);
-  const frame = it.state().frameIndex;
-  await pass(200);
-  assert(it.state().frameIndex > frame + 5, 'The town is not drawn.');
-  await it.leaves();
-  return `the town after ${at}, never held up by the GPU, all ${ISLANDS.length} islands after it`;
-});
+for (const night of [0, 1])
+  await check(`a quiet browser${night ? ' by night' : ''}`, async () => {
+    const it = visit({ night }),
+      at = await it.opens(5000);
+    assert(!page.asks.length && !page.held, `The page is held up by the GPU: ${page.asks.length} outright asks, ${page.held} ms for a program.`);
+    await it.stands(5000);
+    assert(!page.asks.length && !page.held, `The page is held up by the GPU while the islands go up: ${page.asks.length} outright asks, ${page.held} ms for a program.`);
+    await pass(200);
+    const frame = it.state().frameIndex;
+    await pass(200);
+    assert(it.state().frameIndex > frame + 5, 'The town is not drawn.');
+    await it.leaves();
+    return `the town after ${at}, never held up by the GPU, all ${ISLANDS.length} islands after it`;
+  });
 await check('by an address in the city', async () => {
   const it = visit({ city: true }),
     at = await it.opens(5000);
@@ -444,21 +563,63 @@ await check('a GPU at work', async () => {
   }
   return ats.join(', ');
 });
+// Everything in, and a moment for the shaders of the lights the town may yet stand in: from then on no press
+// is the first to need one, which would hold its frame until the browser has linked it.
+for (const night of [0, 1])
+  await check(`the first of each view and light, ${night ? 'on a phone by night' : 'by day'}`, async () => {
+    const it = visit({ night, phone: !!night }),
+      programs = () => globalThis.__city.renderer.info.programs.length;
+    await it.opens(5000);
+    await it.stands(5000);
+    await pass(3000);
+    const had = programs();
+    for (const [press, call] of [
+      [night ? 'Day' : 'Night', () => it.api.setSky(skyAt(1 - night))],
+      ['Rain', () => it.api.setRain(true)],
+      ['City', () => (it.api.setCityMode(true), it.api.overview(true))],
+      ['Plan view', () => it.api.setPlan(true)],
+      [`${night ? 'Night' : 'Day'} in Plan view`, () => it.api.setSky(skyAt(night))],
+    ]) {
+      call();
+      await pass(1500);
+      assert(programs() === had && !page.held, `The first press of ${press} needs ${programs() - had} shaders of its own, and holds its frame ${page.held} ms for one.`);
+    }
+    await it.leaves();
+    return `${had} programs do for all`;
+  });
 // A context lost and given back between two looks: what the old one was asked for means nothing to the new.
+// (And one lost for a while, in the very task it was made in: it can't even say what it is.)
 await check('a context lost and given back', async () => {
   const ats = [];
-  for (const ms of [0, 20, 40, 60, 100, 200, 400, 'a fence is out']) {
+  for (const when of ['at once', 0, 20, 40, 60, 100, 200, 400, 'a fence is out']) {
     const it = visit();
     await goOn(() => page.context, 1000);
-    if (ms >= 0) await pass(ms);
-    else await goOn(() => page.fence, 5000);
+    if (when >= 0) await pass(when);
+    else if (when !== 'at once') await goOn(() => page.fence, 5000);
     page.context.lose();
+    if (when === 'at once') await pass(300);
     page.context.restore();
     ats.push(await it.opens(3000));
     await it.stands(5000);
     await it.leaves();
   }
   return ats.join(', ');
+});
+
+// One lost before the town is on the page, and not given back: the page is told so soon after (it says so in
+// the town's place), and once it is back.
+await check('a context lost for long', async () => {
+  const it = visit();
+  await goOn(() => page.fence, 5000);
+  page.context.lose();
+  const at = await it.opens(5000);
+  await pass(5000);
+  assert.deepEqual(it.told, [true], 'The page shows an empty stage and is not told that the graphics are gone.');
+  page.context.restore();
+  assert.deepEqual(it.told, [true, false], 'The page is not told that the graphics are back.');
+  await it.stands(5000);
+  await it.leaves();
+  return at;
 });
 
 // The town may be built before the page is said to have drawn anything: in a tab put away as it opens (no
@@ -484,9 +645,22 @@ await check('timers that wait for the page to load', async () => {
   return at;
 });
 
+// A page that is never idle (a machine whose frames take all its time): the islands go up all the same.
+await check('a page that is never idle', async () => {
+  const it = visit({ idle: false }),
+    at = await it.opens(5000);
+  await it.stands(20000);
+  await it.leaves();
+  return at;
+});
+
 // Something in the town's own code fails. The rehearsal only saves time: the town comes without it. An
 // island that can't be built, whether before the town is on the page or after, stays away: the town, the
 // other islands and the calls that wait for them all do not; and it is reported once.
+/** An island that never comes. */
+function* forever() {
+  for (;;) yield WAITING;
+}
 const fails = (what) =>
   function* () {
     for (let i = 0; i < 400; i++) yield;
@@ -510,6 +684,7 @@ for (const id of ISLANDS)
         assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
       }
       assert(await goOn(() => !it.state().awaited.length, 5000), `Still waited for after 5 s: ${it.state().awaited.join(', ')}.`);
+      await pass(FRAME);
       assert(!it.state().kept, 'City mode still waits, for an island that failed.');
       await pass(3000);
       const shown = it.shown();
@@ -542,15 +717,16 @@ await check('Inspect in the wait', async () => {
 });
 // Their hand on the map never waits, whatever it does there: the wheel and one finger are the map's as soon
 // as City mode is asked for. The first gesture has the calls that wait made, and the view is the hand's.
+const touch = (type, x) => Object.assign(new Event(type), { pointerType: 'touch', pointerId: 1, button: 0, clientX: x, clientY: 300, pageX: x, pageY: 300 });
+const notch = (deltaY, x, y) => Object.assign(new Event('wheel', { cancelable: true }), { deltaY, ctrlKey: false, metaKey: false, clientX: x, clientY: y });
 const hand = {
   wheel(canvas) {
-    for (let i = 0; i < 4; i++) canvas.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -100, ctrlKey: false, metaKey: false, clientX: 700, clientY: 400 }));
+    for (let i = 0; i < 4; i++) canvas.dispatchEvent(notch(-100, 700, 400));
   },
   'one finger'(canvas) {
-    const at = (type, x) => Object.assign(new Event(type), { pointerType: 'touch', pointerId: 1, button: 0, clientX: x, clientY: 300, pageX: x, pageY: 300 });
-    canvas.dispatchEvent(at('pointerdown', 300));
-    for (const x of [270, 230, 180]) canvas.dispatchEvent(at('pointermove', x));
-    canvas.dispatchEvent(at('pointerup', 180));
+    canvas.dispatchEvent(touch('pointerdown', 300));
+    for (const x of [270, 230, 180]) canvas.dispatchEvent(touch('pointermove', x));
+    canvas.dispatchEvent(touch('pointerup', 180));
   },
 };
 for (const [name, moves] of Object.entries(hand))
@@ -616,10 +792,12 @@ for (const city of [false, true])
     if (city) it.api.enter('tropic-island');
     it.api.zoom(1.1);
     assert(!it.state().kept, 'After that the next call waits again.');
-    if (city) it.api.overview(true);
-    await pass(2000);
+    if (city) it.api.select('sky-island');
+    await pass(3000);
     there = true;
-    assert(!city || (await goOn(() => it.state().veil, 5000)), 'Once it is there, the island does not fade in.');
+    // (The wheel takes the view out of that file to the whole town, which tips back for a while after it.)
+    if (city) for (let i = 0; i < 20; i++) it.mount.children[0].dispatchEvent(notch(100, 200, 400));
+    if (city) await it.fades(ISLANDS, 5000);
     await it.stands(5000);
     await pass(500);
     assert.deepEqual(it.shown(), ISLANDS, 'Once it is there, the island is not shown, or the one after it is missing.');
@@ -694,12 +872,214 @@ for (const [how, [ms, missed]] of Object.entries(LINE))
       } else {
         assert(Math.abs(after - missed) < 2.5, `The zoo is given up ${after.toFixed(1)} s after its file was sent for.`);
         await pass(3000);
-        assert.deepEqual([it.shown(), it.missing], [ISLANDS.slice(0, 2), ['cuy-island']], 'Without the zoo the town is not as it should be, or the page is not told, or not once.');
+        assert.deepEqual([it.shown(), it.missing], [OTHERS, ['cuy-island']], 'Without the zoo the town is not as it should be, or the page is not told, or not once.');
         assert(camera.zoom < 0.7, `Without the zoo its file shows the sea where it belongs (zoom ${camera.zoom.toFixed(2)}).`);
       }
       await it.leaves(missed === undefined ? 0 : 1);
       return `${at}${missed === undefined ? '' : `, given up after ${after.toFixed(0)} s`}`;
     });
+
+// On a phone City mode has the whole screen round the town at once, and the islands' places in it: they fade in
+// before the camera sets off. So do those that stand where it sets off without one that is late, or fails.
+for (const [how, given, come, within] of [
+  ['and all come', {}, ISLANDS, 1.5],
+  ['and one is late', { islands: { 'tropic-island': forever } }, ['sky-island'], 2.9],
+  ['and one fails', { islands: { 'tropic-island': fails('tropic-island') } }, ['sky-island', 'cuy-island'], 1.5],
+  ["and the zoo's file is late", { file: () => new Promise(() => {}) }, OTHERS, 2.9],
+  ['and all are late', { islands: { 'sky-island': forever } }, [], 2.6],
+])
+  await check(`City mode on a phone, ${how}`, async () => {
+    const it = visit({ phone: true, ...given });
+    await it.opens(5000);
+    // (The town drifts, as the page has it do: that is no movement to wait for, and it is never quicker than at first.)
+    it.api.setDrift(true);
+    const asked = page.clock;
+    it.api.setCityMode(true);
+    it.api.overview(true);
+    if (come.length) await it.fades(come, 2700);
+    assert(it.state().kept, 'The camera sets off before the islands have come.');
+    assert(await goOn(() => !it.state().kept, 3000), 'The camera does not set off.');
+    const waited = (page.clock - asked) / 1000;
+    assert(waited < within, `The camera sets off after ${waited.toFixed(1)} s.`);
+    await it.leaves(how === 'and one fails' ? 1 : 0);
+    return `sets off after ${waited.toFixed(1)} s, with ${come.join(' and ') || 'none'}`;
+  });
+// Nor does one pop up, or fade in, over a view that moves: not under the hand that takes it over in the wait, be
+// the finger still for a moment, or the wheel between two notches; nor over a town that turns, glides or swings
+// back to its idle drift. What stands and what lands meanwhile (the zoo: once `it.zoo` is set) fades in when the
+// view is at rest.
+const moving = {
+  async 'a finger on the map'(it, asks, still) {
+    const at = (type, x) => it.mount.children[0].dispatchEvent(touch(type, x));
+    await asks();
+    at('pointerdown', 100);
+    it.zoo = true;
+    // (There and back, so that the islands' places stay in the frame.)
+    await still(100, (i) => (i < 20 || i > 80) && at('pointermove', i < 20 ? 100 + 2 * i : 300 - 2 * i));
+    at('pointerup', 102);
+    await it.fades(ISLANDS, 2000);
+  },
+  async 'the wheel on the map'(it, asks, still) {
+    const turns = (i) => i % 6 || it.mount.children[0].dispatchEvent(notch(i % 12 ? 100 : -100, 195, 422));
+    await asks();
+    await still(60, turns);
+    await it.fades(OTHERS, 2000);
+    await goOn(() => !it.state().veil, 1000);
+    // (What is in view by now stays there, whether the hand or the end of the wait has the next calls made.)
+    for (const ends of [() => turns(0), () => {}]) {
+      it.api.zoom(1.1);
+      assert(it.state().kept, 'The next call waits for no island: this checks nothing.');
+      ends();
+      await goOn(() => !it.state().kept || it.state().veil, 2500);
+      await pass(FRAME);
+      assert(!it.state().veil && it.shown().join() === OTHERS.join(), 'An island that is in view goes, or fades in once more.');
+    }
+    it.zoo = true;
+    await it.fades(ISLANDS, 2000);
+  },
+  async 'a town that turns'(it, asks, still) {
+    // (Its last quarter turn begins as the wait ends.)
+    for (let i = 0; i < 8; i++) it.api.rotate();
+    await pass(2000);
+    await asks();
+    await still(160);
+    assert(!it.state().kept, 'City mode waits longer than 2.5 s, for the town to stand still.');
+    await it.fades(OTHERS, 4000);
+    await goOn(() => !it.state().veil, 1000);
+    it.zoo = true;
+    // (The town stands still as the island lands: the glide begins with the next frame.)
+    await goOn(() => it.state().landed.length, 5000);
+    it.api.zoom(0.3);
+    await it.fades(ISLANDS, 4000);
+  },
+  async 'a town that drifts back to its course'(it, asks, still) {
+    // (After 22 s of its slow swing it has the farthest to go.)
+    it.zoo = true;
+    it.api.setDrift(true);
+    globalThis.__city.setTime(22);
+    await asks();
+    await still(60);
+    await it.fades(ISLANDS, 2000);
+  },
+};
+for (const [how, goes] of Object.entries(moving))
+  await check(`City mode on a phone, and ${how}`, async () => {
+    const it = visit({
+      phone: true,
+      islands: {
+        *'cuy-island'() {
+          while (!it.zoo) yield WAITING;
+        },
+      },
+    });
+    await it.opens(5000);
+    await goes(
+      it,
+      async () => {
+        it.api.setCityMode(true);
+        it.api.overview(true);
+        await goOn(() => it.state().awaited.length === 1, 1000);
+        // (Long enough for a view at rest to count as that.)
+        await pass(300);
+      },
+      async (frames, each = () => {}) => {
+        for (let i = 0; i < frames; i++) {
+          each(i);
+          await pass(FRAME);
+          assert(!it.shown().length && !it.state().veil, `Over a view that moves there comes ${it.shown().join(' and ') || 'a fade'}.`);
+        }
+        assert(it.state().landed.length, 'No island is there yet: this checks nothing.');
+      },
+    );
+    await it.leaves();
+    return 'what stands fades in once the view is at rest';
+  });
+
+// The page itself (page.tsx) on its town. Its buttons are let go as the town comes, and one pressed at once
+// is not undone by what the page still has to say to the town then: what the page calls it, the town shows.
+for (const [name, press, shown] of [
+  ['Inspect', (ctl) => ctl.inspectBuilding(), inspected],
+  ['Plan view', (ctl) => ctl.togglePlan(), () => globalThis.__city.scene.getObjectByName('districts').visible],
+])
+  await check(`${name} pressed as the town comes`, async () => {
+    const it = visit({ address: '#city/town-hall' });
+    await it.opens(5000);
+    it.press(press);
+    await pass(500);
+    assert(shown(), `The page says ${name}, and the town does not show it.`);
+    await it.leaves();
+    return 'there';
+  });
+// Whatever is pressed on an Inspect, page and town agree on whether it is over: on one that still waits for
+// its island (it opens once that stands, unless it was left), and on an open one.
+const presses = [
+  (ctl) => ctl.reset(),
+  (ctl) => ctl.zoom(1.25),
+  (ctl) => ctl.rotate(),
+  (ctl) => ctl.cycleSky(),
+  (ctl) => ctl.togglePause(),
+  (ctl) => ctl.togglePanel(),
+  (ctl) => ctl.toggleSheet(),
+  (ctl) => ctl.toggleDirectory(),
+  (ctl) => ctl.togglePlan(),
+  (ctl) => ctl.exitInspection(),
+  () => dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' })),
+  (ctl) => ctl.tourStop(2),
+  (ctl) => ctl.select('airport'),
+  (ctl) => ctl.openPark(),
+  (ctl) => ctl.navigate('city', 'overview'),
+  (ctl) => ctl.navigate('reading', 'people'),
+];
+await check('Inspect on the page and in the town', async () => {
+  let there = false;
+  const it = visit({
+      address: '#city/tropic-island',
+      islands: {
+        *'tropic-island'() {
+          while (!there) yield WAITING;
+        },
+      },
+    }),
+    inspect = () => {
+      it.press((ctl) => ctl.navigate('city', 'tropic-island'));
+      it.press((ctl) => ctl.inspectBuilding());
+    };
+  await it.opens(20000);
+  for (const when of ['that waits for its island', 'that is open']) {
+    for (const press of presses) {
+      inspect();
+      it.press(press);
+      await pass(50);
+      assert.equal(!!(inspected() || it.state().studyDue), it.ctl.inspect, `After ${press} on an Inspect ${when}, the page ${it.ctl.inspect ? 'still says Inspect, and the town is over it' : 'has left it, and the town has not'}.`);
+    }
+    inspect();
+    there = true;
+    await it.stands(5000);
+    await pass(50);
+    assert(inspected(), 'Inspect does not open once its island stands.');
+  }
+  await it.leaves();
+  return `one, after ${2 * presses.length} presses`;
+});
+await check('Inspect on an island that fails', async () => {
+  let there = false;
+  const it = visit({
+    address: '#city/tropic-island',
+    islands: {
+      *'tropic-island'() {
+        while (!there) yield WAITING;
+        yield* fails('tropic-island')();
+      },
+    },
+  });
+  await it.opens(20000);
+  it.press((ctl) => ctl.inspectBuilding());
+  there = true;
+  await pass(1000);
+  assert(!it.ctl.inspect && it.ctl.missing && !it.state().studyDue, 'The page still says Inspect, or offers it, though the building will never stand; or the town still means to open it.');
+  await it.leaves(1);
+  return 'over, and offered no more';
+});
 
 assert(found.length, `No case has "${only}" in its name.`);
 log(`Opening checks passed. ${found.join('; ')}.`);
