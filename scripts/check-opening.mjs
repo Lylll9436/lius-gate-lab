@@ -1064,5 +1064,28 @@ for (const [how, waits] of Object.entries({ 'pressed just before that': false, '
     await it.leaves(1);
     return 'over, on the page and in the town';
   });
+// (And of that island alone: whoever looks at another building in Inspect meanwhile stays there.)
+await check('another building in Inspect as an island fails', async () => {
+  let there = false;
+  const it = visit({
+    address: '#city/town-hall',
+    islands: {
+      *'tropic-island'() {
+        while (!there) yield WAITING;
+        yield* fails('tropic-island')();
+      },
+    },
+  });
+  await it.opens(20000);
+  it.press((ctl) => ctl.inspectBuilding());
+  await goOn(inspected, 5000);
+  there = true;
+  await goOn(() => !it.state().awaited.includes('tropic-island'), 5000);
+  await pass(500);
+  assert(it.ctl.inspect && inspected(), 'The page leaves the Inspect of a building that stands, because an island failed.');
+  await it.leaves(1);
+  return 'stays open';
+});
+
 assert(found.length, `No case has "${only}" in its name.`);
 log(`Opening checks passed. ${found.join('; ')}.`);
