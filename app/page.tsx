@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BuildingId, Locale } from './city-data';
 import type { DistrictId } from './city-districts';
 import {
@@ -560,8 +560,11 @@ export default function Home({ opening = false }: { opening?: boolean }) {
     };
   }, []);
 
-  // City mode hands the canvas every gesture; reading mode leaves scrolling to the page.
-  useEffect(() => {
+  // City mode hands the canvas every gesture; reading mode leaves scrolling to the page. (A layout
+  // effect, as the next one is: both are over before anything the same render lets the visitor press
+  // can be pressed. Run a moment after it, as the town comes, they framed the open place over an
+  // Inspect or a Plan view just asked for, which ended it in the town and not on the page.)
+  useLayoutEffect(() => {
     api.current?.setCityMode(explore);
   }, [explore, ready]);
   // Explore mode: the address decides what the camera looks at. A pick turns the camera
@@ -569,7 +572,7 @@ export default function Home({ opening = false }: { opening?: boolean }) {
   // the place already open frames it again (it may have been panned away, or a second click
   // stopped the glide), and leaves Inspect.
   const titledPick = useRef('');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const engine = api.current;
     if (mode !== 'city') return;
     if (engine) frameCity(engine, content);
