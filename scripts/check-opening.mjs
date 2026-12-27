@@ -162,7 +162,11 @@ Object.assign(globalThis, {
     port2 = { postMessage: () => (page.tasks++, later('task', page.clock, () => this.port1.onmessage({}))) };
   },
   matchMedia: (query) => Object.assign(new EventTarget(), { matches: /min-width/.test(query) ? page.size[0] >= parseInt(query.split(': ')[1]) : /coarse/.test(query) && page.coarse }),
+  // (The stage keeps its size, unless a case gives it another one, `page.size`, and has the town told: `page.resized`.)
   ResizeObserver: class {
+    constructor(tell) {
+      page.resized = tell;
+    }
     observe() {}
     disconnect() {}
   },
@@ -825,8 +829,8 @@ for (const [how, islands, come, within] of [
   });
 // Nor does one pop up, or fade in, over a view that moves: not under the hand that takes it over in the wait, be
 // the finger still for a moment, or the wheel between two notches; nor over a town that turns, glides or swings
-// back to its idle drift. What stands and what lands meanwhile (the tropic island: once `it.tropic` is set) fades
-// in when the view is at rest.
+// back to its idle drift, from the very frame on in which it sets off. What stands and what lands meanwhile (the
+// tropic island: once `it.tropic` is set) fades in when the view is at rest.
 const moving = {
   async 'a finger on the map'(it, asks, still) {
     const at = (type, x) => it.mount.children[0].dispatchEvent(touch(type, x));
@@ -869,6 +873,17 @@ const moving = {
     // (The town stands still as the island lands: the glide begins with the next frame.)
     await goOn(() => it.state().landed.length, 5000);
     it.api.zoom(0.3);
+    await it.fades(ISLANDS, 4000);
+  },
+  async 'the phone turned as an island lands'(it, asks) {
+    await asks();
+    await it.fades(['sky-island'], 3000);
+    await pass(1500);
+    it.tropic = true;
+    await goOn(() => it.state().landed.length, 5000);
+    // (The town is framed anew: the glide begins with the frame in which the island would come.)
+    page.size = [844, 390];
+    page.resized();
     await it.fades(ISLANDS, 4000);
   },
   async 'a town that drifts back to its course'(it, asks, still) {

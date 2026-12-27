@@ -3817,11 +3817,11 @@ const laneD3 = {};
         if (ts.isBlock(node) && node.statements[0]?.getText(syntax) === 'const left = aim(camera.zoom) - pitch;') pitchSource = `function pitchStep() ${node.getText(syntax)}`;
         // (How long the view has stood still, asked once a frame has moved it for the last time.)
         const rests = ts.isBlock(node) ? node.statements.findIndex((s) => s.getText(syntax) === 'restAt.copy(camera.position);') : -1;
-        if (rests > 0) restSource = `function restStep() { ${node.statements.slice(rests - 1, rests + 2).map((s) => s.getText(syntax)).join(' ')} }`;
+        if (rests > 0) restSource = `function restStep() { ${node.statements.slice(rests - 1, rests + 3).map((s) => s.getText(syntax)).join(' ')} }`;
         ts.forEachChild(node, collect);
       })(syntax);
       const turning = turnPieces.find((p) => p.startsWith('function turnStep'));
-      assert(code.length === want.length + vars.length + methods.length && turning && glideSource && pitchSource && /\{ rest = .* restZoom = camera\.zoom; \}$/.test(restSource) && ['true', 'false'].includes(firstShown) && tropicFirst === 'false', 'The hiding check must find every piece it runs.');
+      assert(code.length === want.length + vars.length + methods.length && turning && glideSource && pitchSource && /\{ rest = .* restZoom = camera\.zoom; if \(!rest && veil === 'due'\) veil = null; \}$/.test(restSource) && ['true', 'false'].includes(firstShown) && tropicFirst === 'false', 'The hiding check must find every piece it runs.');
       // The tropic island starts hidden, as the sky island does: its land is built shown, so the scene
       // hides it before the first frame (followIslands only calls setShown when the rule changes its mind).
       assert(holds(source, 'tropic.setShown(false);'), 'The scene no longer hides the tropic island before its first frame.');
