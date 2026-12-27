@@ -214,10 +214,12 @@ export function createCuyBuilt(ctx: TownContext) {
         wide = h + (o.lip ?? 0.01);
       return { low: [at(wide, low), at(-wide, low)], bed: [at(wide, 0.016), at(-wide, 0.016)] };
     });
+    // (Inside a corner the ends of its lengths all but meet in one place. Where the way climbs round it, each lies there no higher than the one beside it, or the bed comes up through the lower boards.)
+    const beds = edge.map(({ bed }, i) => bed.map(([x, , z], s): V3 => [x, min(...edge.slice(max(0, i - 1), i + 2).map((e) => e.bed[s]).filter((q) => hypot(q[0] - x, q[2] - z) < 0.04).map((q) => q[1])), z]));
     for (let i = 0; i + 1 < edge.length; i++) {
       const [a, b] = [edge[i], edge[i + 1]];
       under(p, [a.low[0], a.low[1], b.low[1], b.low[0]], tone(o.tones[0], 0.5));
-      p.face([a.bed[0], a.bed[1], b.bed[1], b.bed[0]], [0, 1, 0], tone(o.tones[0], 0.42));
+      p.face([beds[i][0], beds[i][1], beds[i + 1][1], beds[i + 1][0]], [0, 1, 0], tone(o.tones[0], 0.42));
     }
   }
   /** A square post, its foot on y 0, its head a low pyramid. */

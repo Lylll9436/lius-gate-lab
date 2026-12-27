@@ -13621,6 +13621,37 @@ let cuyReport = '';
       }
       assert(met > 4000 && !through, `The sea shines through the zoo's jetty between its boards' ends in ${through} places of ${met}.`);
     }
+    // Under the boards of the loop, of its two bridges and of the cuys' own lies a dark bed, which is what one sees between two
+    // of them; it comes up through none: from straight above, no board has it over itself. (Round the corner where the cuys'
+    // bridge climbs, the bed's lengths meet in one place, each came at its own height, and two dark barbs stood in the boards.)
+    {
+      const { geometry, material } = alone.works.getObjectByName('cuy-timber'),
+        { color, normal } = geometry.attributes,
+        corners = [...geometry.index.array],
+        // (What one looks down on, the beds and the boards' tops.)
+        flat = geometry.clone().setIndex(corners.filter((_, i) => [0, 1, 2].every((k) => normal.getY(corners[i - (i % 3) + k]) > 0.9))),
+        dark = (i) => color.getX(i) + color.getY(i) + color.getZ(i) < 0.42,
+        ways = [[C.cuyLine, C.CUY_BRIDGE.half, 0.02], ...C.BRIDGES.spans.map(({ from, to }) => [[0, 1, 2, 3, 4, 5, 6].map((k) => C.polar(from + ((to - from) * k) / 6, C.BRIDGES.r)), C.BRIDGES.half, 0.05]), [C.LOOP.selva, C.WALK.half, 0.05]],
+        /** In how many places of a way the bed shows between two boards, and in how many it lies over one. */
+        beds = (o, [line, half, by]) => {
+          const n = [0, 0];
+          for (const { x, z, dx, dz } of along(line, by))
+            for (let s = 0.05 - half; s <= half - 0.05; s += by) {
+              down.set(new T.Vector3(x + s * dz, 1.6, z - s * dx), new T.Vector3(0, -1, 0));
+              const [first, next] = down.intersectObject(o);
+              if (first && dark(first.face.a)) n[+(!!next && !dark(next.face.a) && first.point.y - next.point.y < 0.1)]++;
+            }
+          return n;
+        },
+        now = ways.map((way) => beds(new T.Mesh(flat, material), way)),
+        was = flat.clone(),
+        { position } = was.attributes;
+      assert(now.every(([between, over]) => between > 20 && !over), `The dark bed under the zoo's boards shows between them in ${now.map(([between]) => between).join(', ')} places, and lies over them in ${now.map(([, over]) => over).join(', ')} (the cuys' bridge, the loop's two, the boardwalk).`);
+      // The rule sees it as it was: the last length at that corner at its own height.
+      for (let i = 0; i < position.count; i++) if (dark(i) && Math.hypot(position.getX(i) + 0.222, position.getZ(i) + 3.165) < 0.004) position.setY(i, position.getY(i) + 0.035);
+      assert(beds(new T.Mesh(was, material), ways[0])[1] > 5, "The rule does not see the bed that came up through the boards of the cuys' bridge.");
+      cuyReport += '; no bed comes up through its boards';
+    }
     // The way in is lit at night, on the sea's side: a pair of lamps by the jetty's head light both piers of the gate, the
     // flags between them and the jetty's first boards, each of them once, for their pools end at the piers, at the walk's
     // kerb (the walk has a strip from each) and at the boards, which have that light on themselves. And they are the quieter
