@@ -1005,6 +1005,12 @@ const laneD3 = {};
         controls.dispatchEvent({ type: 'end' });
       },
       perUnit: () => (h * camera.zoom) / (camera.top - camera.bottom),
+      // What of the town is drawn at a place of the screen (px), and how far (px) it is drawn from there now.
+      under: (x, y) => new T.Vector3((2 * x) / w - 1, 1 - (2 * y) / h, 0).unproject(camera),
+      away(point, x, y) {
+        const at = point.clone().project(camera);
+        return Math.hypot(((at.x + 1) / 2) * w - x, ((1 - at.y) / 2) * h - y);
+      },
     };
   };
   let notches = 0,
@@ -1040,9 +1046,15 @@ const laneD3 = {};
           }
           // Then notches in and out (or a pair in one frame), off the view's centre.
           for (const deltaY of burst > 1 ? [100] : [100, -100, -100, 100]) {
+            // What the zoom keeps in its place: the point under the pointer, or on the reading page the
+            // middle of the room beside the file. (The sky island's file tips the camera as it zooms.)
+            const still = city ? [0.33 * w, 0.5 * h] : [(0.5 - shift) * w, (0.5 + drop) * h],
+              held = r.under(...still);
             for (let k = 0; k < burst; k++) r.wheel(deltaY, 0.33 * w, 0.5 * h);
             const kept = camera.zoom;
             run.frame();
+            const off = r.away(held, ...still);
+            assert(place === 'sky-island' || off < 0.5, `${burst > 1 ? 'Two wheel notches in one frame' : 'A wheel notch'} ${at} move what stands ${city ? 'under the pointer' : 'beside the panel'} by ${off.toFixed(1)} px.`);
             const view = controls.target.clone();
             let spring = 0,
               slide = 0,
@@ -1087,6 +1099,53 @@ const laneD3 = {};
           assert(lagged < 1e-9 && drift < 0.01 && !glides, `A pinch after + ${at} lags the fingers by ${lagged.toFixed(4)} or moves on by ${drift.toFixed(2)} after they lift, over ${glides} glide frames.`);
         }
   laneD3.wheel = `${notches} wheel notches and pinch moves kept after +, - and in same-frame pairs (the view ${worst.toFixed(2)} px from where the wheel left it at most)`;
+  // The map goes with the finger that takes it (the last look before the zoo went out; on the published
+  // site too): the first drag after the whole map had glided in from a file was undone under the finger, and
+  // a finger put down in mid-glide did not hold the map. cancel() took the camera's zoom for the one to keep
+  // and left the panel offset as the glide had measured it, at the zoom it was bound for (it stops a hair
+  // short of that); the next frame took the difference for a moved panel and glided the view back
+  // (followPanel). Beside the file at 1440 x 900 and on a phone's side, above it on a tablet and a phone
+  // upright, in the overview and in a place's own file, after the glide and in the middle of it: what the
+  // finger was put down on is under it as it lifts and the map has coasted out, at the same zoom.
+  let grabs = 0,
+    slipped = 0;
+  for (const [w, h, shift, drop] of [[1440, 900, 492 / 2880, 0], [844, 390, 0.218, -0.06], [768, 1024, 0, -0.2629], [390, 844, 0, -0.21]])
+    for (const { to, zoom } of [{ to: [0, 0, 0], zoom: 0.9 }, { to: [plan.sites['town-hall'].x, 3, plan.sites['town-hall'].z], zoom: 2.6 }])
+      for (const frames of [600, 12]) {
+        const r = rig(w, h, true),
+          { s, run, camera, controls } = r,
+          at = `at ${w} x ${h} ${frames < 600 ? 'in the middle of a glide' : 'after a glide'} to zoom ${zoom}`;
+        // At rest in the file of a place at the other end of the zooms, then the glide.
+        Object.assign(s, { yaw: Math.PI / 4, targetYaw: Math.PI / 4, frameShift: shift, frameDrop: drop, focusedIds: ['visiting-phd'], targetZoom: zoom > 1 ? 0.9 : 2.6 });
+        s.target.set(plan.sites['visiting-phd'].x, 3, plan.sites['visiting-phd'].z);
+        run.offsetTarget();
+        controls.target.copy(s.target);
+        camera.zoom = s.shownZoom = s.targetZoom;
+        run.align();
+        run.frame();
+        Object.assign(s, { targetZoom: zoom, tween: true });
+        s.target.set(...to);
+        run.offsetTarget();
+        for (let f = 0; f < frames && s.tween; f++) run.frame();
+        assert.equal(s.tween, frames < 600, `The check's glide ${at} is not where it should be.`);
+        // The finger, 60 px left and 60 down in ten moves, a frame each.
+        const from = [0.3 * w, 0.4 * h],
+          kept = camera.zoom,
+          held = r.under(...from);
+        controls.dispatchEvent({ type: 'start' });
+        for (let move = 0; move < 10; move++) {
+          controls._pan(-6, 6);
+          controls.update();
+          run.frame();
+        }
+        controls.dispatchEvent({ type: 'end' });
+        for (let f = 0; f < 150; f++) run.frame();
+        const off = r.away(held, from[0] - 60, from[1] + 60);
+        grabs++;
+        slipped = Math.max(slipped, off);
+        assert(off < 0.5 && Math.abs(camera.zoom - kept) < 1e-9, `The first drag ${at} does not take the map with it: what was under the finger ends ${off.toFixed(1)} px from it, the zoom ${Math.abs(camera.zoom - kept).toFixed(4)} off.`);
+      }
+  laneD3.hand = `${grabs} first drags after a glide and in the middle of one, the map ${slipped.toFixed(2)} px from the finger at most`;
 }
 {
   const pieces = [];
@@ -3192,6 +3251,7 @@ const laneD3 = {};
               yaw: fileBearing,
               targetYaw: fileBearing,
               targetZoom: 1,
+              shownZoom: 1,
               pitch: 1,
               driftAngle: 0,
               panSlack: Infinity,
@@ -3242,6 +3302,7 @@ const laneD3 = {};
               camera.updateMatrixWorld();
               const now = onScreen(was);
               if (!turn.tween) turn.target.copy(controls.target);
+              turn.shownZoom = camera.zoom;
               return Math.hypot(now[0] - at[0], now[1] - at[1]);
             },
             out = () => {
@@ -4700,8 +4761,8 @@ const laneD3 = {};
         assert(!pictures.length, 'Dragged on City mode\'s overview, the islands that have landed fade in under the hand.');
         sky.hover.dragging = false;
         fadeIn('City mode\'s overview dragged as they landed').over();
-        // Nor under a hand on the opening view, while the camera glides under it (the hand took it from the
-        // - button's zoom, so the panel's place is measured again), and once it only holds still there.
+        // Nor under a hand on the opening view, while the camera glides under it (the window's size changes,
+        // and the panel's place with it), and once it only holds still there.
         for (near of seas.keys()) {
           begin();
           run.zoomBy(1 / 1.25);
@@ -4713,6 +4774,7 @@ const laneD3 = {};
             dragToward(...seas[near].at, 0.5);
             none('Dragged in the opening view before they stand');
           }
+          run.setFrameShift(-0.04);
           step();
           assert(sky.tween && tropicIsland().reach > 1, `Dragged in the opening view, the camera does not glide under the hand, or the ${seas[near].name}'s place is out of the frame: the check looks at nothing.`);
           run.landed.add(seas[near].id);

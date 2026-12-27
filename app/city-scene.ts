@@ -2871,6 +2871,13 @@ export async function createCity(
     targetYaw = yaw + shortestAngle(yaw, Math.PI / 4);
     fitOverview();
   }
+  /**
+   * The visitor's hand takes the view over where it stands: at rest, or out of a glide. The panel offset
+   * is measured again with the zoom, at the one last shown: left as the glide had measured it, at the zoom
+   * it was bound for (which it stops a hair short of), it was a moved panel to the next frame (followPanel),
+   * which glided the view back under the finger. (A second notch of the wheel in one frame finds the zoom
+   * already changed; what that does to the offset is that frame's to work out, from the zoom before both.)
+   */
   function cancel() {
     clearHover();
     autoFocus = false;
@@ -2878,6 +2885,7 @@ export async function createCity(
     inspectionAutoFit = false;
     tween = false;
     targetZoom = camera.zoom;
+    if (camera.zoom === shownZoom) panelOffset(shiftApplied);
     lastInteraction = performance.now();
   }
   // (Before the visitor's hand takes the view over, whatever the page asked of it meanwhile: patient.)
