@@ -473,10 +473,13 @@ img {
   height: 100svh;
   z-index: 0;
 }
+/* (City mode is the whole window, however low: the least height is the narrow reading page's. An iPhone on its
+   side with two tabs open has 292 px, and the lowest buttons stood below its edge.) */
 .mode-explore .stage-dock {
   position: fixed;
   inset: 0;
   height: 100svh;
+  min-height: 0;
 }
 .mode-explore .story,
 .mode-explore .site-footer {

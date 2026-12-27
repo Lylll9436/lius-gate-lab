@@ -2503,6 +2503,9 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
       room = Math.min(widest, (share / 100) * width) - 2 * (border + edge);
     assert(needs <= room, `On a phone on its side, ${width} px wide, the file’s two buttons do not fit one row: ${needs.toFixed(1)} px of ${room.toFixed(1)}.`);
   }
+  // City mode is the whole window, however low: held to the reading page's least stage (320 px), it put the
+  // lowest buttons below the edge of an iPhone on its side with two tabs open, 292 px high.
+  assert(has(rule('.mode-explore .stage-dock'), 'min-height: 0'), 'In City mode the stage keeps a least height: in a lower window its lowest buttons are out of reach.');
   // A neighbour's words on a narrow screen: the group's two names in even lines, and the tie's last line
   // never one word by itself, nor one Chinese character (单 stood alone on a phone, 名单 split).
   assert(
