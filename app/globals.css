@@ -3041,6 +3041,17 @@ summary.board-row:hover {
   .is-explore.has-side .tour-control {
     width: var(--side);
   }
+  /* The plan key gives the districts' names alone, side by side: with its lines of text under them it lay on
+     most of the town it explains, and had room for two of the four. (Read aloud, the lines are still there.)
+     Set this close, the fourth still shows at the edge beside an open file. */
+  .is-explore .plan-legend button {
+    flex: 0 0 auto;
+    column-gap: 7px;
+    padding-inline: 7px;
+  }
+  .is-explore .plan-legend small {
+    display: none;
+  }
   /* The stop's name is the file's title, right below: here it is only read out. */
   .is-explore.has-side .tour-control strong {
     position: absolute;

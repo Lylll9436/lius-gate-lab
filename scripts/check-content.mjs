@@ -2524,6 +2524,15 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
       assert(end + 8 <= file, `On a tablet held upright, ${height} px high, the note while the town is built ends at ${end.toFixed(0)} px, behind an open file, which may begin at ${file.toFixed(0)}.`);
     }
   }
+  // On a phone on its side Plan view's key gives the districts' names alone, one beside the other: with the
+  // line under each it lay on most of the town it explains, and showed two of the four. (The line is still read
+  // aloud: it describes its button, in sight or not.)
+  assert(
+    has(rule('.is-explore .plan-legend small', ON_ITS_SIDE), 'display: none') &&
+      has(rule('.is-explore .plan-legend button', ON_ITS_SIDE), 'flex: 0 0 auto') &&
+      /aria-describedby=\{`district-\$\{d\.id\}`\}[\s\S]*?<small id=\{`district-\$\{d\.id\}`\}/.test(await fs.readFile(path.join(root, 'app/city-stage.tsx'), 'utf8')),
+    'On a phone on its side Plan view’s key gives more than the districts’ names, and lies on the town it explains; or their lines are not read aloud.',
+  );
   // A neighbour's words on a narrow screen: the group's two names in even lines, and the tie's last line
   // never one word by itself, nor one Chinese character (单 stood alone on a phone, 名单 split).
   assert(
