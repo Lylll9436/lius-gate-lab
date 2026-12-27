@@ -856,8 +856,31 @@ assert(movers.every((o, k) => o.children.length === 1 && o.children[0].geometry.
       return (n - far.indexOf(min(...far))) * frame;
     });
   assert(behind.every((s) => s > 1) && abs(behind[0] - behind[1]) < 0.04, `After ten Pauses the cuys are ${f3(behind[1])} s behind and their keeper ${f3(behind[0])} (cuy-plan's ZOO_HOLD is for both).`);
+  // (Those that stay too: they stand as they do at the moment he has come to.)
+  const coat = drawnCompany.children[0].geometry.attributes.position;
+  for (let start = 7; start < P; start += 23) {
+    let n = 0;
+    live.update(start, 0, 0);
+    for (let pause = 0; pause < 10; pause++) {
+      for (let held = 0; held < 60; held++) live.update(start + n * frame, 0, 0, animationFrame(true, false, frame));
+      for (let go = 0; go < 60; go++) live.update(start + ++n * frame, 0, 0, animationFrame(false, false, frame));
+    }
+    const after = coat.array.slice();
+    live.update(start + n * frame - behind[0], 0, 0);
+    const off = after.reduce((d, v, i) => max(d, abs(v - coat.array[i])), 0);
+    assert(off < 0.03, `After ten Pauses those that stay are not where their keeper is in the day (${f3(off)} off, from ${start} s).`);
+  }
+  live.update(0, 0, 0);
   said.push(`after ten Pauses still in step with their keeper (${f3(abs(behind[0] - behind[1]))} s)`);
   for (const e of [...entries, his]) e.update(from, 0, 0);
+}
+
+/* ---- out of view nothing is sent to the card: what waits to be sent does not grow (nobody draws here) ---- */
+{
+  const lists = [drawnCompany, ...movers].flatMap((o) => Object.values(o.children[0].geometry.attributes)).map((a) => (a.clearUpdateRanges(), a.updateRanges));
+  for (let n = 0; n < 1200; n++) for (const e of [live, ...entries]) e.update(times.feed[0] + n * frame, 0, 0, animationFrame(false, false, frame));
+  assert(max(...lists.map((l) => l.length)) <= stays.length, `Out of view for 20 s the zoo's animals keep ${max(...lists.map((l) => l.length))} things to send to the card.`);
+  for (const e of [live, ...entries]) e.update(times.feed[0], 0, 0);
 }
 
 /* ---- what those that stay do, a sixtieth of a second at a time, the day round ---- */

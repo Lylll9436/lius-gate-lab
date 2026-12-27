@@ -1026,6 +1026,10 @@ const onBench = (x, z, { x: sx, z: sz, heading } = site.seat) => [(x - sx) * Mat
       entry.update((from + to) / 2, 0, 0);
       return light(him.position.x, him.position.z);
     });
+  const { object: lamps, update: dusk } = model.animated.find((e) => e.object === pools.parent),
+    shines = [0, 0.5, 1].map((n) => (dusk(0, n, 0), lamps.visible ? Math.min(...pools.material.uniforms.light.value.toArray()) : 0));
+  dusk(0, 0, 0);
+  assert(!shines[0] && shines[1] > 0 && shines[2] > shines[1], `The zoo's lamps do not light its ground as night falls (${shines.map(f3).join(', ')}).`);
   assert(lit.every((l) => l >= 0.12), `At night Matias is in the dark at what he does: the lamps' light is ${f3(lit[0])} where he feeds them and ${f3(lit[1])} where he plays.`);
   said.push(`at night the lamps' light ${f3(lit[0])} where he feeds them and ${f3(lit[1])} where he plays (${Math.max(...strength.array).toFixed(2)} at a lamp's foot)`);
   entry.update(0, 0, 0);
