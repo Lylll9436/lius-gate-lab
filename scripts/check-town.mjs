@@ -13126,6 +13126,24 @@ let cuyReport = '';
         [most(['pavement', 'kerb', 'plazaDark'])]: ['plaza', 'kerb', 'sett', 'settDark', 'andesite', 'cream'],
       };
     for (const [limit, names] of Object.entries(families)) for (const name of names) for (const c of [CUY_LOOK[name]].flat()) assert(hsv(c).s <= Number(limit) + 1e-9, `The cuy island's ${name} (${c}) is more saturated (${hsv(c).s.toFixed(2)}) than its family (${Number(limit).toFixed(2)}).`);
+    // The wind's ripples on the desert are soft folds in it, no side of theirs steeper than 2 in 3 or less than 0.86 as
+    // light as the sand it lies on (they were scratches on it at night, and whiskers behind the tower's roof).
+    {
+      const { CUY_GROUND } = await load('cuy-land'),
+        light = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b,
+        folds = [];
+      for (const { geometry, matrixWorld } of meshes.filter((o) => o.material.userData.surfaceKind === 'sand')) {
+        const { position, normal, color } = geometry.attributes;
+        for (let i = 0; i < position.count; i++) {
+          const q = new T.Vector3().fromBufferAttribute(position, i).applyMatrix4(matrixWorld),
+            [x, z] = [q.x - P.x, q.z - P.z];
+          if (Math.hypot(x + 2.7, z - 6) > 2 || q.y - C.dome(x, z) < 0.0045) continue;
+          folds.push({ steep: Math.hypot(normal.getX(i), normal.getZ(i)) / normal.getY(i), light: light([color.getX(i), color.getY(i), color.getZ(i)]) / light(CUY_GROUND.desert(x, z)) });
+        }
+      }
+      const [steepest, darkest] = [Math.max(...folds.map((f) => f.steep)), Math.min(...folds.map((f) => f.light))];
+      assert(folds.length > 50 && steepest < 0.67 && darkest > 0.86, `The ripples on the cuy island's desert (${folds.length} corners) lean ${steepest.toFixed(2)} and are ${darkest.toFixed(2)} as light as the sand.`);
+    }
     cuyReport = `its ground ${meshes.length} meshes and ${triangles} triangles${cuyReport}`;
   }
   {

@@ -1302,7 +1302,7 @@ export function createCuyLand(ctx: TownContext) {
         }
     }
   }
-  /** Wind ripples on the desert: low crescents in one long drift, their crests catching the light and their lee sides in the shade, dying out at their ends. (Little paler than the sand themselves, or they shine out of a cactus's shadow; and none west of the pool or behind the gate's wing, where there was room for three or four short strokes only, which read as scratches.) */
+  /** Wind ripples on the desert: low crescents in one long drift, their crests catching the light and their lee sides in the shade, dying out at their ends. (Little paler than the sand themselves, or they shine out of a cactus's shadow; their lee sides neither steep nor dark, or they are scratches at night and whiskers behind the tower's roof; and none west of the pool or behind the gate's wing, where there was room for three or four short strokes only, which read as scratches.) */
   function* ripples(sand: Sheet): Steps {
     const base = CUY_GROUND.desert,
       [crest, lee] = [rgb(L.ripple[0]), rgb(L.ripple[1])],
@@ -1327,10 +1327,10 @@ export function createCuyLand(ctx: TownContext) {
           continue;
         }
         run.push(
-          ([[-0.13, 0.004, -0.3, 0], [0, 0.036, 0, 1], [0.06, 0.022, 1.1, 2], [0.14, 0.004, 0.35, 3]] as const).map(([d, h, lean, part]) => {
+          ([[-0.13, 0.004, -0.3, 0], [0, 0.036, 0, 1], [0.06, 0.022, 0.65, 2], [0.14, 0.004, 0.35, 3]] as const).map(([d, h, lean, part]) => {
             const [x, z] = at(d * swell),
               ground = base(x, z),
-              c = part === 1 ? mix(ground, crest, 0.45 * swell) : part === 2 ? mix(ground, lee, 0.75 * swell) : ground;
+              c = part === 1 ? mix(ground, crest, 0.45 * swell) : part === 2 ? mix(ground, lee, 0.45 * swell) : ground;
             return sand.at(x, C.dome(x, z) + 0.004 + (h - 0.004) * swell, z, -sin(turn) * lean, 1, cos(turn) * lean, c);
           }),
         );
