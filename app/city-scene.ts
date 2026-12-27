@@ -3521,8 +3521,9 @@ export async function createCity(
     waitTimer = 0,
     // The building Inspect was asked for before its island stood (enter).
     studyDue: BuildingId | null = null,
-    // The island whose turn it is waits for its code (raiseIsland).
-    onTheLine = false;
+    // The island whose turn it is waits for its code (raiseIsland), and since when that is on its way (sendForCode).
+    onTheLine = false,
+    sentFor = Infinity;
   /** Whether the town is on screen (or nobody looks). */
   const shows = () => skyKnown && (frameIndex > 0 || document.hidden || !inViewport);
   /**
@@ -3620,6 +3621,8 @@ export async function createCity(
    * visitor's hand, nor over a town that glides or turns.
    */
   function admitIslands() {
+    // (Where all that is still missing is a file that has been on its way for as long as a view waits, none waits for it once more.)
+    overdue ||= kept.length > 0 && onTheLine && performance.now() - sentFor > ISLANDS_WAIT_MS;
     const setOff = kept.length > 0 && (overdue || landed.size === awaited.size);
     if (veil || !(landed.size || setOff)) return;
     camera.updateMatrixWorld();
@@ -3737,6 +3740,7 @@ export async function createCity(
   const islands = raiseIslands(),
     // (The code that is not here yet sets out ahead of its island's turn: with the town's first frame (step), or at once for a page that opens with them all.)
     sendForCode = () => {
+      sentFor = performance.now();
       for (const { code } of model.later) code?.().catch(() => {});
     };
   if (options.neighbours?.()) sendForCode();

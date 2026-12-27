@@ -502,11 +502,17 @@ for (const night of [0, 1])
     return `the town after ${at}, never held up by the GPU, all ${ISLANDS.length} islands after it`;
   });
 await check('by an address in the city', async () => {
-  const it = visit({ city: true }),
-    at = await it.opens(5000);
-  assert(!it.state().awaited.length, 'A page opened in City mode shows the town before its islands.');
-  await it.leaves();
-  return `${at}, the islands with it`;
+  const at = [];
+  let coming;
+  // (The second visitor's line is slow, and the computer as well until the town is ready: the zoo's file has been sent for longer ago by then than a view waits, and is waited for all the same.)
+  const slowly = (own) => (coming ??= new Promise((come) => (setTimeout(() => (page.gpu.link = 60), 1500), setTimeout(come, 3000))).then(own));
+  for (const given of [{}, { gpu: { link: 1700 }, file: slowly }]) {
+    const it = visit({ city: true, ...given });
+    at.push(await it.opens(5000));
+    assert(!it.state().awaited.length, 'A page opened in City mode shows the town before its islands.');
+    await it.leaves();
+  }
+  return `${at.join(', ')}, the islands with it`;
 });
 
 // A browser whose GPU process is busy tells the page nothing until it is asked outright. It is, late, and
@@ -661,6 +667,8 @@ await check('a page that is never idle', async () => {
 function* forever() {
   for (;;) yield WAITING;
 }
+/** A file that never does. */
+const never = () => new Promise(() => {});
 const fails = (what) =>
   function* () {
     for (let i = 0; i < 400; i++) yield;
@@ -879,13 +887,42 @@ for (const [how, [ms, missed]] of Object.entries(LINE))
       return `${at}${missed === undefined ? '' : `, given up after ${after.toFixed(0)} s`}`;
     });
 
+// Whoever asks for City mode when the town has long been there does not wait another 2.5 s for that file: it has had
+// them, though its island's turn may only come now. For one whose code is here, and that only goes up late, the
+// view does wait.
+const slow = function* () {
+  for (const end = page.clock + 3000; page.clock < end; ) yield WAITING;
+};
+for (const [what, given, after, least, most] of [
+  ["the zoo's file still on the line", { file: never }, 3000, 0, 0.1],
+  ["the zoo's file still on the line, and the sky island about to land", { file: never, islands: { 'sky-island': slow } }, 2600, 0.1, 1],
+  ['the zoo still going up', { islands: { 'cuy-island': forever } }, 3000, 2.4, 2.7],
+])
+  await check(`City mode long after the town, ${what}`, async () => {
+    const it = visit(given);
+    await it.opens(5000);
+    await pass(after);
+    assert.equal(it.state().awaited.length, least && most < 2 ? 3 : 1, 'Not those islands are late: this checks nothing.');
+    const asked = page.clock;
+    it.api.setCityMode(true);
+    it.api.overview(true);
+    await goOn(() => !it.state().kept, 5000);
+    const waited = (page.clock - asked) / 1000;
+    assert(waited >= least && waited < most, `The view waits ${waited.toFixed(1)} s.`);
+    await pass(2000);
+    assert.deepEqual(it.shown(), OTHERS, 'City mode does not show the islands that stand, and them alone.');
+    await it.leaves();
+    return `the view waits ${waited.toFixed(1)} s`;
+  });
+
 // On a phone City mode has the whole screen round the town at once, and the islands' places in it: they fade in
 // before the camera sets off. So do those that stand where it sets off without one that is late, or fails.
-for (const [how, given, come, within] of [
+for (const [how, given, come, within, after = 0] of [
   ['and all come', {}, ISLANDS, 1.5],
   ['and one is late', { islands: { 'tropic-island': forever } }, ['sky-island'], 2.9],
   ['and one fails', { islands: { 'tropic-island': fails('tropic-island') } }, ['sky-island', 'cuy-island'], 1.5],
-  ["and the zoo's file is late", { file: () => new Promise(() => {}) }, OTHERS, 2.9],
+  ["and the zoo's file is late", { file: never }, OTHERS, 2.9],
+  ["and the zoo's file has long been late", { file: never }, OTHERS, 0.5, 3000],
   ['and all are late', { islands: { 'sky-island': forever } }, [], 2.6],
 ])
   await check(`City mode on a phone, ${how}`, async () => {
@@ -893,6 +930,7 @@ for (const [how, given, come, within] of [
     await it.opens(5000);
     // (The town drifts, as the page has it do: that is no movement to wait for, and it is never quicker than at first.)
     it.api.setDrift(true);
+    await pass(after);
     const asked = page.clock;
     it.api.setCityMode(true);
     it.api.overview(true);
