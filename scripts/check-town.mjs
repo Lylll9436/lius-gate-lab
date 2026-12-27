@@ -13373,6 +13373,18 @@ let cuyReport = '';
       }
       assert(kinds.has('paint'), `The ichu or agave at ${s.x}, ${s.z} is not painted but ${[...kinds].join(' and ') || 'not there'}.`);
     }
+    // And a tussock of ichu has no hole in it: looked down on, its middle is blades. (The feet of all of them stood in one
+    // ring, and from behind the island each was a star round a patch of grass.)
+    {
+      const painted = alone.planting.children.filter((o) => o.material.userData.surfaceKind === 'paint'),
+        hollow = PLANTING.ichu.filter((s) =>
+          [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([u, v]) => {
+            down.set(new T.Vector3(s.x + 0.02 * s.s * u, groundAt(s.x, s.z) + 1.5, s.z + 0.02 * s.s * v), new T.Vector3(0, -1, 0));
+            return !down.intersectObjects(painted).length;
+          }),
+        );
+      assert.equal(hollow.length, 0, `The ground shows through the middle of ${hollow.length} of the ${PLANTING.ichu.length} tussocks of ichu, the first at ${hollow[0]?.x.toFixed(2)}, ${hollow[0]?.z.toFixed(2)}.`);
+    }
     // The totora by the pool carries its seed as the plant does: on about every fifth stem one small brown tuft,
     // which nods from just under the stem's point (they were flat rust shards at two thirds of its height).
     {

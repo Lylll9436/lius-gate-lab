@@ -314,7 +314,7 @@ export function climber(S: Sheet, foot: V3, high: number, beam: readonly V3[], m
 /* ------------------------------------------------------------------ */
 /* Sierra                                                               */
 /* ------------------------------------------------------------------ */
-/** A tussock of ichu, the highlands' bunch grass: stiff fine blades in three layers, a skirt on the ground (however it falls), a golden mop and a paler spray standing out of it. */
+/** A tussock of ichu, the highlands' bunch grass: stiff fine blades in three layers, a skirt on the ground (however it falls), a golden mop and a paler spray standing out of it. The further in, the nearer the middle a layer's feet: all of them in one ring left a hole there. */
 export function ichu(S: Sheet, s: Spot, ground: Ground) {
   const h = (n: number) => hash(s.seed * 11.1 + n * 1.3),
     k = s.s,
@@ -324,12 +324,12 @@ export function ichu(S: Sheet, s: Spot, ground: Ground) {
     fallZ = (ground(s.x, s.z + e) - ground(s.x, s.z - e)) / (2 * e),
     soften = (p: V3, u: number): V3 => unit([(p[0] - s.x) * 1.3, u ? 0.75 : 0.55, (p[2] - s.z) * 1.3]);
   let i = 0;
-  for (const [n, rise, long, half, up, both] of [[12, 0.36, 0.5, 0.062, 0.1, false], [13, 0.82, 0.57, 0.054, 0.04, true], [8, 1.22, 0.66, 0.044, 0.02, true]] as const)
+  for (const [n, rise, long, half, up, off, both] of [[12, 0.36, 0.5, 0.062, 0.1, 0.05, false], [13, 0.82, 0.57, 0.054, 0.04, 0.03, true], [8, 1.22, 0.66, 0.044, 0.02, 0, true]] as const)
     for (let j = 0; j < n; j++, i++) {
       const a = ((j + (h(i) - 0.5) * 0.8) / n) * TAU + rise * 3,
         f = 0.93 + 0.14 * h(i + 60),
         fall = fallX * Math.cos(a) + fallZ * Math.sin(a);
-      spike(S, [s.x + Math.cos(a) * 0.05 * k, y + (up + 0.05 * fall) * k, s.z + Math.sin(a) * 0.05 * k], a, rise + (h(i + 40) - 0.5) * 0.3 + Math.atan(fall) * (1.1 - 0.65 * rise), long * k * (0.8 + 0.35 * h(i + 20)), half * k, blend(P('ichuFoot'), P('ichu'), rise > 1 ? 0.8 : 0.5, f), blend(P('ichu'), P('ichuTip'), rise < 0.5 ? 0.2 : rise < 1 ? 0.55 : 1, f), soften, both);
+      spike(S, [s.x + Math.cos(a) * off * k, y + (up + off * fall) * k, s.z + Math.sin(a) * off * k], a, rise + (h(i + 40) - 0.5) * 0.3 + Math.atan(fall) * (1.1 - 0.65 * rise), long * k * (0.8 + 0.35 * h(i + 20)), half * k, blend(P('ichuFoot'), P('ichu'), rise > 1 ? 0.8 : 0.5, f), blend(P('ichu'), P('ichuTip'), rise < 0.5 ? 0.2 : rise < 1 ? 0.55 : 1, f), soften, both);
     }
 }
 const FINE_BIG: LeafRow[] = [
