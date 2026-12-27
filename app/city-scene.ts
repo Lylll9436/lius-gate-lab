@@ -1190,9 +1190,10 @@ export async function createCity(
     shadowSize: 512,
   });
   // The state they are in, and the ones they can go into at once (followLamps: `practising`, one is being made
-  // ready); and how much of their light is still to come up, where they come late.
+  // ready; `drawing`, one of its draws is out); and how much of their light is still to come up, where they come late.
   let lampsAre: Lamps = 'out',
     practising = false,
+    drawing = false,
     rising = 0;
   const practised = new Set<Lamps>();
   // Pointer picking: an invisible box per building, then that building's own meshes (pickTarget).
@@ -3343,22 +3344,22 @@ export async function createCity(
     if (inspect && practised.has('out')) lampsAre = 'out';
     else if (practised.has(due)) lampsAre = due;
     lighting.update(night * (1 - rising), !!inspect, LAMPS[lampsAre]);
-    // (Held up by those draws, a frame says nothing of what the town costs.)
-    if (practising) lend(Infinity);
+    // (Held up by one of those draws, a frame says nothing of what the town costs.)
+    if (drawing) lend(Infinity);
   }
   /** Everything lit drawn in that state, unseen, in the time the frames leave, as long as it is the one they should be in. */
   async function practise(state: Lamps) {
     const [inScene, shadow] = LAMPS[state];
     practising = true;
     try {
-      const all = await inSlices(warmUp.firstDraws([scene], (draw) => lighting.asIf(inScene, shadow, draw)), { pause: () => breathe(() => false), stop: () => disposed || lampsAt(night) !== state, spent: lend });
+      const all = await inSlices(warmUp.firstDraws([scene], (draw) => lighting.asIf(inScene, shadow, draw), (is) => (drawing = is)), { pause: () => breathe(() => false), stop: () => disposed || lampsAt(night) !== state, spent: lend });
       if (all === true) practised.add(state);
     } catch (error) {
       // (Whatever can't be drawn, the lamps come: it only spares the frame.)
       console.error(error);
       practised.add(state);
     }
-    practising = false;
+    practising = drawing = false;
   }
   /**
    * The shaders of the lamps' states (LAMPS) compiled in the browser's background once the town is on

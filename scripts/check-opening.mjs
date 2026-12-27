@@ -156,7 +156,12 @@ Object.assign(globalThis, {
   devicePixelRatio: 1,
   setTimeout: timer,
   clearTimeout: drop,
-  requestAnimationFrame: (run) => later('frame', (Math.floor(page.clock / FRAME) + 1) * FRAME, run),
+  // (A frame of the town's own takes the page `page.slow` ms.)
+  requestAnimationFrame: (run) =>
+    later('frame', (Math.floor(page.clock / FRAME) + 1) * FRAME, (now) => {
+      run(now);
+      if (run.name === 'frame') page.clock += page.slow;
+    }),
   cancelAnimationFrame: drop,
   MessageChannel: class {
     port1 = {};
@@ -455,7 +460,7 @@ const skyAt = (night) => ({ night, elevation: 0.7 - night, azimuth: Math.PI, hou
  * wrong with those. Given an `address`, it is page.tsx itself that opens the town and calls it (render).
  */
 function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false, idle: rests = true, loads = 0, islands = {}, rehearse, address } = {}) {
-  Object.assign(page, { sky: skyAt(night), hidden: false, loaded: page.clock + loads, busy: 0, idle: rests, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
+  Object.assign(page, { sky: skyAt(night), hidden: false, loaded: page.clock + loads, busy: 0, slow: 0, idle: rests, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
@@ -749,6 +754,44 @@ await check('Night as the town comes', async () => {
   assert(slow.longest < 160, `As the lamps lose their shadow, a frame is held for ${slow.longest} ms.`);
   await it.leaves();
   return `the lamps after ${Math.round(1200 + changed)} ms`;
+});
+// Night pressed in Inspect, which is left before they are ready, and the copy of its building with it: nothing
+// counts as drawn for that copy's sake.
+await check('Night in Inspect, and back at once', async () => {
+  const it = visit({ gpu: { first: 60 } });
+  await it.opens(5000);
+  await it.stands(5000);
+  await pass(3000);
+  it.api.enter('town-hall');
+  await pass(800);
+  it.api.setSky(skyAt(1));
+  await pass(100);
+  it.api.select(null);
+  const { longest, changed } = await held(it, 4000);
+  assert(changed < 4000 && lamps()[0]?.intensity > 12, 'Night brings no lamps.');
+  assert(longest < 100, `Back in the town, the lamps hold a frame for ${longest} ms.`);
+  await it.leaves();
+  return `the lamps after ${Math.round(changed)} ms`;
+});
+// A machine too slow for the finest picture finds that out by night as it does by day, though the lamps are being
+// made ready: only the frames held up by their draws are no measure of it. (All of them excused, it found out
+// later, and took a step back up on the way.)
+await check('a slow machine by night', async () => {
+  const it = visit({ night: 1, gpu: { first: 60 }, idle: false }),
+    steps = [0];
+  await it.opens(20000);
+  const began = page.clock;
+  await goOn(() => {
+    const { quality } = it.state();
+    page.slow = 200 * [1, 0.8, 0.7, 0.55, 0.45][quality];
+    if (quality !== steps.at(-1)) steps.push(quality);
+    return quality === 4;
+  }, 60000);
+  const after = (page.clock - began) / 1000;
+  assert.deepEqual(steps, [0, 1, 2, 3, 4], `By night, at 200 ms a frame, the picture goes through these steps: ${steps.join(', ')}.`);
+  assert(after < 17, `By night, at 200 ms a frame, the picture is at its coarsest only after ${after.toFixed(1)} s.`);
+  await it.leaves();
+  return `at its coarsest picture after ${after.toFixed(1)} s`;
 });
 // Something hidden in the town that can't be drawn at all comes to light as the lamps get ready: they come all
 // the same, and it is reported once.
