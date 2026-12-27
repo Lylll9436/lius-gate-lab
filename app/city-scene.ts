@@ -3376,13 +3376,14 @@ export async function createCity(
   /**
    * Each of them as the scene knows it: the frames that hide it (islandHidden's `hides`), what of it can
    * show (`seen`, and the `pool` it lays on the sea; `edge`: the px of either that count, as in
-   * islandShown), and what else it needs to join the town.
+   * islandShown), whether it is `shown`, and what else it needs to join the town.
    */
-  const neighbours: Record<LaterId, { hides: ReadonlySet<BuildingId>; seen: readonly T.Vector3[]; edge: number; pool?: { points: readonly T.Vector3[]; on: T.Object3D }; join?: () => Steps }> = {
+  const neighbours: Record<LaterId, { hides: ReadonlySet<BuildingId>; seen: readonly T.Vector3[]; edge: number; shown: () => boolean; pool?: { points: readonly T.Vector3[]; on: T.Object3D }; join?: () => Steps }> = {
     'sky-island': {
       hides: SKY_HIDES,
       seen: SKY_EXTENT,
       edge: SKY_LEAVE.edge,
+      shown: () => skyShown,
       pool: { points: POOL_SQUARE, on: seaShadow.mesh },
       *join() {
         skyPick = { hit: yield* addSkyHitSteps(city, island), root: island.root };
@@ -3397,8 +3398,11 @@ export async function createCity(
       hides: TROPIC_HIDES,
       seen: TROPIC_SEEN,
       edge: TROPIC_LEAVE.edge,
+      shown: () => tropicShown,
     },
   };
+  /** The islands that are there, but that the view has not shown yet. */
+  const unshown = () => model.later.filter(({ id }) => (landed.has(id) || standing(id)) && !neighbours[id].shown());
   /** Whether this frame would show any of a neighbour island: it has some of its place in it, and doesn't hide it. */
   const wouldShow = (id: LaterId) => {
     const { hides, seen, edge, pool } = neighbours[id];
@@ -3460,8 +3464,7 @@ export async function createCity(
     yield* warmUp.buffers(own, true);
     landed.add(id);
     if (studyDue === id) api.enter(id);
-    // (No frame comes to let it in while nobody looks.)
-    if (!skyKnown || document.hidden || !inViewport) admitIslands();
+    admitSoon();
     yield;
     return built.groups;
   }
@@ -3472,27 +3475,33 @@ export async function createCity(
     missing.add(id);
     if (studyDue === id) studyDue = null;
     options.onMissing?.(id);
-    if (!awaited.size) release();
+    admitSoon();
+  }
+  /** The next frame lets in what has landed (admitIslands). None comes while nobody looks: then it is done at once. */
+  function admitSoon() {
+    if (!skyKnown || document.hidden || !inViewport) admitIslands();
   }
   /**
    * The islands that have landed come into the town, each in a frame that doesn't show it come: while
    * nobody looks (before the first frame, in a hidden tab, the stage scrolled away, Inspect's building
    * alone in it), where the rule hides it or it is out of the frame, under the visitor's hand as it moves
    * the view (as a hidden one comes back), or as the camera that waited for them all sets off. With
-   * the last of them the calls that waited are made. And a frame at rest with an island's place in it has
-   * it fade in (dissolve): a phone's, which grew to the whole screen round the town alone as City mode
-   * was asked for, or one the visitor's own hand or a zoom button took there before the islands stood.
+   * the last of them the calls that waited are made; or without the ones that are late (mayWait) or
+   * missing. And a frame at rest with an island's place in it has it fade in (dissolve): a phone's, which
+   * grew to the whole screen round the town alone as City mode was asked for, or one the visitor's own
+   * hand or a zoom button took there before the islands stood. So does one that stands already, and that
+   * City mode would have pop up there.
    */
   function admitIslands() {
-    if (!landed.size || veil) return;
+    const setOff = kept.length > 0 && (overdue || landed.size === awaited.size);
+    if (veil || !(landed.size || setOff)) return;
     const unseen = !skyKnown || document.hidden || !inViewport || !!inspect,
       // (A glide's own way is in both of these already; a drag may have one under it, as when it takes over a zoom button's.)
-      inHand = (!tween || hover.dragging) && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8),
-      setOff = kept.length > 0 && landed.size === awaited.size;
+      inHand = (!tween || hover.dragging) && (camera.zoom !== shownZoom || controls.target.distanceToSquared(panLast) > 1e-8);
     camera.updateMatrixWorld();
     if (!unseen && !inHand) {
       // (Asked for in a frame with no more of any of them in it than a cut slice, City mode has them all come as it sets off.)
-      const fades = setOff ? !reduced && model.later.some(({ id }) => islandOnScreen(neighbours[id].seen).share > 0.5) : !tween && [...landed].some(wouldShow);
+      const fades = setOff ? !reduced && unshown().some(({ id }) => islandOnScreen(neighbours[id].seen).share > 0.5) : !tween && [...landed].some(wouldShow);
       if (fades) {
         veil = 'due';
         return;
@@ -3503,7 +3512,7 @@ export async function createCity(
       landed.delete(id);
       awaited.delete(id);
     }
-    if (!awaited.size) release();
+    if (setOff || !awaited.size) release();
   }
   /**
    * The islands that have landed come into a frame that shows their places: the picture just drawn,
@@ -3538,8 +3547,7 @@ export async function createCity(
     if (!awaited.size || overdue) return false;
     waitTimer ||= window.setTimeout(() => {
       overdue = true;
-      // (All in by now, the last may still fade in, and the calls are made after that: dissolve.)
-      if (awaited.size) release();
+      admitSoon();
     }, ISLANDS_WAIT_MS);
     return true;
   }
@@ -3548,6 +3556,19 @@ export async function createCity(
   /** The calls that waited, made now, in their order. */
   function release() {
     for (const { call } of kept.splice(0)) call();
+  }
+  /**
+   * The same before their moment: an island that stands, hidden so far, and that they would have pop up
+   * there comes in like one that has only just landed (admitIslands).
+   */
+  function handOver() {
+    const hidden = kept.length && !veil ? unshown() : [];
+    release();
+    for (const { id } of hidden)
+      if (wouldShow(id)) {
+        awaited.add(id);
+        landed.add(id);
+      }
   }
   /**
    * The page's calls, of which those that frame the view in City mode, and City mode itself, wait while an
@@ -3568,7 +3589,7 @@ export async function createCity(
           if ((kept.length || mode) && mayWait()) kept.push({ name, call: () => call(...args) });
           else {
             // (Any that still wait for the islands to fade in go first.)
-            release();
+            handOver();
             call(...args);
           }
           // (Back to reading before they stood: its views do without them.)

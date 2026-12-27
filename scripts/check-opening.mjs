@@ -395,7 +395,8 @@ const { createCity } = await load('city-scene'),
   { WAITING } = await load('city-opening'),
   { default: Home } = await load('page');
 /** The sky as the page tells of it, at noon (`night` 0) or at midnight (1). */
-const skyAt = (night) => ({ night, elevation: 0.7 - night, azimuth: Math.PI, hours: 12 + 12 * night });
+const skyAt = (night) => ({ night, elevation: 0.7 - night, azimuth: Math.PI, hours: 12 + 12 * night }),
+  ISLANDS = ['sky-island', 'tropic-island'];
 /**
  * A visitor opens the page, as page.tsx does: on the reading page, or by an address in the city (`city`);
  * by day or by `night` (1). `gpu` is how the graphics answers (graphics), `bare` a browser that lacks what
@@ -433,6 +434,23 @@ function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false,
     },
     /** What the scene says of itself (city-scene's `?debug`). */
     state: () => globalThis.__city.state(),
+    /** The islands in its view. */
+    shown() {
+      const { skyShown, tropicShown } = it.state();
+      return ISLANDS.filter((id) => (id === 'sky-island' ? skyShown : tropicShown));
+    },
+    /** `ids`, and no others, come into view within `ms`, and none pops up: they fade in, over a view that stands still. */
+    async fades(ids, ms) {
+      const { camera } = globalThis.__city,
+        had = it.shown().length;
+      let was;
+      await goOn(() => it.shown().length > had || ((was = camera.clone()), false), ms);
+      assert.deepEqual(it.shown(), ids, `In view after ${ms / 1000} s: ${it.shown().join(', ') || 'none'}.`);
+      assert(it.state().veil, `Pops up: ${ids.join(', ')}.`);
+      // (By how much the edge of the frame moves, some 40 units from its middle.)
+      const by = Math.max(camera.position.distanceTo(was.position), 40 * Math.abs(camera.zoom / was.zoom - 1));
+      assert(by < 0.012, `Fades in over a view that moves (by ${by.toFixed(2)} a frame): ${ids.join(', ')}.`);
+    },
     /** Every island is in the town within `ms`, with its building if it has one; and all of it in the studio light, baked in the context that is there. */
     async stands(ms) {
       assert(await goOn(() => !it.state().awaited.length, ms), `Still waited for after ${ms / 1000} s: ${it.state().awaited.join(', ')}.`);
@@ -637,6 +655,10 @@ await check('a page that is never idle', async () => {
 // Something in the town's own code fails. The rehearsal only saves time: the town comes without it. An
 // island that can't be built, whether before the town is on the page or after, stays away: the town, the
 // other island and the calls that wait for both do not; and it is reported once.
+/** An island that never comes. */
+function* forever() {
+  for (;;) yield WAITING;
+}
 const fails = (what) =>
   function* () {
     for (let i = 0; i < 400; i++) yield;
@@ -660,11 +682,11 @@ for (const [id, other] of [['sky-island', 'tropic-island'], ['tropic-island', 's
         assert(it.state().kept, 'City mode waits for no island: this checks nothing.');
       }
       assert(await goOn(() => !it.state().awaited.length, 5000), `Still waited for after 5 s: ${it.state().awaited.join(', ')}.`);
+      await pass(FRAME);
       assert(!it.state().kept, 'City mode still waits, for an island that failed.');
       await pass(3000);
-      const { skyShown, tropicShown } = it.state(),
-        shown = { 'sky-island': skyShown, 'tropic-island': tropicShown };
-      assert(shown[other] && !shown[id], `In City mode, ${shown[other] ? 'the island that failed is shown' : `${other} is missing as well`}.`);
+      const shown = it.shown();
+      assert(shown.includes(other) && !shown.includes(id), `In City mode, ${shown.includes(other) ? 'the island that failed is shown' : `${other} is missing as well`}.`);
       await it.leaves(1);
       return at;
     });
@@ -758,7 +780,7 @@ for (const city of [false, true])
     await pass(3000);
     // (Work in a hurry goes from task to task, else it waits for idle time.)
     assert(page.tasks < tasks + 50, 'The view gone without it, the island still goes up in a hurry.');
-    assert(it.state().skyShown && !it.state().tropicShown && globalThis.__city.camera.zoom < 0.7, 'City mode is not entered with the island that stands and without the other.');
+    assert(it.shown().join() === 'sky-island' && globalThis.__city.camera.zoom < 0.7, 'City mode is not entered with the island that stands and without the other.');
     if (city) it.api.enter('tropic-island');
     it.api.zoom(1.1);
     assert(!it.state().kept, 'After that the next call waits again.');
@@ -768,10 +790,35 @@ for (const city of [false, true])
     assert(!city || (await goOn(() => it.state().veil, 5000)), 'Once it is there, the island does not fade in.');
     await it.stands(5000);
     await pass(500);
-    assert(it.state().tropicShown, 'Once it is there, the island is not shown.');
+    assert.deepEqual(it.shown(), ISLANDS, 'Once it is there, the island is not shown.');
     assert.equal(inspected() > 0, !city, city ? 'Inspect opens though the visitor had left it.' : 'Inspect does not open once the building stands.');
     await it.leaves();
     return `the view waits ${(waited / 1000).toFixed(1)} s`;
+  });
+
+// On a phone City mode has the whole screen round the town at once, and the islands' places in it: they fade in
+// before the camera sets off. So do those that stand where it sets off without one that is late, or fails.
+for (const [how, islands, come, within] of [
+  ['and all come', {}, ISLANDS, 1.5],
+  ['and one is late', { 'tropic-island': forever }, ['sky-island'], 2.9],
+  ['and one fails', { 'tropic-island': fails('tropic-island') }, ['sky-island'], 1.5],
+  ['and all are late', { 'sky-island': forever }, [], 2.6],
+])
+  await check(`City mode on a phone, ${how}`, async () => {
+    const it = visit({ phone: true, islands });
+    await it.opens(5000);
+    // (The town drifts, as the page has it do: that is no movement to wait for, and it is never quicker than at first.)
+    it.api.setDrift(true);
+    const asked = page.clock;
+    it.api.setCityMode(true);
+    it.api.overview(true);
+    if (come.length) await it.fades(come, 2700);
+    assert(it.state().kept, 'The camera sets off before the islands have come.');
+    assert(await goOn(() => !it.state().kept, 3000), 'The camera does not set off.');
+    const waited = (page.clock - asked) / 1000;
+    assert(waited < within, `The camera sets off after ${waited.toFixed(1)} s.`);
+    await it.leaves(how === 'and one fails' ? 1 : 0);
+    return `sets off after ${waited.toFixed(1)} s, with ${come.join(' and ') || 'none'}`;
   });
 
 // The page itself (page.tsx) on its town. Its buttons are let go as the town comes, and one pressed at once
