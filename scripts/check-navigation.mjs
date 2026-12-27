@@ -470,7 +470,7 @@ assert.deepEqual(
   'Hidden canvases must not invalidate their last camera frame.',
 );
 // The widest zoom follows the frame's shape: a wide frame's (the last one, 1100 x 720) goes out to
-// City mode's overview of both neighbour islands, a tall one's (360 x 460 before it) stays as it was.
+// City mode's overview of the neighbour islands, a tall one's (360 x 460 before it) stays as it was.
 assert(context.controls.minZoom === WIDEST_ZOOM.wide && WIDEST_ZOOM.wide === 0.4 && WIDEST_ZOOM.tall === 0.45, 'The town\'s widest zoom no longer follows the frame\'s shape (0.4 wide, 0.45 tall).');
 // A new framing carries its panel offset from the start, so one that also turns the camera
 // (each reading chapter has its own bearing) glides: the first turning frame moves the view
@@ -1960,7 +1960,7 @@ const laneD3 = {};
       for (const d of drifts) assert(!overlaps(hull(shape.map((p) => px(w, h, 1, Math.PI / 4 + d, centre, p))), [0, 0, w, h]), `The opening view shows the sky island at ${w} x ${h}, drifted ${d.toFixed(2)}.`);
     }
 
-    // (b) City mode's overview takes in both neighbour islands (the reading page's last shot neither: see
+    // (b) City mode's overview takes in the neighbour islands (the reading page's last shot neither: see
     // above): the sky island north-west of the town and the tropic island south of it. At the opening
     // bearing the frame is bound by its height, the sky island at the top of the part the page's bands
     // leave free and the tropic island at its foot, so it fits at the same zoom beside the file or not:
@@ -2244,7 +2244,7 @@ const laneD3 = {};
           frame(w, h, shift, bearing);
           Object.assign(view, { frameDrop: drop, cityMode: true });
           scene.fitOverview();
-          // (City mode's whole box: the town and both neighbour islands.)
+          // (City mode's whole box: the town and the neighbour islands.)
           const xs = [...scene.islandMarks, ...scene.SKY_MARKS, ...TROPIC_EXTENT, ...CUY_EXTENT].map((p) => p.dot(right)),
             ys = [...scene.islandMarks, ...scene.SKY_MARKS, ...TROPIC_EXTENT, ...CUY_EXTENT].map((p) => p.dot(up)),
             zoom = view.targetZoom,

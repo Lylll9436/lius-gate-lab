@@ -3528,7 +3528,7 @@ export async function createCity(
   const shows = () => skyKnown && (frameIndex > 0 || document.hidden || !inViewport);
   /**
    * The islands built, one after the other, and landed; and last, the lamps' shaders for what is theirs
-   * alone. Whatever of it fails takes nothing else with it, neither the town nor the other island.
+   * alone. Whatever of it fails takes nothing else with it, neither the town nor the other islands.
    */
   function* raiseIslands(): Steps {
     const groups: T.Object3D[] = [];
