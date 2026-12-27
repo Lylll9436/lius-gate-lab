@@ -2544,6 +2544,11 @@ summary.board-row:hover {
   .is-explore.has-file .tour-control > div {
     flex-shrink: 0;
   }
+  /* The note while the town is built stands there too, where the town will be: up to 1111 px wide the file
+     hid its end. */
+  .is-explore.has-file .stage-loading {
+    right: calc(var(--file-width) + 16px);
+  }
   /* A Directory opened during the tour stops short of the tour bar on a short screen. */
   .is-explore.is-touring .directory {
     max-height: calc(100svh - var(--masthead) - 136px);
@@ -2826,6 +2831,11 @@ summary.board-row:hover {
     top: calc(var(--masthead) + 6px);
     left: auto;
   }
+  /* The note while the town is built stands in the middle of what an open file leaves free above it: in the
+     middle of the window it was behind the file, and nothing said that the town was on its way. */
+  .is-explore.has-file .stage-loading {
+    top: 24%;
+  }
 }
 /* Phones in City mode: no control sits on another, and the town keeps most of the screen.
    Portrait, from the bottom up: the explore bar on its own full-width row, the sky and camera
@@ -3040,7 +3050,8 @@ summary.board-row:hover {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .is-explore.has-side .plan-legend {
+  .is-explore.has-side .plan-legend,
+  .is-explore.has-side .stage-loading {
     right: var(--beside);
   }
   .mode-explore .dossier,

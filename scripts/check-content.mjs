@@ -2391,7 +2391,7 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
   );
   const NARROW = '@media (max-width: 960px)',
     rule = (selector, at = '') => rules.find((r) => r.at === at && r.selectors.includes(selector)),
-    has = (r, decl) => !!r && new RegExp(`(^|;)\\s*${decl.replace(/[()]/g, '\\$&')};`).test(r.body);
+    has = (r, decl) => !!r && new RegExp(`(^|;)\\s*${decl.replace(/[()+]/g, '\\$&')};`).test(r.body);
   // The glass in every shared rule beside the language switch, and in the lens's list.
   const surface = rules.find((r) => r.body.includes('--glass-tint: linear-gradient'));
   assert(
@@ -2506,6 +2506,24 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
   // City mode is the whole window, however low: held to the reading page's least stage (320 px), it put the
   // lowest buttons below the edge of an iPhone on its side with two tabs open, 292 px high.
   assert(has(rule('.mode-explore .stage-dock'), 'min-height: 0'), 'In City mode the stage keeps a least height: in a lower window its lowest buttons are out of reach.');
+  // The note while the town is built is in sight beside an open file, where the town will be: left of it on a
+  // wide screen and on a phone on its side, above it on a tablet held upright. In the middle of the window it
+  // stood behind the file, or half so, and nothing said that the town was on its way.
+  {
+    const sheet = rule('.mode-explore .dossier', NARROW),
+      note = rule('.is-explore.has-file .stage-loading', TABLET) ?? rule('.is-explore .stage-loading'),
+      [middle, share] = [note?.body.match(/(?:^|;)\s*top: ([\d.]+)%;/)?.[1], sheet?.body.match(/max-height: ([\d.]+)svh;/)?.[1]].map((n) => Number(n) / 100);
+    assert(
+      has(rule('.is-explore.has-file .stage-loading', '@media (min-width: 961px)'), 'right: calc(var(--file-width) + 16px)') &&
+        has(rule('.is-explore.has-side .stage-loading', ON_ITS_SIDE), 'right: var(--beside)'),
+      'The note while the town is built is not centred in what an open file leaves free beside it: the file hides its end, or all of it.',
+    );
+    for (const height of [501, 600, 1024, 1366]) {
+      const end = middle * height + px(rule('.stage-loading'), 'min-height') / 2,
+        file = (1 - share) * height - px(sheet, 'bottom');
+      assert(end + 8 <= file, `On a tablet held upright, ${height} px high, the note while the town is built ends at ${end.toFixed(0)} px, behind an open file, which may begin at ${file.toFixed(0)}.`);
+    }
+  }
   // A neighbour's words on a narrow screen: the group's two names in even lines, and the tie's last line
   // never one word by itself, nor one Chinese character (单 stood alone on a phone, 名单 split).
   assert(
