@@ -293,7 +293,9 @@ const kept = (first) => (rendering.hooks[rendering.at++] ??= first()),
   },
   /** (Of the page's parts only the stage is looked at: it gives the town its place, and has all the page's controls.) */
   jsx = (_, { mount, ctl }) => {
-    if (ctl) Object.assign(rendering.it, { ctl }) && (mount.current = rendering.it.mount);
+    if (!ctl) return;
+    rendering.it.ctl = ctl;
+    mount.current = rendering.it.mount;
   };
 globalThis.react = {
   useState(first) {
@@ -575,13 +577,13 @@ for (const night of [0, 1])
     await it.stands(5000);
     await pass(3000);
     const had = programs();
-    for (const [press, call] of [
-      [night ? 'Day' : 'Night', () => it.api.setSky(skyAt(1 - night))],
-      ['Rain', () => it.api.setRain(true)],
-      ['City', () => (it.api.setCityMode(true), it.api.overview(true))],
-      ['Plan view', () => it.api.setPlan(true)],
-      [`${night ? 'Night' : 'Day'} in Plan view`, () => it.api.setSky(skyAt(night))],
-    ]) {
+    for (const [press, call] of Object.entries({
+      [night ? 'Day' : 'Night']: () => it.api.setSky(skyAt(1 - night)),
+      Rain: () => it.api.setRain(true),
+      City: () => (it.api.setCityMode(true), it.api.overview(true)),
+      'Plan view': () => it.api.setPlan(true),
+      [`${night ? 'Night' : 'Day'} in Plan view`]: () => it.api.setSky(skyAt(night)),
+    })) {
       call();
       await pass(1500);
       assert(programs() === had && !page.held, `The first press of ${press} needs ${programs() - had} shaders of its own, and holds its frame ${page.held} ms for one.`);
@@ -805,14 +807,14 @@ for (const city of [false, true])
 
 // On a phone City mode has the whole screen round the town at once, and the islands' places in it: they fade in
 // before the camera sets off. So do those that stand where it sets off without one that is late, or fails.
-for (const [how, islands, come, within] of [
-  ['and all come', {}, ISLANDS, 1.5],
-  ['and one is late', { 'tropic-island': forever }, ['sky-island'], 2.9],
-  ['and one fails', { 'tropic-island': fails('tropic-island') }, ['sky-island'], 1.5],
-  ['and all are late', { 'sky-island': forever }, [], 2.6],
-])
+for (const [how, { come, within, ...given }] of Object.entries({
+  'and all come': { come: ISLANDS, within: 1.5 },
+  'and one is late': { islands: { 'tropic-island': forever }, come: ['sky-island'], within: 2.9 },
+  'and one fails': { islands: { 'tropic-island': fails('tropic-island') }, come: ['sky-island'], within: 1.5 },
+  'and all are late': { islands: { 'sky-island': forever }, come: [], within: 2.6 },
+}))
   await check(`City mode on a phone, ${how}`, async () => {
-    const it = visit({ phone: true, islands });
+    const it = visit({ phone: true, ...given });
     await it.opens(5000);
     // (The town drifts, as the page has it do: that is no movement to wait for, and it is never quicker than at first.)
     it.api.setDrift(true);
@@ -931,10 +933,10 @@ for (const [how, goes] of Object.entries(moving))
 
 // The page itself (page.tsx) on its town. Its buttons are let go as the town comes, and one pressed at once
 // is not undone by what the page still has to say to the town then: what the page calls it, the town shows.
-for (const [name, press, shown] of [
-  ['Inspect', (ctl) => ctl.inspectBuilding(), inspected],
-  ['Plan view', (ctl) => ctl.togglePlan(), () => globalThis.__city.scene.getObjectByName('districts').visible],
-])
+for (const [name, { press, shown }] of Object.entries({
+  Inspect: { press: (ctl) => ctl.inspectBuilding(), shown: inspected },
+  'Plan view': { press: (ctl) => ctl.togglePlan(), shown: () => globalThis.__city.scene.getObjectByName('districts').visible },
+}))
   await check(`${name} pressed as the town comes`, async () => {
     const it = visit({ address: '#city/town-hall' });
     await it.opens(5000);
@@ -984,7 +986,7 @@ await check('Inspect on the page and in the town', async () => {
       inspect();
       it.press(press);
       await pass(50);
-      assert.equal(!!(inspected() || it.state().studyDue), it.ctl.inspect, `After ${press} on an Inspect ${when}, the page ${it.ctl.inspect ? 'still says Inspect, and the town is over it' : 'has left it, and the town has not'}.`);
+      assert.equal(!!(inspected() || it.state().studyDue), it.ctl.inspect, `After ${String(press)} on an Inspect ${when}, the page ${it.ctl.inspect ? 'still says Inspect, and the town is over it' : 'has left it, and the town has not'}.`);
     }
     inspect();
     there = true;
