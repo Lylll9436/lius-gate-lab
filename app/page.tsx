@@ -445,6 +445,8 @@ export default function Home({ opening = false }: { opening?: boolean }) {
   function inspectBuilding() {
     if (!b) return;
     setInspect(true);
+    // (A phone's file pulled up to read in full lies over the building.)
+    setSheetFull(false);
     setPlan(false);
     setDirectory(false);
     fileBeforeDirectory.current = false;

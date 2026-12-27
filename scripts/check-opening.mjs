@@ -1158,6 +1158,18 @@ await check('Inspect on the page and in the town', async () => {
   await it.leaves();
   return `one, after ${2 * presses.length} presses`;
 });
+// Pressed in a phone's file pulled up to read in full, Inspect folds the file: it lay over the building.
+await check('Inspect in a file pulled up in full', async () => {
+  const it = visit({ address: '#city/town-hall', phone: true });
+  await it.opens(5000);
+  it.press((ctl) => ctl.toggleSheet());
+  assert(it.ctl.sheetFull, 'The file is not pulled up: this checks nothing.');
+  it.press((ctl) => ctl.inspectBuilding());
+  await pass(500);
+  assert(inspected() && !it.ctl.sheetFull, 'Inspect opens behind the file, which still covers the screen.');
+  await it.leaves();
+  return 'the file folds';
+});
 await check('Inspect on an island that fails', async () => {
   let there = false;
   const it = visit({
