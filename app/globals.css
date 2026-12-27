@@ -1749,6 +1749,7 @@ body:has(.mode-explore),
   margin-bottom: 16px;
 }
 .neighbour-group {
+  container: neighbour-group / inline-size;
   padding: 14px 16px 16px;
   border-radius: 16px;
   background: color-mix(in oklab, var(--ink) 5%, transparent);
@@ -1787,6 +1788,20 @@ body:has(.mode-explore),
   display: flex;
   width: fit-content;
   margin: 10px 0 14px;
+}
+/* Where the card is too narrow for the name and the address on one line, the button names the site alone: on
+   two lines the dot hung at the end of the first, and the letters touched the pill's edge. CUY Lab's in
+   English, 275 px, is by far the longest and gives way first; the others take 249 at most. (Read aloud, the
+   address is still there.) */
+@container neighbour-group (max-width: 274.98px) {
+  .neighbour-group .site-host.is-long {
+    display: none;
+  }
+}
+@container neighbour-group (max-width: 248.98px) {
+  .neighbour-group .site-host {
+    display: none;
+  }
 }
 /* A pill keeps its shape under the keyboard's ring. */
 .site-link:focus-visible {

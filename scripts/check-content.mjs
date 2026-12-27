@@ -1385,7 +1385,8 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         // The island works as a link to its group's site: the button comes right under the group's
         // name, on the file's first screen on a laptop (1440 × 789, a 1440 × 900 screen's browser,
         // and 1280 × 720).
-        siteButton(island, locale),
+        island.site.label[locale],
+        ' · ' + island.site.host,
         group.summary[locale],
         group.connection[locale],
         ...n.links.map((l) => l.label[locale]),
@@ -1413,6 +1414,7 @@ const siteButton = (island, locale) => island.site.label[locale] + ' · ' + isla
         button[0].attrs.href === island.site.url && opensSafely(button[0].attrs) && button[0].attrs['aria-label'] === siteAria(island, locale),
         'The button of ' + place + ' (' + locale + ') does not go to ' + island.site.url + ' in a new tab, safely, read aloud as: ' + siteAria(island, locale),
       );
+      assert.equal(textIn(html, button[0]), siteButton(island, locale), 'The button of ' + place + ' (' + locale + ') does not name the site and its address.');
       for (const { url } of n.links) {
         const own = elements.find((e) => e.name === 'a' && e.attrs.href === url);
         assert(own && opensSafely(own.attrs), n.id + '’s own page ' + url + ' does not open a new tab safely.');
@@ -2538,6 +2540,31 @@ assert.equal(chapterMeta[1].id, 'people', 'Departures comes right after People.'
   for (const at of ['', NARROW]) {
     const corner = (selector) => ['left', 'top'].map((side) => rules.filter((r) => r.at === at && r.selectors.includes(selector)).flatMap((r) => r.body.match(new RegExp(`(?:^|;)\\s*${side}: ([^;]+);`))?.[1] ?? []).at(-1));
     assert(corner('.directory').every((side, i) => side && side === corner('.stage-caption')[i]), `The Directory does not open on the sky chip’s own corner${at && ' up to 960 px'}: a rim of the chip looks out behind it.`);
+  }
+  // The way out to a neighbour's group's website keeps to one line in their file, whatever the card's width: on
+  // two the dot hung at the end of the first. Where the card has no room for both, the button names the site
+  // without its address: the longest (is-long) gives way first, the others together. The words' widths were
+  // measured in Chrome and in a simulated iPhone's Safari (15 px, weight 500); all else is read from the rules.
+  {
+    const words = { 'UIA website · urban-ai.uk': 181.5, 'UAL website · ual.sg': 145.6, 'CUY Lab website · cuylab.org': 211.6, 'UIA 官网 · urban-ai.uk': 155.6, 'UAL 官网 · ual.sg': 119.7, 'CUY Lab 官网 · cuylab.org': 185.7 },
+      gives = (selector) => {
+        const all = rules.filter((r) => r.selectors.includes(selector) && has(r, 'display: none'));
+        assert.equal(all.length, 1, `${selector} gives way in ${all.length} rules.`);
+        return Number(all[0].at.match(/^@container neighbour-group \(max-width: ([\d.]+)px\)$/)?.[1]);
+      },
+      [any, long] = ['.neighbour-group .site-host', '.neighbour-group .site-host.is-long'].map(gives),
+      pill = rules.find((r) => !r.at && r.selectors.includes('.button-primary') && /padding:/.test(r.body));
+    assert(has(rule('.neighbour-group'), 'container: neighbour-group / inline-size'), 'The group’s card no longer tells its button how wide it is.');
+    for (const island of islands)
+      for (const locale of ['en', 'zh']) {
+        const html = renderToStaticMarkup(React.createElement(LabContent, { id: island.place, locale, onOpen() {} })),
+          host = elementsOf(html).find((e) => e.classes.includes('site-host')),
+          name = siteButton(island, locale),
+          room = host?.classes.includes('is-long') ? long : any;
+        assert(words[name], `The button “${name}” has not been measured: measure its words in a browser.`);
+        const width = words[name] + 2 * px(pill, 'padding') + px(pill, 'gap') + 15;
+        assert(width <= room, `The button “${name}” is ${width.toFixed(1)} px long, and keeps its address in a card with ${room} px for it: it breaks into two lines.`);
+      }
   }
   // A neighbour's words on a narrow screen: the group's two names in even lines, and the tie's last line
   // never one word by itself, nor one Chinese character (单 stood alone on a phone, 名单 split).

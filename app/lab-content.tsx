@@ -540,8 +540,9 @@ const siteHost = (url: string) => {
 /**
  * The way out to a neighbour's group's website: the main link off their island's file and their
  * Neighbours card, in the site's primary button with the outbound arrow. `withHost` names the
- * address on it ("UIA website · urban-ai.uk", "CUY Lab website · cuylab.org"); read aloud, it names
- * the address and says it opens in a new tab.
+ * address on it ("UIA website · urban-ai.uk", "CUY Lab website · cuylab.org") where the card has the
+ * room for it on one line (globals.css: over 24 letters in all, `is-long`, it gives way first); read
+ * aloud, it names the address and says it opens in a new tab.
  */
 function GroupSiteLink({
   site,
@@ -567,7 +568,10 @@ function GroupSiteLink({
           : `${named}, opens in a new tab`
       }
     >
-      {withHost && host ? `${label} · ${host}` : label}
+      <span>
+        {label}
+        {withHost && host && <span className={label.length + host.length > 24 ? 'site-host is-long' : 'site-host'}>{` · ${host}`}</span>}
+      </span>
       <ArrowUpRight size={15} aria-hidden="true" />
     </a>
   );
