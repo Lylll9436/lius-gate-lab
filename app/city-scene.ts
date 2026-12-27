@@ -3314,6 +3314,8 @@ export async function createCity(
     rest = !hover.dragging && Math.abs(camera.zoom / restZoom - 1) <= 0.015 * dt && camera.position.distanceTo(restAt) <= 0.6 * dt ? rest + dt : 0;
     restAt.copy(camera.position);
     restZoom = camera.zoom;
+    // (The islands that were to fade in over this frame wait, where the view has set off in it.)
+    if (!rest && veil === 'due') veil = null;
     // The balloon turns with the drift, so it holds its open band of the frame (its update above
     // put it back on its own beat this frame).
     for (const o of driftFollowers) followDrift(o, controls.target, driftAngle);
@@ -3692,7 +3694,6 @@ export async function createCity(
   /**
    * The same before their moment, as the visitor's hand takes the view over: an island that stands, hidden so
    * far, and that they would have pop up there comes in like one that has only just landed (admitIslands).
-   * From here on the view moves.
    */
   function handOver() {
     const hidden = kept.length && !veil ? unshown() : [];
@@ -3702,7 +3703,6 @@ export async function createCity(
         awaited.add(id);
         landed.add(id);
       }
-    rest = 0;
   }
   /**
    * The page's calls, of which those that frame the view in City mode, and City mode itself, wait while an
