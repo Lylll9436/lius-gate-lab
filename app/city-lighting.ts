@@ -1,5 +1,7 @@
 import * as T from 'three';
 
+/** How dark it is as the lamps come on (night, 0 to 1). */
+export const LAMPS_FROM = 0.04;
 /**
  * Real downward light cones attached to lantern apertures.
  * They only join the scene after dusk: during the day every spotlight would still
@@ -42,7 +44,7 @@ export function createStreetLighting(
     /**
      * Call `run` with the lights as one of their states sets them (in the scene or not; with the
      * first one's shadow on or off), then put them back as they were: for compiling the
-     * shaders each state needs before it first comes on.
+     * shaders each state needs, and drawing with them, before it first comes on.
      */
     asIf(inScene: boolean, shadow: boolean, run: () => void) {
       const was = attached,
@@ -56,10 +58,17 @@ export function createStreetLighting(
         setAttached(was);
       }
     },
-    update(night: number, inspecting: boolean) {
-      const wanted = night > 0.04 && !inspecting;
-      setAttached(wanted);
-      for (const light of lights) light.intensity = inspecting ? 0 : night * 13;
+    /**
+     * Their light at `night`: none in Inspect, nor a shadow of theirs on its ground. By themselves they are in
+     * the scene from dusk on, but for Inspect; or in one of their states (asIf), as the town has it.
+     */
+    update(night: number, inspecting: boolean, [inScene, shadow]: readonly [boolean, boolean] = [night > LAMPS_FROM && !inspecting, !!lights[0]?.castShadow]) {
+      setAttached(inScene);
+      for (const [i, light] of lights.entries()) {
+        light.castShadow = i === 0 && shadow;
+        light.shadow.intensity = inspecting ? 0 : 1;
+        light.intensity = inspecting ? 0 : night * 13;
+      }
     },
     dispose() {
       setAttached(false);

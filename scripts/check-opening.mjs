@@ -45,14 +45,15 @@ const TICK = 0.25,
   FRAME = 16,
   { setImmediate: nextTurn } = globalThis,
   { log } = console,
-  page = { clock: 0, turn: 0, tasks: 0, hidden: false, loaded: 0, jobs: new Set(), errors: [] };
+  page = { clock: 0, turn: 0, tasks: 0, hidden: false, loaded: 0, busy: 0, jobs: new Set(), errors: [] };
 // (What the town reports is for the case to judge; three's word that a context was lost, for nobody.)
 console.log = () => {};
 console.error = (error) => page.errors.push(error);
-/** The moment a job is due: a timer once the page has `loaded`; and in a tab put away no frame is drawn, and timers wake once a second. */
+/** The moment a job is due: a timer once the page has `loaded`; a frame once the GPU has its hands free (`page.busy`); and in a tab put away no frame is drawn, and timers wake once a second. */
 function due({ kind, at }) {
   if (kind === 'timer') return Math.max(page.loaded, page.hidden ? Math.ceil(at / 1000) * 1000 : at);
-  return page.hidden && kind !== 'task' ? Infinity : at;
+  if (page.hidden && kind !== 'task') return Infinity;
+  return kind === 'frame' ? Math.max(page.busy, at) : at;
 }
 function later(kind, at, run) {
   const job = { kind, at, run };
@@ -198,7 +199,8 @@ const idle = (run, { timeout = Infinity } = {}) =>
  * a round trip that holds the page for `page.gpu.ask` ms, or until the GPU is through; what it brings about
  * a fence shows `page.gpu.late` ms after it. As in Chrome, a fence looked at twice in one task gives the
  * same answer twice. Whatever the context makes is of its `age`, and dead once it was lost. Its attributes are
- * those it was `wanted` with.
+ * those it was `wanted` with. (And on a first visit, `page.gpu.first`, no frame comes while the GPU draws with a
+ * shader for the first time: firstVisit.)
  */
 function graphics(canvas, wanted) {
   let constants = 1,
@@ -294,6 +296,8 @@ function graphics(canvas, wanted) {
     get age() {
       return age;
     },
+    /** The GPU has `ms` more to do, and is through with it then. */
+    works: (ms) => (through = Math.max(through, page.clock) + ms),
   };
   return Object.setPrototypeOf(own, rest);
 }
@@ -409,9 +413,31 @@ globalThis.stand = {
     animated.splice(0, Infinity, ...alone.animated);
     return { ...town, later: town.later.map((place) => ({ ...place, code: place.code && (() => (page.file ?? ((own) => own()))(place.code)), build: () => island(place.id, place.build) })) };
   },
-  rehearse: (own, ...given) => (page.rehearse ?? own)(...given),
+  rehearse(own, ...given) {
+    if (page.gpu.first) firstVisit(given[0]);
+    return (page.rehearse ?? own)(...given);
+  },
   useGlasgowSky: () => page.sky,
 };
+/**
+ * As the GPU first draws with a lit surface's shader, compiled or not, and with it each form of mesh, it makes
+ * itself ready for that: `page.gpu.first` ms, in which no frame comes. (The other shaders are small. And from an
+ * earlier visit it knows them all by heart.)
+ */
+function firstVisit(renderer) {
+  const { renderBufferDirect } = renderer,
+    forms = new Map(),
+    known = new Set();
+  renderer.renderBufferDirect = (...given) => {
+    renderBufferDirect(...given);
+    const [, , geometry, material] = given;
+    if (!material.isMeshStandardMaterial) return;
+    if (!forms.has(geometry)) forms.set(geometry, Object.entries(geometry.attributes).map(([name, { itemSize, normalized, array }]) => [name, itemSize, normalized, array.constructor.name].join()).sort());
+    const what = [renderer.properties.get(material).currentProgram.id, material.transparent, material.blending, forms.get(geometry)].join();
+    if (!known.has(what)) page.busy = page.context.works(page.gpu.first);
+    known.add(what);
+  };
+}
 /** An island's steps, after whatever the case has it do first (`page.islands`). */
 function* island(id, build) {
   yield* page.islands[id]?.() ?? [];
@@ -433,7 +459,7 @@ const skyAt = (night) => ({ night, elevation: 0.7 - night, azimuth: Math.PI, hou
  * `address`, it is page.tsx itself that opens the town and calls it (render).
  */
 function visit({ gpu = {}, city = false, night = 0, phone = false, bare = false, idle: rests = true, loads = 0, islands = {}, rehearse, file, address } = {}) {
-  Object.assign(page, { sky: skyAt(night), hidden: false, loaded: page.clock + loads, idle: rests, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse, file });
+  Object.assign(page, { sky: skyAt(night), hidden: false, loaded: page.clock + loads, busy: 0, idle: rests, coarse: phone, size: phone ? [390, 844] : [1440, 900], gpu: { link: 60, each: 0, bake: 8, done: 8, ask: 40, late: 0, tells: 'soon', parallel: !bare, ...gpu }, asks: [], held: 0, errors: [], context: null, fence: null, islands, rehearse, file });
   if (bare) delete globalThis.requestIdleCallback;
   else globalThis.requestIdleCallback = idle;
   const began = page.clock,
@@ -512,6 +538,36 @@ async function check(name, run) {
   }
 }
 
+/** The lamps that are in the town, and in every lit surface's shader with it. */
+const lamps = () => globalThis.__city.scene.children.filter((o) => o.isSpotLight);
+/** The next `ms`, each frame of the town's own taking `cost`: how long the longest is held; and when the lamps have joined the town, or left it, how bright they are then, and the longest from that one on. */
+async function held(it, ms, cost = () => 0) {
+  const began = page.clock,
+    had = lamps().length;
+  let { frameIndex } = it.state(),
+    from = began,
+    longest = 0,
+    changed = Infinity,
+    bright = 0,
+    after = 0;
+  await goOn(() => {
+    const now = it.state().frameIndex;
+    if (now > frameIndex) {
+      longest = Math.max(longest, page.clock - from);
+      if (changed < Infinity) after = Math.max(after, page.clock - from);
+      from = page.clock;
+      page.busy = Math.max(page.busy, from + cost(now));
+    }
+    frameIndex = now;
+    if (lamps().length !== had && changed === Infinity) {
+      changed = page.clock - began;
+      bright = lamps()[0]?.intensity ?? 0;
+    }
+    return false;
+  }, ms);
+  return { longest, changed, bright, after };
+}
+
 for (const night of [0, 1])
   await check(`a quiet browser${night ? ' by night' : ''}`, async () => {
     const it = visit({ night }),
@@ -523,8 +579,13 @@ for (const night of [0, 1])
     const frame = it.state().frameIndex;
     await pass(200);
     assert(it.state().frameIndex > frame + 5, 'The town is not drawn.');
+    // (The GPU knows every shader by heart, as on a later visit: the lamps come with the dusk, and go with it.)
+    await pass(3000);
+    it.api.setSky(skyAt(1 - night));
+    const { changed } = await held(it, 2000);
+    assert(changed < (night ? 1700 : 250), `The lamps ${night ? 'leave' : 'join'} the town ${changed} ms after ${night ? 'Day' : 'Night'} is pressed.`);
     await it.leaves();
-    return `the town after ${at}, never held up by the GPU, all ${ISLANDS.length} islands after it`;
+    return `the town after ${at}, never held up by the GPU, all ${ISLANDS.length} islands after it, the lamps ${Math.round(changed)} ms after ${night ? 'Day' : 'Night'}`;
   });
 await check('by an address in the city', async () => {
   const at = [];
@@ -562,8 +623,8 @@ await check('a busy browser, told only when it asks outright', async () => {
 });
 // One that never tells: the waits have an end, all of them together.
 for (const [name, how] of [
-  ['never told', { gpu: { tells: 'never', ask: 200 } }],
-  ['never told, in a browser without the parallel compile and idle time', { gpu: { tells: 'never', ask: 200 }, bare: true }],
+  ['never told', { gpu: { tells: 'never', ask: 200, first: 60 } }],
+  ['never told, in a browser without the parallel compile and idle time', { gpu: { tells: 'never', ask: 200, first: 60 }, bare: true }],
 ])
   await check(name, async () => {
     const it = visit(how),
@@ -571,6 +632,12 @@ for (const [name, how] of [
       gaps = page.asks.slice(1).map((ask, i) => ask - page.asks[i]);
     assert(Math.min(...gaps) > 1000, `Asked outright every ${Math.min(...gaps)} ms, for 200 ms each, though it brings nothing.`);
     await it.stands(20000);
+    // (Nor do the lamps wait for its word on every shader they need: then the frames say when it is through.)
+    await pass(4000);
+    it.api.setSky(skyAt(1));
+    const { longest, changed } = await held(it, 6000);
+    assert(changed < 6000, 'Night brings no lamps.');
+    assert(longest < 220, `Night holds a frame for ${longest} ms.`);
     await it.leaves();
     return at;
   });
@@ -619,29 +686,100 @@ await check('a GPU at work', async () => {
   return ats.join(', ');
 });
 // Everything in, and a moment for the shaders of the lights the town may yet stand in: from then on no press
-// is the first to need one, which would hold its frame until the browser has linked it.
+// is the first to need one, which would hold its frame until the browser has linked it. Nor does one, on a first
+// visit, hold it for all those it changes, linked long since, while the GPU draws with each for the first time
+// (firstVisit): the lamps change every lit surface's. So on the first dusk they join the town, and on the first
+// dawn they leave it, once each has been drawn with unseen, one after the other. (In Inspect by night they stay,
+// unlit.) And what holds up the frames meanwhile is no cost of the town's own, for which a machine that just keeps
+// up, as this one does, would get a coarser picture from then on.
+const keepsUp = (frame) => (frame % 3 ? 32 : 16);
 for (const night of [0, 1])
   await check(`the first of each view and light, ${night ? 'on a phone by night' : 'by day'}`, async () => {
-    const it = visit({ night, phone: !!night }),
+    const it = visit({ night, phone: !!night, gpu: { first: 60 } }),
       programs = () => globalThis.__city.renderer.info.programs.length;
     await it.opens(5000);
     await it.stands(5000);
     await pass(3000);
     const had = programs();
+    let dark = night;
     for (const [press, call] of Object.entries({
-      [night ? 'Day' : 'Night']: () => it.api.setSky(skyAt(1 - night)),
+      Inspect: () => it.api.enter('town-hall'),
+      'the town again': () => it.api.select(null),
+      [night ? 'Day' : 'Night']: () => it.api.setSky(skyAt((dark = 1 - night))),
       Rain: () => it.api.setRain(true),
       City: () => (it.api.setCityMode(true), it.api.overview(true)),
       'Plan view': () => it.api.setPlan(true),
-      [`${night ? 'Night' : 'Day'} in Plan view`]: () => it.api.setSky(skyAt(night)),
+      [`${night ? 'Night' : 'Day'} in Plan view`]: () => it.api.setSky(skyAt((dark = night))),
     })) {
       call();
-      await pass(1500);
+      const { longest } = await held(it, /^(Day|Night)$/.test(press) ? 3500 : 1500, keepsUp);
       assert(programs() === had && !page.held, `The first press of ${press} needs ${programs() - had} shaders of its own, and holds its frame ${page.held} ms for one.`);
+      assert(longest < 100, `The first press of ${press} holds a frame for ${longest} ms on a first visit.`);
+      const lit = press !== 'Inspect' && dark;
+      assert(lit ? lamps()[0]?.intensity > 12 : !lamps().some((l) => l.intensity > 0.01), `After ${press} the lamps are ${lit ? 'not lit' : 'lit'}.`);
+      assert.equal(it.state().quality, 0, `After ${press} the town is drawn coarser.`);
     }
+    assert.equal(!!lamps().length, !!night, night ? 'By night the lamps are not in the town.' : 'By day the lamps cost every surface their shader.');
     await it.leaves();
     return `${had} programs do for all`;
   });
+// Pressed as the town comes, Night finds none of those shaders linked: they are waited for, but by no frame (only
+// the lighthouse's beam, in its own first one, has it wait for its small one). An island that lands on the way is
+// drawn with too before the lamps join; and one that lands later, by day, has not been drawn in their light, so
+// they wait for it once more. And where a slow machine's picture gives up the lamps' shadow, that comes one shader
+// after the other as well.
+await check('Night as the town comes', async () => {
+  const [first, ...others] = ISLANDS,
+    come = [],
+    waits = (id) =>
+      function* () {
+        while (!come.includes(id)) yield WAITING;
+      },
+    it = visit({ gpu: { first: 100, link: 440 }, islands: Object.fromEntries(ISLANDS.map((id) => [id, waits(id)])) });
+  await it.opens(9000);
+  it.api.setCityMode(true);
+  it.api.overview(true);
+  it.api.setSky(skyAt(1));
+  await held(it, 1200);
+  come.push(first);
+  const { longest, changed, bright, after } = await held(it, 5000);
+  assert(changed < 3500 && bright < 4 && lamps()[0]?.intensity > 12, changed < 3500 ? `The lamps come with ${bright.toFixed(1)} of their light, and then have ${lamps()[0].intensity.toFixed(1)}.` : 'The lamps do not come.');
+  assert(longest < 400 && after < 50, `The lamps on their way, a frame is held for ${longest} ms, and one for ${after} ms once they have joined the town.`);
+  it.api.setSky(skyAt(0));
+  await pass(2000);
+  come.push(...others);
+  await it.stands(5000);
+  await pass(2000);
+  it.api.setSky(skyAt(1));
+  const again = await held(it, 2000);
+  assert(again.longest < 130 && again.after < 50, `Night pressed again, a frame is held for ${again.longest} ms, and one for ${again.after} ms once the lamps have joined the islands that landed by day.`);
+  const slow = await held(it, 9000, () => 45);
+  assert(it.state().quality > 1 && !lamps()[0].castShadow, `At quality ${it.state().quality} the lamps ${lamps()[0].castShadow ? 'cast' : 'do not cast'} a shadow.`);
+  assert(slow.longest < 160, `As the lamps lose their shadow, a frame is held for ${slow.longest} ms.`);
+  await it.leaves();
+  return `the lamps after ${Math.round(1200 + changed)} ms`;
+});
+// Something hidden in the town that can't be drawn at all comes to light as the lamps get ready: they come all
+// the same, and it is reported once.
+await check('Night, and something that cannot be drawn', async () => {
+  const it = visit();
+  await it.opens(5000);
+  await it.stands(5000);
+  const { scene, model } = globalThis.__city,
+    broken = model.city.getObjectByProperty('isMesh', true).clone();
+  broken.visible = false;
+  broken.geometry = broken.geometry.clone().setAttribute('own', broken.geometry.attributes.position);
+  broken.onBeforeRender = () => {
+    throw new Error('This cannot be drawn, as it is meant to in this check.');
+  };
+  scene.add(broken);
+  it.api.setSky(skyAt(1));
+  const { changed } = await held(it, 4000);
+  assert(page.errors.length, 'It is never drawn: this checks nothing.');
+  assert(changed < 4000, 'Night brings no lamps.');
+  await it.leaves(1);
+  return `the lamps after ${Math.round(changed)} ms`;
+});
 // A context lost and given back between two looks: what the old one was asked for means nothing to the new.
 // (And one lost for a while, in the very task it was made in: it can't even say what it is.)
 await check('a context lost and given back', async () => {
@@ -1198,6 +1336,76 @@ await check('Inspect on an island that fails', async () => {
   assert(!it.ctl.inspect && it.ctl.missing && !it.state().studyDue, 'The page still says Inspect, or offers it, though the building will never stand; or the town still means to open it.');
   await it.leaves(1);
   return 'over, and offered no more';
+});
+
+// (Its building is in the town before the last of its island is: whether Inspect is pressed just then, or waits
+// with City mode's other calls, it opens neither on an island that has not landed nor on one that failed.)
+for (const [how, waits] of Object.entries({ 'pressed just before that': false, 'waiting with City mode': true }))
+  await check(`Inspect on an island that fails at the last, ${how}`, async () => {
+    if (!lent.has('tropic-island')) {
+      const first = visit();
+      await first.opens(20000);
+      await first.stands(20000);
+      await first.leaves();
+    }
+    const { made } = lent.get('tropic-island'),
+      object = made.groups[0],
+      inspects = () => it.press((ctl) => ctl.inspectBuilding());
+    let there = false,
+      pressed = waits;
+    const it = visit({
+        address: waits ? '#read/overview' : '#city/tropic-island',
+        islands: {
+          *'tropic-island'() {
+            while (!there) yield WAITING;
+          },
+        },
+      }),
+      last = [
+        () => {
+          if (!pressed) inspects();
+          pressed = true;
+        },
+        () => {
+          throw new Error('The last of the tropic island fails, as it is meant to in this check.');
+        },
+      ];
+    made.animated.push(...last.map((update) => ({ object, update })));
+    await it.opens(20000);
+    if (waits) {
+      it.press((ctl) => ctl.navigate('city', 'tropic-island'));
+      inspects();
+      assert(it.state().kept, 'Nothing waits for the island: this checks nothing.');
+    }
+    there = true;
+    await pass(1500);
+    made.animated.length -= last.length;
+    assert(pressed && it.ctl.missing, 'Nothing was pressed, or nothing failed: this checks nothing.');
+    assert.equal(it.ctl.inspect, inspected() > 0, 'The page has left the Inspect of an island that failed, and the town shows its building alone.');
+    await it.leaves(1);
+    return 'over, on the page and in the town';
+  });
+// (And of that island alone: whoever looks at another building in Inspect meanwhile stays there.)
+await check('another building in Inspect as an island fails', async () => {
+  let there = false;
+  const it = visit({
+    address: '#city/town-hall',
+    islands: {
+      *'tropic-island'() {
+        while (!there) yield WAITING;
+        yield* fails('tropic-island')();
+      },
+    },
+  });
+  await it.opens(20000);
+  it.press((ctl) => ctl.inspectBuilding());
+  await goOn(inspected, 5000);
+  there = true;
+  await goOn(() => !it.state().awaited.includes('tropic-island'), 5000);
+  await pass(500);
+  assert(it.ctl.inspect && inspected(), 'The page leaves the Inspect of a building that stands, because an island failed.');
+  await it.leaves(1);
+  return 'stays open';
 });
 
 assert(found.length, `No case has "${only}" in its name.`);

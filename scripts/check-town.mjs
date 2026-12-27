@@ -2785,6 +2785,10 @@ assert(scene.children.includes(lighting.lights[0]), 'Spotlights join the scene a
 lighting.update(0, false);
 assert(lighting.lights.every((l) => l.intensity === 0));
 assert(!scene.children.includes(lighting.lights[0]), 'Spotlights leave the scene by day.');
+// (Inspect by night may keep them in it: they give it no light, nor a shadow on its ground.)
+lighting.update(1, true, [true, true]);
+assert(scene.children.includes(lighting.lights[0]) && lighting.lights[0].castShadow && lighting.lights.every((l) => !l.intensity && !l.shadow.intensity), 'In Inspect a spotlight gives light, or a shadow.');
+lighting.update(0, false, [false, true]);
 // Their night shaders can be compiled by day: asIf sets each lighting state for the call only.
 for (const shadow of [true, false]) {
   let seen;
