@@ -163,7 +163,11 @@ Object.assign(globalThis, {
     port2 = { postMessage: () => (page.tasks++, later('task', page.clock, () => this.port1.onmessage({}))) };
   },
   matchMedia: (query) => Object.assign(new EventTarget(), { matches: /min-width/.test(query) ? page.size[0] >= parseInt(query.split(': ')[1]) : /coarse/.test(query) && page.coarse }),
+  // (The stage keeps its size, unless a case gives it another one, `page.size`, and has the town told: `page.resized`.)
   ResizeObserver: class {
+    constructor(tell) {
+      page.resized = tell;
+    }
     observe() {}
     disconnect() {}
   },
@@ -308,7 +312,9 @@ const kept = (first) => (rendering.hooks[rendering.at++] ??= first()),
   },
   /** (Of the page's parts only the stage is looked at: it gives the town its place, and has all the page's controls.) */
   jsx = (_, { mount, ctl }) => {
-    if (ctl) Object.assign(rendering.it, { ctl }) && (mount.current = rendering.it.mount);
+    if (!ctl) return;
+    rendering.it.ctl = ctl;
+    mount.current = rendering.it.mount;
   };
 globalThis.react = {
   useState(first) {
@@ -621,13 +627,13 @@ for (const night of [0, 1])
     await it.stands(5000);
     await pass(3000);
     const had = programs();
-    for (const [press, call] of [
-      [night ? 'Day' : 'Night', () => it.api.setSky(skyAt(1 - night))],
-      ['Rain', () => it.api.setRain(true)],
-      ['City', () => (it.api.setCityMode(true), it.api.overview(true))],
-      ['Plan view', () => it.api.setPlan(true)],
-      [`${night ? 'Night' : 'Day'} in Plan view`, () => it.api.setSky(skyAt(night))],
-    ]) {
+    for (const [press, call] of Object.entries({
+      [night ? 'Day' : 'Night']: () => it.api.setSky(skyAt(1 - night)),
+      Rain: () => it.api.setRain(true),
+      City: () => (it.api.setCityMode(true), it.api.overview(true)),
+      'Plan view': () => it.api.setPlan(true),
+      [`${night ? 'Night' : 'Day'} in Plan view`]: () => it.api.setSky(skyAt(night)),
+    })) {
       call();
       await pass(1500);
       assert(programs() === had && !page.held, `The first press of ${press} needs ${programs() - had} shaders of its own, and holds its frame ${page.held} ms for one.`);
@@ -930,49 +936,49 @@ for (const [how, [ms, missed]] of Object.entries(LINE))
     });
 
 // Whoever asks for City mode when the town has long been there does not wait another 2.5 s for that file: it has had
-// them, though its island's turn may only come now. For one whose code is here, and that only goes up late, the
-// view does wait.
+// them, though its island's turn may only come now. The islands that stand are in City mode's first picture then, as
+// they are on any later day; but where the visitor already waits, they fade in before it sets off (a phone shows
+// both). For an island whose code is here, and that only goes up late, the view does wait.
 const slow = function* () {
   for (const end = page.clock + 3000; page.clock < end; ) yield WAITING;
 };
-for (const [what, given, after, least, most] of [
-  ["the zoo's file still on the line", { file: never }, 3000, 0, 0.1],
-  ["the zoo's file still on the line, and the sky island about to land", { file: never, islands: { 'sky-island': slow } }, 2600, 0.1, 1],
-  ['the zoo still going up', { islands: { 'cuy-island': forever } }, 3000, 2.4, 2.7],
-])
+for (const [what, { after, late, least, most, ...given }] of Object.entries({
+  "the zoo's file still on the line": { file: never, after: 3000, late: 1, least: 0, most: 0.1 },
+  "the zoo's file still on the line, and the sky island about to land": { file: never, islands: { 'sky-island': slow }, after: 2600, late: 3, least: 0.5, most: 1.3 },
+  'the zoo still going up': { islands: { 'cuy-island': forever }, after: 3000, late: 1, least: 2.5, most: 2.9 },
+}))
   await check(`City mode long after the town, ${what}`, async () => {
-    const it = visit(given);
+    const it = visit({ phone: true, ...given });
     await it.opens(5000);
     await pass(after);
-    assert.equal(it.state().awaited.length, least && most < 2 ? 3 : 1, 'Not those islands are late: this checks nothing.');
+    assert.equal(it.state().awaited.length, late, 'Not those islands are late: this checks nothing.');
     const asked = page.clock;
     it.api.setCityMode(true);
     it.api.overview(true);
+    if (least) await it.fades(OTHERS, 1000 * most);
     await goOn(() => !it.state().kept, 5000);
     const waited = (page.clock - asked) / 1000;
     assert(waited >= least && waited < most, `The view waits ${waited.toFixed(1)} s.`);
-    await pass(2000);
-    assert.deepEqual(it.shown(), OTHERS, 'City mode does not show the islands that stand, and them alone.');
+    await pass(FRAME);
+    assert.deepEqual([it.shown(), it.state().veil], [OTHERS, false], 'City mode sets off without the islands that stand, or only with a fade.');
     await it.leaves();
     return `the view waits ${waited.toFixed(1)} s`;
   });
 
 // On a phone City mode has the whole screen round the town at once, and the islands' places in it: they fade in
 // before the camera sets off. So do those that stand where it sets off without one that is late, or fails.
-for (const [how, given, come, within, after = 0] of [
-  ['and all come', {}, ISLANDS, 1.5],
-  ['and one is late', { islands: { 'tropic-island': forever } }, ['sky-island'], 2.9],
-  ['and the last one fails', { islands: { 'cuy-island': fails('cuy-island') } }, OTHERS, 1.5],
-  ["and the zoo's file is late", { file: never }, OTHERS, 2.9],
-  ["and the zoo's file has long been late", { file: never }, OTHERS, 0.5, 3000],
-  ['and all are late', { islands: { 'sky-island': forever } }, [], 2.6],
-])
+for (const [how, { come, within, ...given }] of Object.entries({
+  'and all come': { come: ISLANDS, within: 1.5 },
+  'and one is late': { islands: { 'tropic-island': forever }, come: ['sky-island'], within: 2.9 },
+  'and the last one fails': { islands: { 'cuy-island': fails('cuy-island') }, come: OTHERS, within: 1.5 },
+  "and the zoo's file is late": { file: never, come: OTHERS, within: 2.9 },
+  'and all are late': { islands: { 'sky-island': forever }, come: [], within: 2.6 },
+}))
   await check(`City mode on a phone, ${how}`, async () => {
     const it = visit({ phone: true, ...given });
     await it.opens(5000);
     // (The town drifts, as the page has it do: that is no movement to wait for, and it is never quicker than at first.)
     it.api.setDrift(true);
-    await pass(after);
     const asked = page.clock;
     it.api.setCityMode(true);
     it.api.overview(true);
@@ -986,8 +992,8 @@ for (const [how, given, come, within, after = 0] of [
   });
 // Nor does one pop up, or fade in, over a view that moves: not under the hand that takes it over in the wait, be
 // the finger still for a moment, or the wheel between two notches; nor over a town that turns, glides or swings
-// back to its idle drift. What stands and what lands meanwhile (the zoo: once `it.zoo` is set) fades in when the
-// view is at rest.
+// back to its idle drift, from the very frame on in which it sets off. What stands and what lands meanwhile (the
+// zoo: once `it.zoo` is set) fades in when the view is at rest.
 const moving = {
   async 'a finger on the map'(it, asks, still) {
     const at = (type, x) => it.mount.children[0].dispatchEvent(touch(type, x));
@@ -1030,6 +1036,17 @@ const moving = {
     // (The town stands still as the island lands: the glide begins with the next frame.)
     await goOn(() => it.state().landed.length, 5000);
     it.api.zoom(0.3);
+    await it.fades(ISLANDS, 4000);
+  },
+  async 'the phone turned as an island lands'(it, asks) {
+    await asks();
+    await it.fades(OTHERS, 3000);
+    await pass(1500);
+    it.zoo = true;
+    await goOn(() => it.state().landed.length, 5000);
+    // (The town is framed anew: the glide begins with the frame in which the island would come.)
+    page.size = [844, 390];
+    page.resized();
     await it.fades(ISLANDS, 4000);
   },
   async 'a town that drifts back to its course'(it, asks, still) {
@@ -1077,10 +1094,10 @@ for (const [how, goes] of Object.entries(moving))
 
 // The page itself (page.tsx) on its town. Its buttons are let go as the town comes, and one pressed at once
 // is not undone by what the page still has to say to the town then: what the page calls it, the town shows.
-for (const [name, press, shown] of [
-  ['Inspect', (ctl) => ctl.inspectBuilding(), inspected],
-  ['Plan view', (ctl) => ctl.togglePlan(), () => globalThis.__city.scene.getObjectByName('districts').visible],
-])
+for (const [name, { press, shown }] of Object.entries({
+  Inspect: { press: (ctl) => ctl.inspectBuilding(), shown: inspected },
+  'Plan view': { press: (ctl) => ctl.togglePlan(), shown: () => globalThis.__city.scene.getObjectByName('districts').visible },
+}))
   await check(`${name} pressed as the town comes`, async () => {
     const it = visit({ address: '#city/town-hall' });
     await it.opens(5000);
@@ -1130,7 +1147,7 @@ await check('Inspect on the page and in the town', async () => {
       inspect();
       it.press(press);
       await pass(50);
-      assert.equal(!!(inspected() || it.state().studyDue), it.ctl.inspect, `After ${press} on an Inspect ${when}, the page ${it.ctl.inspect ? 'still says Inspect, and the town is over it' : 'has left it, and the town has not'}.`);
+      assert.equal(!!(inspected() || it.state().studyDue), it.ctl.inspect, `After ${String(press)} on an Inspect ${when}, the page ${it.ctl.inspect ? 'still says Inspect, and the town is over it' : 'has left it, and the town has not'}.`);
     }
     inspect();
     there = true;

@@ -3933,7 +3933,7 @@ const laneD3 = {};
     //   reading page's own framing calls never wait.
     {
       const want = ['viewOffset', 'panelOffset', 'offsetTarget', 'followPanel', 'fitOverview', 'fitGroup', 'groupFrame', 'fitFocused', 'driftHold', 'focusSky', 'skyFitZoom', 'skyFile', 'adrift', 'skyPivot', 'turnSky', 'aim', 'elevationAt', 'skyFit', 'skyMarks', 'skyExtent', 'settledView', 'islandHidden', 'islandOnScreen', 'islandShown', 'followIslands', 'followSky', 'align', 'reset', 'select', 'focusBuildings', 'overview', 'cancel', 'resize', 'seaNeighbour', 'admitIslands', 'admitSoon', 'arrived', 'dissolve', 'release', 'handOver', 'patient', 'without', 'mayWait'],
-        vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'SEA_NEIGHBOURS', 'settling', 'SIDE_HUD', 'CONTROLS_CLEAR', 'awaited', 'onTheSea', 'neighbours', 'unshown', 'wouldShow', 'ready', 'visitorWaits', 'FRAMING', 'DISSOLVE_MS', 'STILL_FOR', 'ISLANDS_WAIT_MS'],
+        vars = ['TOWN_PITCH', 'SKY_LIFT', 'PANEL_CLEAR', 'SKY_MARKS', 'islandMarks', '[rockX, rockZ]', 'AIRPORT_FIT', 'SKY_HIDES', 'SKY_EXTENT', 'onScreen', 'YAW_RATE', 'shortestAngle', 'SEA_NEIGHBOURS', 'settling', 'SIDE_HUD', 'CONTROLS_CLEAR', 'awaited', 'onTheSea', 'neighbours', 'unshown', 'wouldShow', 'ready', 'late', 'visitorWaits', 'FRAMING', 'DISSOLVE_MS', 'STILL_FOR', 'ISLANDS_WAIT_MS'],
         methods = ['setYaw', 'setFrameShift', 'zoom', 'focusPark', 'rotate'],
         code = [];
       let pitchSource, restSource, firstShown, tropicFirst, seaSource;
@@ -3952,11 +3952,11 @@ const laneD3 = {};
         if (ts.isBlock(node) && node.statements[0]?.getText(syntax) === 'const left = aim(camera.zoom) - pitch;') pitchSource = `function pitchStep() ${node.getText(syntax)}`;
         // (How long the view has stood still, asked once a frame has moved it for the last time.)
         const rests = ts.isBlock(node) ? node.statements.findIndex((s) => s.getText(syntax) === 'restAt.copy(camera.position);') : -1;
-        if (rests > 0) restSource = `function restStep() { ${node.statements.slice(rests - 1, rests + 2).map((s) => s.getText(syntax)).join(' ')} }`;
+        if (rests > 0) restSource = `function restStep() { ${node.statements.slice(rests - 1, rests + 3).map((s) => s.getText(syntax)).join(' ')} }`;
         ts.forEachChild(node, collect);
       })(syntax);
       const turning = turnPieces.find((p) => p.startsWith('function turnStep'));
-      assert(code.length === want.length + vars.length + methods.length && turning && glideSource && pitchSource && /\{ rest = .* restZoom = camera\.zoom; \}$/.test(restSource) && ['true', 'false'].includes(firstShown) && tropicFirst === 'false', 'The hiding check must find every piece it runs.');
+      assert(code.length === want.length + vars.length + methods.length && turning && glideSource && pitchSource && /\{ rest = .* restZoom = camera\.zoom; if \(!rest && veil === 'due'\) veil = null; \}$/.test(restSource) && ['true', 'false'].includes(firstShown) && tropicFirst === 'false', 'The hiding check must find every piece it runs.');
       // The tropic island starts hidden, as the sky island does: its land is built shown, so the scene
       // hides it before the first frame (followIslands only calls setShown when the rule changes its mind).
       assert(holds(source, 'for (const n of sea) n.land.setShown(false);'), 'The scene no longer hides the tropic island before its first frame.');
