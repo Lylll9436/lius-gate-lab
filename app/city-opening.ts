@@ -168,7 +168,11 @@ function waited(renderer: T.WebGLRenderer, what: 'program' | 'fence', look: () =
 /**
  * Whether the GPU has done all it has been given so far (or `limit` ms have passed), to be asked now
  * and then, in a task of its own each time: the page never blocks on it as it would in a frame drawn at
- * once.
+ * once. In WebKit it does. Whatever the page asks there, and to set the fence is to ask, is answered in its
+ * turn, once the GPU's process has got through all it was given before, and the page stands still until
+ * then: about a tenth of a second after something drawn for the first time, whose pipeline is made then.
+ * But a pipeline waits for every shader still being compiled, on a first visit for seconds; so there the
+ * rehearsal draws nothing before they all are.
  */
 export function gpuDone(renderer: T.WebGLRenderer, limit = 3000, patience?: number) {
   const gl = renderer.getContext() as WebGL2RenderingContext,
@@ -378,6 +382,7 @@ const lanternsLit = () => plan.lampPlan().filter((l) => Math.hypot(l.x, plan.ter
  * into a few pixels, shadow and all, so the GPU's pipelines are made too, one at a time, with the page's
  * own frames between two. And before the first of them, while the GPU has nothing to do yet, `bake` is
  * called, which bakes the town's studio light: its shaders are asked for first, and are there first.
+ * (In WebKit the light and the boxes wait until every shader is there: gpuDone says why.)
  * What the village misses is only compiled later (createWarmUp's materials); nothing depends on its
  * list being whole.
  *
@@ -394,6 +399,11 @@ export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: n
     studio = new T.Texture({ width: 768, height: 1024 } as unknown as HTMLImageElement),
     // (Nothing to ask a lost context for: three asks for every program again once it is back.)
     lost = () => renderer.getContext().isContextLost(),
+    // Whether a fence holds the page (gpuDone): in WebKit, on an iPhone the engine of every browser, which names
+    // its maker in all of them. (The idle callback it lacks, by which breathe goes, is on its way. A browser
+    // wrongly taken for WebKit only bakes a little later on a first visit; WebKit not known by this would
+    // stand still there for seconds.)
+    holds = navigator.vendor.startsWith('Apple'),
     ask = (...what: Parameters<T.WebGLRenderer['compile']>) => {
       if (!lost()) ink.apart(() => renderer.compile(...what));
     },
@@ -488,7 +498,8 @@ export function* rehearse(renderer: T.WebGLRenderer, ink: Ink, light: { night: n
   yield* ink.prepare();
   yield;
 
-  yield* programsReady(renderer, false, first);
+  // (Where a fence holds the page, every program so far, not the light's own alone.)
+  yield* programsReady(renderer, false, holds ? undefined : first);
   if (!lost()) bake();
   // (The one long task here: a slow phone's first visit takes nearly two seconds over it.)
   yield* gpuThrough(renderer, 3000, 2000);

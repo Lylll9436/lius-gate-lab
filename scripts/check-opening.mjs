@@ -205,11 +205,19 @@ function graphics(canvas) {
     promise = (ms) => ({ age, at: page.clock + ms }),
     told = (it, tells) => it.told || (it.told = (tells === 'soon' && page.clock >= it.at) || it.at <= asked.through),
     COMPLETION_STATUS = 0x91b1,
+    hold = (until) => {
+      page.held = Math.max(page.held, until - page.clock);
+      page.clock = Math.max(page.clock, until);
+    },
+    // As in WebKit (`page.gpu.holds`): whatever the page asks, and to set a fence is to ask, holds it until the
+    // GPU is through with all it was given before.
+    inTurn = () => gpu.holds && hold(through),
     own = {
       canvas,
       isContextLost: () => lost,
       getError() {
         page.asks.push(page.clock);
+        inTurn();
         page.clock = Math.max(page.clock + gpu.ask, through);
         if (gpu.tells !== 'never') asked.through = page.clock;
         return 0;
@@ -226,18 +234,26 @@ function graphics(canvas) {
       linkProgram: (it) => it && (last.at = Object.assign(it, { at: Math.max(page.clock + gpu.link, last.at + gpu.each) }).at),
       // (What a context was asked for before it was lost means nothing to the one given back: null.)
       getProgramParameter(it, what) {
+        inTurn();
         if (what === COMPLETION_STATUS) return lost || (it.age === age ? told(it, gpu.tells) : null);
-        page.held = Math.max(page.held, it.at - page.clock);
-        page.clock = Math.max(page.clock, it.at);
+        hold(it.at);
         return what === own.ACTIVE_UNIFORMS || what === own.ACTIVE_ATTRIBUTES ? 0 : true;
       },
       getProgramInfoLog: () => '',
       checkFramebufferStatus: () => own.FRAMEBUFFER_COMPLETE,
+      // (And there what is drawn first with a program waits for every shader still being compiled.)
+      useProgram(it) {
+        if (!gpu.holds || !it || it.drawn) return;
+        it.drawn = true;
+        through = Math.max(through, last.at);
+      },
       fenceSync() {
         through = Math.max(through, page.clock) + (page.fence ? gpu.done : gpu.bake);
+        inTurn();
         return lost ? null : (page.fence = { age, at: through });
       },
       getSyncParameter(it) {
+        inTurn();
         if (lost || it.age !== age) return null;
         if (it.looked !== page.turn) Object.assign(it, { looked: page.turn, seen: page.clock >= asked.through + gpu.late && told(it, gpu.fences ?? gpu.tells) });
         return it.seen ? own.SIGNALED : own.UNSIGNALED;
@@ -257,6 +273,8 @@ function graphics(canvas) {
       },
     },
   );
+  // (The opening knows WebKit by its maker.)
+  navigator.vendor = gpu.holds ? 'Apple Computer, Inc.' : 'Google Inc.';
   page.context = {
     lose() {
       lost = true;
@@ -541,6 +559,30 @@ for (const [name, how] of [
     await it.leaves();
     return at;
   });
+// Safari, where to set a fence holds the page until the GPU is through with all that came before it, and what is
+// drawn first waits for every shader still being compiled. On a first visit the page stands still for one thing
+// at a time all the same, the studio light or a draw, never for the whole village; where the shaders take longer
+// than anything is waited for (a slow phone), for one of them; and with the context lost in that wait the town
+// comes.
+await check('Safari, where a fence holds the page', async () => {
+  const ats = [];
+  for (const [each, most, lost] of [[200, 80], [900, 900], [200, Infinity, true]]) {
+    const it = visit({ phone: true, bare: true, gpu: { parallel: true, holds: true, link: each, each, bake: 80, done: 50 } });
+    if (lost) {
+      await goOn(() => page.context, 1000);
+      await pass(1500);
+      page.context.lose();
+      page.context.restore();
+    }
+    ats.push(await it.opens(40000));
+    await it.stands(40000);
+    // (The lamps' shaders too, the town on the page.)
+    await pass(16000);
+    assert(page.held < most + 10, `Shaders linked one every ${each} ms: the page stands still for ${Math.round(page.held)} ms.`);
+    await it.leaves();
+  }
+  return ats.join(', ');
+});
 // A GPU truly at work (a first visit's shaders) is waited for, and the page not held up by it: neither by a
 // program used before it is linked, nor by asking often; and an ask answered by chance changes nothing. Nor,
 // the town on the page, by the lamps' shaders, however long they take in all.
